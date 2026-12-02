@@ -1,0 +1,90 @@
+{
+  "sample": true,
+  "about": "Sample entries for the landing page and the design sketches. Only MyTake's own fields: names and posters always come from TMDB, never stored here. rating is in tenths (94 = 9.4), null = no rating.",
+  "entries": [
+    {
+      "mediaType": "tv",
+      "tmdbId": 94605,
+      "status": "watched",
+      "rating": 90,
+      "take": "The rare adaptation that made me care about a game I've never played."
+    },
+    {
+      "mediaType": "tv",
+      "tmdbId": 1429,
+      "status": "watched",
+      "rating": 84,
+      "take": "Brilliant until the last stretch, and even the ending grew on me after a week."
+    },
+    {
+      "mediaType": "movie",
+      "tmdbId": 693134,
+      "status": "watched",
+      "rating": 80,
+      "take": "Huge, loud and strangely tender. Saw it on the biggest screen I could find."
+    },
+    {
+      "mediaType": "tv",
+      "tmdbId": 209867,
+      "status": "watching",
+      "rating": 94,
+      "take": "A fantasy about what happens after the quest is over. Slow, kind and quietly devastating; every episode ends on something I want to remember."
+    },
+    {
+      "mediaType": "movie",
+      "tmdbId": 76341,
+      "status": "watched",
+      "rating": 100,
+      "take": "Two hours of one chase and not a wasted shot."
+    },
+    {
+      "mediaType": "tv",
+      "tmdbId": 26867,
+      "status": "watchlist",
+      "rating": null,
+      "take": "Everyone says to watch it slowly, one episode a night."
+    },
+    {
+      "mediaType": "movie",
+      "tmdbId": 666277,
+      "status": "watched",
+      "rating": 87,
+      "take": "The final walk to the taxi did more than any speech could."
+    },
+    {
+      "mediaType": "movie",
+      "tmdbId": 976893,
+      "status": "watchlist",
+      "rating": null,
+      "take": null
+    },
+    {
+      "mediaType": "tv",
+      "tmdbId": 95396,
+      "status": "watched",
+      "rating": 91,
+      "take": "Office satire that turns into a thriller. The finale had me shouting at the screen."
+    },
+    {
+      "mediaType": "tv",
+      "tmdbId": 126308,
+      "status": "watching",
+      "rating": null,
+      "take": null
+    },
+    {
+      "mediaType": "movie",
+      "tmdbId": 129,
+      "status": "watched",
+      "rating": 96,
+      "take": "Still finding new details every time."
+    },
+    {
+      "mediaType": "tv",
+      "tmdbId": 136315,
+      "status": "watched",
+      "rating": 75,
+      "take": "Season one is stress in the best way. Later seasons drift a bit."
+    }
+  ]
+}
