@@ -1,0 +1,7 @@
+# Secrets never go to GitHub. Keep these lines.
+.env
+.env.*
+!.env.example
+
+# macOS
+.DS_Store

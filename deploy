@@ -1,0 +1,5 @@
+#!/bin/bash
+# ./deploy: puts this app live. A stub until the first feature that needs a live app
+# writes the host's own lines here.
+echo "deploy not set up"
+exit 1
