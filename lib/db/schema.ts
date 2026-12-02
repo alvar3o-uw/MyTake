@@ -1,5 +1,5 @@
-import { relations } from "drizzle-orm";
-import { pgTable, text, timestamp, boolean, index } from "drizzle-orm/pg-core";
+import { relations, sql } from "drizzle-orm";
+import { pgTable, text, timestamp, boolean, index, integer, smallint, unique, check } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
@@ -71,6 +71,30 @@ export const verification = pgTable(
       .notNull(),
   },
   (table) => [index("verification_identifier_idx").on(table.identifier)],
+);
+
+export const entries = pgTable(
+  "entries",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    mediaType: text("media_type", { enum: ["movie", "tv"] }).notNull(),
+    tmdbId: integer("tmdb_id").notNull(),
+    status: text("status", { enum: ["watchlist", "watching", "watched"] }).notNull(),
+    rating: smallint("rating"),
+    take: text("take"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
+  },
+  (table) => [
+    unique("entries_user_title_unique").on(table.userId, table.mediaType, table.tmdbId),
+    check("entries_media_type_check", sql`${table.mediaType} IN ('movie', 'tv')`),
+    check("entries_tmdb_id_check", sql`${table.tmdbId} > 0`),
+    check("entries_status_check", sql`${table.status} IN ('watchlist', 'watching', 'watched')`),
+    check("entries_rating_check", sql`${table.rating} IS NULL OR ${table.rating} BETWEEN 0 AND 100`),
+    check("entries_take_length_check", sql`${table.take} IS NULL OR char_length(${table.take}) <= 500`),
+    check("entries_watchlist_rating_check", sql`${table.status} <> 'watchlist' OR ${table.rating} IS NULL`),
+  ],
 );
 
 export const userRelations = relations(user, ({ many }) => ({
