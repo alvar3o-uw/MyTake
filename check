@@ -6,8 +6,7 @@ cd "$(dirname "$0")" || exit 1
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
 if [ "$1" = "--list-tests" ]; then
-  # SCAFFOLD: print every test file the stack's test runner would run, as paths from the repo root.
-  exit 0
+  exec npx --no-install vitest list --filesOnly
 fi
 
 FAILED=0
@@ -15,11 +14,9 @@ gate() {   # gate <name> <command...>
   local name="$1"; shift
   if "$@"; then echo "PASS $name"; else echo "FAIL $name"; FAILED=1; fi
 }
-not_set_up() { echo "the $1 gate is not set up yet"; return 1; }
 
 gate secrets gitleaks git --redact --no-banner .
-# SCAFFOLD: replace each "not_set_up <gate>" with the stack's own command.
-gate lint  not_set_up lint
-gate build not_set_up build
-gate tests not_set_up tests
+gate lint  npm run lint
+gate build npm run build
+gate tests npm test
 exit $FAILED
