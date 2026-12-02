@@ -1,0 +1,165 @@
+import "server-only";
+
+import { cacheLife } from "next/cache";
+import { requestTmdb, TmdbError } from "./request";
+
+export { TmdbError } from "./request";
+export type MediaType = "movie" | "tv";
+export type CatalogTitle = {
+  mediaType: MediaType;
+  id: number;
+  name: string;
+  isRomaji: boolean;
+  year: number | null;
+  medium: "Film" | "TV" | "Anime";
+  posterUrl: string | null;
+};
+
+const titleKeys = {
+  movie: { name: "title", original: "original_title", date: "release_date", alternatives: "titles" },
+  tv: { name: "name", original: "original_name", date: "first_air_date", alternatives: "results" },
+} as const;
+
+function object(value: unknown): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new TmdbError("unavailable");
+  return value as Record<string, unknown>;
+}
+
+function list(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new TmdbError("unavailable");
+  return value;
+}
+
+function string(value: unknown): string {
+  if (typeof value !== "string") throw new TmdbError("unavailable");
+  return value;
+}
+
+function positiveId(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function titleFields(mediaType: MediaType, row: Record<string, unknown>) {
+  const { id } = row;
+  const keys = titleKeys[mediaType];
+  const original = string(row[keys.original]).trim();
+  const language = string(row.original_language);
+  const date = string(row[keys.date] ?? "");
+  const poster = string(row.poster_path ?? "");
+  if (!positiveId(id) || !original || (date && !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
+    throw new TmdbError("unavailable");
+  }
+  if (poster && !/^\/[\w.-]+\.(?:jpe?g|png|webp)$/i.test(poster)) throw new TmdbError("unavailable");
+
+  return {
+    mediaType,
+    id,
+    original,
+    language,
+    year: date ? Number(date.slice(0, 4)) : null,
+    posterUrl: poster ? `https://image.tmdb.org/t/p/w500${poster}` : null,
+  };
+}
+
+function catalogTitle(
+  { original, language, ...title }: ReturnType<typeof titleFields>,
+  animation: boolean,
+  countries: string[],
+  name: string,
+  isRomaji = false,
+): CatalogTitle {
+  const medium = animation && (countries.includes("JP") || language === "ja")
+    ? "Anime"
+    : title.mediaType === "movie" ? "Film" : "TV";
+  return { ...title, medium, name: name || original, isRomaji };
+}
+
+function displayName(mediaType: MediaType, row: Record<string, unknown>) {
+  const keys = titleKeys[mediaType];
+  const translations = list(object(row.translations).translations).map(object);
+  const alternatives = list(object(row.alternative_titles)[keys.alternatives]).map(object);
+  const us = translations.find(entry => entry.iso_639_1 === "en" && entry.iso_3166_1 === "US");
+  const english = us ? string(object(us.data)[keys.name] ?? "").trim() : "";
+  if (english) return { name: english, isRomaji: false };
+
+  const romaji = alternatives.find(entry =>
+    /^(?:r[oō]maji|(?:hepburn )?romanization)$/i.test(string(entry.type).trim()) && string(entry.title).trim(),
+  );
+  const name = romaji ? string(romaji.title).trim() : "";
+  return { name, isRomaji: Boolean(romaji) };
+}
+
+async function fetchTitle(mediaType: MediaType, id: number, priority: "library" | "interactive") {
+  if ((mediaType !== "movie" && mediaType !== "tv") || !positiveId(id)) throw new TmdbError("not-found");
+  const row = object(await requestTmdb({
+    path: `/3/${mediaType}/${id}`,
+    params: { append_to_response: "translations,alternative_titles" },
+    title: true,
+  }, priority));
+  const fields = titleFields(mediaType, row);
+  if (fields.id !== id) throw new TmdbError("unavailable");
+  const genreIds = list(row.genres).map(genre => object(genre).id);
+  if (!genreIds.every(positiveId)) throw new TmdbError("unavailable");
+  const countries = list(row.origin_country).map(string);
+  const { name, isRomaji } = displayName(mediaType, row);
+  return catalogTitle(fields, genreIds.includes(16), countries, name, isRomaji);
+}
+
+// Include priority in the cache key so search never joins a queued library lookup.
+async function cachedTitle(mediaType: MediaType, id: number, priority: "library" | "interactive") {
+  "use cache";
+  cacheLife({ revalidate: 86400, expire: 2592000 });
+  return fetchTitle(mediaType, id, priority);
+}
+
+async function getCachedTitle(mediaType: MediaType, id: number, priority: "library" | "interactive") {
+  try {
+    return await cachedTitle(mediaType, id, priority);
+  } catch (error) {
+    // React can serialize errors crossing the cache boundary with only their digest.
+    if (error instanceof Error && "digest" in error) {
+      if (error.digest === "MYTAKE_TMDB_not-found") throw new TmdbError("not-found");
+      if (error.digest === "MYTAKE_TMDB_unavailable") throw new TmdbError("unavailable");
+    }
+    throw error;
+  }
+}
+
+export function getTitleDetails(mediaType: MediaType, id: number) {
+  return getCachedTitle(mediaType, id, "library");
+}
+
+export function checkTitle(mediaType: MediaType, id: number) {
+  return fetchTitle(mediaType, id, "interactive");
+}
+
+export async function searchTitles(query: string): Promise<CatalogTitle[]> {
+  const response = object(await requestTmdb({
+    path: "/3/search/multi",
+    params: { query, include_adult: "false", language: "en-US" },
+  }));
+  const hits = list(response.results).map(object).flatMap(row => {
+    const mediaType = string(row.media_type);
+    return mediaType === "movie" || mediaType === "tv" ? [{ mediaType, row } as const] : [];
+  }).slice(0, 8);
+
+  return Promise.all(hits.map(async ({ mediaType, row }) => {
+    const fields = titleFields(mediaType, row);
+    const name = string(row[titleKeys[mediaType].name]).trim();
+    const genreIds = list(row.genre_ids);
+    if (!genreIds.every(positiveId)) throw new TmdbError("unavailable");
+    const animation = genreIds.includes(16);
+    const countries = list(row.origin_country ?? []).map(string);
+
+    // Movie search hits can omit origin_country even when details include it.
+    if (!name || name === fields.original || (animation && fields.language !== "ja" && row.origin_country == null)) {
+      try {
+        return await getCachedTitle(mediaType, fields.id, "interactive");
+      } catch (error) {
+        if (error instanceof TmdbError && error.code === "not-found") throw new TmdbError("unavailable");
+        throw error;
+      }
+    }
+    return catalogTitle(fields, animation, countries, name);
+  }));
+}
