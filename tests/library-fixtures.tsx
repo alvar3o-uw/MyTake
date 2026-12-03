@@ -11,21 +11,21 @@ export const copperKite: LibraryItem = {
   id: "0b6c9a52-6f0e-4d7c-9a51-5d0f2f4f0a01", mediaType: "movie", tmdbId: 98124001,
   status: "watched", rating: 90, take: "Kept me up well past midnight, and I'd do it again.",
   title: { mediaType: "movie", id: 98124001, name: "Copper Kite", isRomaji: false, year: 2024, medium: "Film",
-    posterUrl: poster("painted-lantern") },
+    posterUrl: poster("painted-lantern"), stillUrl: null },
 };
 
 export const paperMaze: LibraryItem = {
   id: "0b6c9a52-6f0e-4d7c-9a51-5d0f2f4f0a02", mediaType: "tv", tmdbId: 98124002,
   status: "watching", rating: null, take: null,
   title: { mediaType: "tv", id: 98124002, name: "Paper Maze", isRomaji: false, year: 2025, medium: "TV",
-    posterUrl: poster("folded-street") },
+    posterUrl: poster("folded-street"), stillUrl: null },
 };
 
 export const quietHarbor: LibraryItem = {
   id: "0b6c9a52-6f0e-4d7c-9a51-5d0f2f4f0a03", mediaType: "tv", tmdbId: 98124003,
   status: "watchlist", rating: null, take: "Everyone says to watch it slowly.",
   title: { mediaType: "tv", id: 98124003, name: "Shizuka Minato", isRomaji: true, year: 2019, medium: "Anime",
-    posterUrl: null },
+    posterUrl: null, stillUrl: null },
 };
 
 export const unavailable: LibraryItem = {
@@ -42,11 +42,11 @@ export const kiteResult = result(copperKite);
 export const harborResult = result(quietHarbor, true);
 export const frostGarden: SearchResult = {
   mediaType: "movie", id: 98124011, name: "Frost Garden", isRomaji: false, year: 2021, medium: "Film",
-  posterUrl: poster("frost-garden"), logged: false, entryId: null,
+  posterUrl: poster("frost-garden"), stillUrl: null, logged: false, entryId: null,
 };
 export const fruitMarket: SearchResult = {
   mediaType: "tv", id: 98124012, name: "Fruit Market", isRomaji: false, year: 2018, medium: "TV",
-  posterUrl: null, logged: false, entryId: null,
+  posterUrl: null, stillUrl: null, logged: false, entryId: null,
 };
 
 export function reply(results: SearchResult[], status = 200) {

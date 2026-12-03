@@ -13,7 +13,10 @@ export type CatalogTitle = {
   year: number | null;
   medium: "Film" | "TV" | "Anime";
   posterUrl: string | null;
+  stillUrl: string | null;
 };
+
+const imageBase = "https://image.tmdb.org/t/p";
 
 const titleKeys = {
   movie: { name: "title", original: "original_title", date: "release_date", alternatives: "titles" },
@@ -46,10 +49,13 @@ function titleFields(mediaType: MediaType, row: Record<string, unknown>) {
   const language = string(row.original_language);
   const date = string(row[keys.date] ?? "");
   const poster = string(row.poster_path ?? "");
+  const backdrop = string(row.backdrop_path ?? "");
   if (!positiveId(id) || !original || (date && !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
     throw new TmdbError("unavailable");
   }
-  if (poster && !/^\/[\w.-]+\.(?:jpe?g|png|webp)$/i.test(poster)) throw new TmdbError("unavailable");
+  if ([poster, backdrop].some(path => path && !/^\/[\w.-]+\.(?:jpe?g|png|webp)$/i.test(path))) {
+    throw new TmdbError("unavailable");
+  }
 
   return {
     mediaType,
@@ -57,7 +63,8 @@ function titleFields(mediaType: MediaType, row: Record<string, unknown>) {
     original,
     language,
     year: date ? Number(date.slice(0, 4)) : null,
-    posterUrl: poster ? `https://image.tmdb.org/t/p/w500${poster}` : null,
+    posterUrl: poster ? `${imageBase}/w500${poster}` : null,
+    stillUrl: backdrop ? `${imageBase}/w1280${backdrop}` : null,
   };
 }
 

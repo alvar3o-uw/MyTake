@@ -7,7 +7,7 @@ const addField = "#add-q";
 const search = "**/api/search?q=*";
 const json = (body, status = 200) => ({ url: search, status, body: JSON.stringify(body), contentType: "application/json" });
 const title = (mediaType, id, name, year, medium, extra = {}) => ({
-  mediaType, id, name, isRomaji: false, year, medium, posterUrl: null, logged: false, entryId: null, ...extra,
+  mediaType, id, name, isRomaji: false, year, medium, posterUrl: null, stillUrl: null, logged: false, entryId: null, ...extra,
 });
 const results = json({
   results: [

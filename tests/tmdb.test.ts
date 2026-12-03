@@ -78,9 +78,9 @@ test("search keeps only films and shows, up to eight in TMDB order", async () =>
   const results = await catalog.searchTitles("paper & copper");
   expect(results.slice(0, 2)).toEqual([
     { mediaType: "movie", id: film.id, name: film.title, isRomaji: false, year: 2022, medium: "Film",
-      posterUrl: "https://image.tmdb.org/t/p/w500/copper-lantern.jpg" },
+      posterUrl: "https://image.tmdb.org/t/p/w500/copper-lantern.jpg", stillUrl: null },
     { mediaType: "tv", id: tv.id, name: tv.name, isRomaji: false, year: 2024, medium: "Anime",
-      posterUrl: null },
+      posterUrl: null, stillUrl: null },
   ]);
   expect(results.map(({ id }) => id)).toEqual([film.id, tv.id, ...moreFilms.slice(0, 6).map(({ id }) => id)]);
   expect(fetchStub).toHaveBeenCalledTimes(1);
@@ -90,6 +90,40 @@ test("search keeps only films and shows, up to eight in TMDB order", async () =>
     query: "paper & copper", include_adult: "false", language: "en-US",
   });
 });
+
+test("a search hit builds a w1280 still URL from its backdrop path", async () => {
+  fetchStub.mockResolvedValueOnce(searchReply([{ ...filmHit, backdrop_path: "/lantern-courtyard.png" }]));
+  await expect(catalog.searchTitles("copper")).resolves.toMatchObject([
+    { stillUrl: "https://image.tmdb.org/t/p/w1280/lantern-courtyard.png" },
+  ]);
+});
+
+test("a details reply builds a w1280 still URL from its backdrop path", async () => {
+  fetchStub.mockResolvedValueOnce(Response.json({ ...tvDetail, backdrop_path: "/orchard-at_dusk.WEBP" }));
+  await expect(catalog.getTitleDetails("tv", tv.id)).resolves.toMatchObject({
+    stillUrl: "https://image.tmdb.org/t/p/w1280/orchard-at_dusk.WEBP",
+  });
+});
+
+test.each([
+  ["missing", undefined],
+  ["null", null],
+  ["empty", ""],
+])("a %s backdrop path gives a null still URL", async (_label, backdrop_path) => {
+  fetchStub.mockResolvedValueOnce(Response.json({ ...filmDetail, backdrop_path }));
+  await expect(catalog.getTitleDetails("movie", film.id)).resolves.toMatchObject({ stillUrl: null });
+});
+
+test.each(["/scenes/lantern.jpg", "/lantern.gif", 42])(
+  "a malformed backdrop path (%j) is unavailable like a malformed poster path",
+  async path => {
+    fetchStub
+      .mockResolvedValueOnce(Response.json({ ...filmDetail, poster_path: path }))
+      .mockResolvedValueOnce(Response.json({ ...filmDetail, backdrop_path: path }));
+    await expect(catalog.getTitleDetails("movie", film.id)).rejects.toMatchObject(unavailable);
+    await expect(catalog.getTitleDetails("movie", film.id)).rejects.toMatchObject(unavailable);
+  },
+);
 
 test.each([
   ["movie", [16], ["JP"], "en", "Anime"],
