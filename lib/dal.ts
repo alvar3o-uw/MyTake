@@ -4,6 +4,7 @@ import { and, eq, or } from "drizzle-orm";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
+import sampleLibrary from "../fixtures/sample-library.json";
 import { getAuth } from "./auth";
 import { getDb } from "./db";
 import { entries } from "./db/schema";
@@ -33,6 +34,8 @@ async function requireUserId() {
 
 export type Entry = typeof entries.$inferSelect;
 export type LibraryEntry = Entry & { title: CatalogTitle | null };
+type SampleEntry = Pick<Entry, "mediaType" | "tmdbId" | "status" | "rating" | "take">;
+type TitleReference = Pick<Entry, "mediaType" | "tmdbId">;
 export type SearchResult = CatalogTitle & { logged: boolean; entryId: string | null };
 export type EntryResult =
   | { ok: true; entry: Entry }
@@ -46,7 +49,7 @@ function titleMatch(mediaType: Entry["mediaType"], tmdbId: number) {
   return and(eq(entries.mediaType, mediaType), eq(entries.tmdbId, tmdbId));
 }
 
-async function resolveTitle(entry: Entry): Promise<LibraryEntry> {
+async function resolveTitle<T extends TitleReference>(entry: T) {
   try {
     return { ...entry, title: await getTitleDetails(entry.mediaType, entry.tmdbId) };
   } catch (error) {
@@ -65,16 +68,27 @@ export async function getEntry(id: string): Promise<LibraryEntry | null> {
 const byName = new Intl.Collator("en", { sensitivity: "base" });
 const unknownYear = Number.MAX_SAFE_INTEGER;
 
-export async function listEntries(): Promise<LibraryEntry[]> {
-  const userId = await requireUserId();
-  const rows = await getDb().select().from(entries).where(eq(entries.userId, userId));
+async function resolveLibrary<T extends TitleReference>(rows: T[]) {
   const library = await Promise.all(rows.map(resolveTitle));
-
   return library.sort((a, b) => {
     if (!a.title || !b.title) return Number(!a.title) - Number(!b.title);
     return byName.compare(a.title.name, b.title.name)
       || (a.title.year ?? unknownYear) - (b.title.year ?? unknownYear);
   });
+}
+
+export async function listEntries(): Promise<LibraryEntry[]> {
+  const userId = await requireUserId();
+  const rows = await getDb().select().from(entries).where(eq(entries.userId, userId));
+  return resolveLibrary(rows);
+}
+
+export async function listSampleEntries() {
+  const rows = (sampleLibrary.entries as SampleEntry[]).map((entry) => ({
+    ...entry,
+    id: `sample-${entry.mediaType}-${entry.tmdbId}`,
+  }));
+  return resolveLibrary(rows);
 }
 
 export async function addEntry(input: unknown): Promise<EntryResult> {
