@@ -11,7 +11,10 @@ import { entries } from "./db/schema";
 import { addEntryInput, entryKey, searchQuery, updateEntryInput } from "./entry-input";
 import { checkTitle, getTitleDetails, searchTitles, TmdbError, type CatalogTitle } from "./tmdb";
 
-const getSession = cache(async () => getAuth().api.getSession({ headers: await headers() }));
+const getSession = cache(async () => {
+  const requestHeaders = await headers();
+  return getAuth().api.getSession({ headers: requestHeaders });
+});
 
 export const verifySession = cache(async () => {
   const session = await getSession();
@@ -67,9 +70,17 @@ export async function getEntry(id: string): Promise<LibraryEntry | null> {
 
 const byName = new Intl.Collator("en", { sensitivity: "base" });
 const unknownYear = Number.MAX_SAFE_INTEGER;
+const LIBRARY_DISPLAY_BUDGET_MS = 2500;
 
 async function resolveLibrary<T extends TitleReference>(rows: T[]) {
-  const library = await Promise.all(rows.map(resolveTitle));
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const budget = new Promise<void>((resolve) => {
+    timeout = setTimeout(resolve, LIBRARY_DISPLAY_BUDGET_MS);
+  });
+  const library = await Promise.all(rows.map((entry) => Promise.race([
+    resolveTitle(entry),
+    budget.then(() => ({ ...entry, title: null })),
+  ]))).finally(() => clearTimeout(timeout));
   return library.sort((a, b) => {
     if (!a.title || !b.title) return Number(!a.title) - Number(!b.title);
     return byName.compare(a.title.name, b.title.name)
@@ -111,7 +122,7 @@ export async function addEntry(input: unknown): Promise<EntryResult> {
     throw error;
   }
 
-  while (true) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     const [inserted] = await db.insert(entries).values({ ...parsed.data, userId })
       .onConflictDoNothing({ target: [entries.userId, entries.mediaType, entries.tmdbId] })
       .returning();
@@ -121,6 +132,7 @@ export async function addEntry(input: unknown): Promise<EntryResult> {
     if (winner) return { ok: true, entry: winner };
     // If the winning entry was deleted before the read, try the verified insert again.
   }
+  throw new Error("Could not save the entry after three attempts");
 }
 
 export async function updateEntry(input: unknown): Promise<EntryResult> {

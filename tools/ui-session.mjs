@@ -76,7 +76,16 @@ try {
 
   const cookiePrefix = `${sessionCookie.split("=", 1)[0]}=`;
   const request = app.protocol === "https:" ? httpsRequest : httpRequest;
+  const allowedHosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+  const allowedOrigins = allowedHosts.map((host) => `http://${host}`);
   const server = createServer((req, res) => {
+    const { host, origin } = req.headers;
+    const safeMethod = ["GET", "HEAD", "OPTIONS"].includes(req.method);
+    if (!allowedHosts.includes(host) || (!safeMethod && origin !== undefined && !allowedOrigins.includes(origin))) {
+      res.writeHead(403).end("Forbidden");
+      return;
+    }
+
     const headers = proxyHeaders(req.headers);
     if (req.headers["transfer-encoding"]) headers["transfer-encoding"] = req.headers["transfer-encoding"];
     const cookies = (headers.cookie ?? "").split(";").map((cookie) => cookie.trim())

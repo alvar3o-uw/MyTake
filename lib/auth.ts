@@ -15,7 +15,45 @@ function createAuth() {
     trustedOrigins: [new URL(baseURL).origin],
     database: drizzleAdapter(getDb(), { provider: "pg", schema, transaction: true }),
     emailAndPassword: { enabled: true },
-    disabledPaths: ["/change-email", "/change-password", "/update-user", "/delete-user", "/delete-user/callback"],
+    disabledPaths: [
+      "/account-info",
+      "/callback/:id",
+      "/change-email",
+      "/change-password",
+      "/delete-user",
+      "/delete-user/callback",
+      "/error",
+      "/get-access-token",
+      "/link-social",
+      "/list-accounts",
+      "/list-sessions",
+      "/ok",
+      "/refresh-token",
+      "/request-password-reset",
+      "/reset-password",
+      "/reset-password/:token",
+      "/revoke-other-sessions",
+      "/revoke-session",
+      "/revoke-sessions",
+      "/send-verification-email",
+      "/sign-in/social",
+      "/unlink-account",
+      "/update-session",
+      "/update-user",
+      "/verify-email",
+      "/verify-password",
+    ],
+    plugins: [{
+      id: "disable-unused-auth-callbacks",
+      async onRequest(request, context) {
+        // Better Auth 1.7.29 compares disabledPaths literally.
+        const basePath = new URL(context.baseURL).pathname.replace(/\/+$/, "");
+        const path = new URL(request.url).pathname;
+        if (path.startsWith(`${basePath}/callback/`) || path.startsWith(`${basePath}/reset-password/`)) {
+          return { response: new Response("Not Found", { status: 404 }) };
+        }
+      },
+    }],
   });
 }
 

@@ -23,9 +23,13 @@ const titleKeys = {
   tv: { name: "name", original: "original_name", date: "first_air_date", alternatives: "results" },
 } as const;
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function object(value: unknown): Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new TmdbError("unavailable");
-  return value as Record<string, unknown>;
+  if (!isObject(value)) throw new TmdbError("unavailable");
+  return value;
 }
 
 function list(value: unknown): unknown[] {
@@ -84,16 +88,19 @@ function catalogTitle(
 function displayName(mediaType: MediaType, row: Record<string, unknown>) {
   const keys = titleKeys[mediaType];
   const translations = list(object(row.translations).translations).map(object);
-  const alternatives = list(object(row.alternative_titles)[keys.alternatives]).map(object);
+  const alternatives = list(object(row.alternative_titles)[keys.alternatives]);
   const us = translations.find(entry => entry.iso_639_1 === "en" && entry.iso_3166_1 === "US");
   const english = us ? string(object(us.data)[keys.name] ?? "").trim() : "";
   if (english) return { name: english, isRomaji: false };
 
-  const romaji = alternatives.find(entry =>
-    /^(?:r[oō]maji|(?:hepburn )?romanization)$/i.test(string(entry.type).trim()) && string(entry.title).trim(),
-  );
-  const name = romaji ? string(romaji.title).trim() : "";
-  return { name, isRomaji: Boolean(romaji) };
+  for (const entry of alternatives) {
+    if (!isObject(entry) || typeof entry.type !== "string" || typeof entry.title !== "string") continue;
+    const name = entry.title.trim();
+    if (name && /^(?:r[oō]maji|(?:hepburn )?romanization)$/i.test(entry.type.trim())) {
+      return { name, isRomaji: true };
+    }
+  }
+  return { name: "", isRomaji: false };
 }
 
 async function fetchTitle(mediaType: MediaType, id: number, priority: "library" | "interactive") {
@@ -145,8 +152,13 @@ export async function searchTitles(query: string): Promise<CatalogTitle[]> {
     path: "/3/search/multi",
     params: { query, include_adult: "false", language: "en-US" },
   }));
-  const hits = list(response.results).map(object).flatMap(row => {
-    const mediaType = string(row.media_type);
+  let droppedRow = false;
+  const hits = list(response.results).flatMap(row => {
+    if (!isObject(row) || typeof row.media_type !== "string") {
+      droppedRow = true;
+      return [];
+    }
+    const mediaType = row.media_type;
     return mediaType === "movie" || mediaType === "tv" ? [{ mediaType, row } as const] : [];
   }).slice(0, 8);
 
@@ -172,6 +184,6 @@ export async function searchTitles(query: string): Promise<CatalogTitle[]> {
   }));
 
   const titles = results.filter(title => title !== null);
-  if (hits.length && !titles.length) throw new TmdbError("unavailable");
+  if ((droppedRow || hits.length) && !titles.length) throw new TmdbError("unavailable");
   return titles;
 }
