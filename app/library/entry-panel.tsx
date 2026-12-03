@@ -1,7 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
-import { useEffect, useId, useRef, useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, useTransition, type FormEvent, type KeyboardEvent } from "react";
 import { addEntryAction, deleteEntryAction, updateEntryAction } from "@/app/actions/entries";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerClose, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
@@ -15,6 +15,7 @@ import type { CatalogTitle } from "@/lib/tmdb";
 import { cn } from "@/lib/utils";
 import { formatRating, Poster, StatusIcon, statuses, titleMeta, type Status } from "./badges";
 import { QuoteMark, UNAVAILABLE } from "./entry-list";
+import { useDelayedFlag, useWide } from "./hooks";
 import type { LibraryItem } from "./types";
 
 export type PanelContent = { kind: "add"; title: CatalogTitle } | { kind: "edit"; item: LibraryItem };
@@ -41,25 +42,34 @@ function ratingProblem(text: string) {
   return value && Number(whole) * 10 + Number(tenth) > 100 ? messages.rating : undefined;
 }
 
-function subscribeWide(onChange: () => void) {
-  const query = window.matchMedia("(min-width: 768px)");
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
+const TABBABLE = "button, input, textarea, select, a[href], [tabindex]";
 
-/** The panel slides from the right at 768px and up, and is a bottom sheet below. */
-function useWide() {
-  return useSyncExternalStore(subscribeWide, () => window.matchMedia("(min-width: 768px)").matches, () => false);
+/** Tab and Shift+Tab wrap inside the panel, so focus never lands on Base UI's focus guards between the ends. */
+function wrapTab(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== "Tab") return;
+  const panel = event.currentTarget;
+  const stops = Array.from(panel.querySelectorAll<HTMLElement>(TABBABLE))
+    .filter((element) => element.tabIndex >= 0 && !(element as HTMLButtonElement).disabled);
+  if (stops.length === 0) return;
+  const active = document.activeElement;
+  const atEdge = event.shiftKey ? active === stops[0] || active === panel : active === stops.at(-1);
+  if (!atEdge) return;
+  event.preventDefault();
+  (event.shiftKey ? stops.at(-1) : stops[0])?.focus();
 }
 
 export function contentKey(content: PanelContent) {
   return content.kind === "edit" ? content.item.id : `${content.title.mediaType}-${content.title.id}`;
 }
 
-/** One panel for adding and editing an entry (Q52): a drawer from the right, or a bottom sheet on phones. */
-export function EntryPanel({ open, content, onClose, onSaved, onDeleted }: {
+/** One panel for adding and editing an entry (Q52): a drawer from the right, or a bottom sheet on phones.
+ *  `instant`: opened from the keyboard (or the URL), so it appears without motion. `returnFocus`: where focus goes
+ *  on close (the card that opened it, or the Add field). */
+export function EntryPanel({ open, content, instant, returnFocus, onClose, onSaved, onDeleted }: {
   open: boolean;
   content: PanelContent | null;
+  instant: boolean;
+  returnFocus: () => HTMLElement | null;
   onClose: () => void;
   onSaved: (entry: Entry, content: PanelContent) => void;
   onDeleted: (id: string) => void;
@@ -67,7 +77,12 @@ export function EntryPanel({ open, content, onClose, onSaved, onDeleted }: {
   const wide = useWide();
   return (
     <Drawer open={open} onOpenChange={(next) => { if (!next) onClose(); }} swipeDirection={wide ? "right" : "down"}>
-      <DrawerContent className="data-[swipe-axis=x]:max-w-[calc(100vw-2rem)]">
+      <DrawerContent
+        className="data-[swipe-axis=x]:max-w-[calc(100vw-2rem)]"
+        data-instant={instant || undefined}
+        onKeyDown={wrapTab}
+        finalFocus={() => returnFocus() ?? true}
+      >
         {content && (
           <EntryForm key={contentKey(content)} content={content} onSaved={onSaved} onDeleted={onDeleted} />
         )}
@@ -89,6 +104,7 @@ function EntryForm({ content, onSaved, onDeleted }: {
   const [take, setTake] = useState(editing?.take ?? "");
   const [errors, setErrors] = useState<{ rating?: string; take?: string; form?: string }>({});
   const [saving, startSave] = useTransition();
+  const showSpinner = useDelayedFlag(saving);
   const ratingRef = useRef<HTMLInputElement>(null);
   const takeRef = useRef<HTMLTextAreaElement>(null);
   const takeLength = Array.from(take).length;
@@ -163,9 +179,16 @@ function EntryForm({ content, onSaved, onDeleted }: {
             onValueChange={(value) => { if (value[0]) pickStatus(value[0] as Status); }}
             className="lib-segments"
             spacing={1}
+            disabled={saving}
           >
             {statuses.map(({ value, label }) => (
-              <ToggleGroupItem key={value} value={value} className={cn("lib-segment", `lib-${value}`)}>
+              <ToggleGroupItem
+                key={value}
+                value={value}
+                className={cn("lib-segment", `lib-${value}`)}
+                // Base UI's composite starts its Tab stop on the item marked active (as Tabs and Radio do).
+                data-composite-item-active={value === status ? "" : undefined}
+              >
                 <StatusIcon status={value} />
                 {label}
               </ToggleGroupItem>
@@ -185,6 +208,7 @@ function EntryForm({ content, onSaved, onDeleted }: {
                 autoComplete="off"
                 placeholder="9.4"
                 value={rating}
+                readOnly={saving}
                 onChange={(event) => setRating(event.target.value)}
                 aria-invalid={errors.rating ? true : undefined}
                 aria-describedby={errors.rating ? `${id}-rating-error` : `${id}-rating-hint`}
@@ -206,6 +230,7 @@ function EntryForm({ content, onSaved, onDeleted }: {
               name="take"
               placeholder="What stayed with you?"
               value={take}
+              readOnly={saving}
               onChange={(event) => setTake(event.target.value)}
               aria-invalid={errors.take ? true : undefined}
               aria-describedby={`${id}-take-count${errors.take ? ` ${id}-take-error` : ""}`}
@@ -222,22 +247,31 @@ function EntryForm({ content, onSaved, onDeleted }: {
       <div className="lib-footer">
         {errors.form && <p role="alert" className="lib-alert">{errors.form}</p>}
         <Button type="submit" disabled={saving} aria-busy={saving || undefined}>
-          {saving && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
+          {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
           {editing ? "Save changes" : "Add to library"}
         </Button>
-        {editing && <DeleteControl id={editing.id} onDeleted={onDeleted} />}
+        {editing && <DeleteControl id={editing.id} locked={saving} onDeleted={onDeleted} />}
       </div>
     </form>
   );
 }
 
 /** Delete asks in place (Q42): Cancel takes Delete's spot, and "Yes, delete" ignores clicks for its first 400 ms. */
-function DeleteControl({ id, onDeleted }: { id: string; onDeleted: (id: string) => void }) {
+function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean; onDeleted: (id: string) => void }) {
   const questionId = useId();
   const [confirming, setConfirming] = useState(false);
   const [armed, setArmed] = useState(false);
   const [failed, setFailed] = useState(false);
   const [deleting, startDelete] = useTransition();
+  const showSpinner = useDelayedFlag(deleting);
+  const deleteRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const toggled = useRef(false);
+
+  // The button that was pressed goes away, so focus moves to the one now in its spot (Cancel, then Delete again).
+  useEffect(() => {
+    if (toggled.current) (confirming ? cancelRef : deleteRef).current?.focus();
+  }, [confirming]);
 
   useEffect(() => {
     if (!confirming) return;
@@ -246,6 +280,7 @@ function DeleteControl({ id, onDeleted }: { id: string; onDeleted: (id: string) 
   }, [confirming]);
 
   function cancel() {
+    toggled.current = true;
     setConfirming(false);
     setArmed(false);
   }
@@ -266,7 +301,17 @@ function DeleteControl({ id, onDeleted }: { id: string; onDeleted: (id: string) 
   if (!confirming) {
     return (
       <div className="lib-delete-row">
-        <Button type="button" variant="outline-destructive" onClick={() => { setFailed(false); setConfirming(true); }}>
+        <Button
+          type="button"
+          ref={deleteRef}
+          variant="outline-destructive"
+          disabled={locked}
+          onClick={() => {
+            toggled.current = true;
+            setFailed(false);
+            setConfirming(true);
+          }}
+        >
           Delete
         </Button>
       </div>
@@ -277,9 +322,9 @@ function DeleteControl({ id, onDeleted }: { id: string; onDeleted: (id: string) 
     <div className="lib-delete-row" role="group" aria-labelledby={questionId}>
       {failed && <p role="alert" className={cn("lib-alert", "lib-question")}>{messages["delete-failed"]}</p>}
       <p id={questionId} className="lib-question">Delete this entry?</p>
-      <Button type="button" variant="outline" onClick={cancel}>Cancel</Button>
-      <Button type="button" variant="destructive" onClick={confirm} aria-busy={deleting || undefined}>
-        {deleting && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
+      <Button ref={cancelRef} type="button" variant="outline" onClick={cancel}>Cancel</Button>
+      <Button type="button" variant="destructive" onClick={confirm} disabled={deleting} aria-busy={deleting || undefined}>
+        {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
         Yes, delete
       </Button>
     </div>

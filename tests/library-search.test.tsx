@@ -1,5 +1,5 @@
 // AC4's slice 4 view tests: the Add field's live dropdown (Q39).
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import {
   addField, advance, copperKite, frostGarden, fruitMarket, harborResult, kiteResult, paperMaze, quietHarbor,
@@ -174,4 +174,30 @@ test("picking a new title opens the add form; picking a logged one opens its ent
   expect(within(edit).getByRole("button", { name: "Save changes" })).toBeTruthy();
   expect((within(edit).getByRole("textbox", { name: "Your take" }) as HTMLTextAreaElement).value)
     .toBe(quietHarbor.take);
+});
+
+test("results from an older text stay in view but can't be picked until the new text's reply lands", async () => {
+  let answer = () => {};
+  const fetchMock = stubSearch((url) => url.endsWith("q=fr")
+    ? reply([frostGarden])
+    : new Promise<Response>((resolve) => { answer = () => resolve(reply([fruitMarket])); }));
+  const user = await renderLibrary([]);
+
+  await user.type(addField(), "fr");
+  expect((await screen.findByRole("option", { name: /Frost Garden/ })).getAttribute("aria-disabled")).not.toBe("true");
+  await user.type(addField(), "u");
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+  const stale = screen.getByRole("option", { name: /Frost Garden/ });
+  expect(stale.getAttribute("aria-disabled")).toBe("true");
+  await user.click(stale);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.keyboard("{ArrowDown}{Enter}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  await act(async () => answer());
+  const fresh = await screen.findByRole("option", { name: /Fruit Market/ });
+  expect(fresh.getAttribute("aria-disabled")).not.toBe("true");
+  await user.click(fresh);
+  expect(await screen.findByRole("dialog", { name: "Fruit Market" })).toBeTruthy();
 });

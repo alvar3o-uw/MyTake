@@ -21,12 +21,14 @@ const results = json({
 const saveAction = "**/library?entry=*";
 const openFirst = [{ click: card }];
 // The panel slides (or, with reduced motion, fades) in over --mt-state; capture it once it has finished opening.
+// The main state waits too, so the streamed list has settled before the probe locates its card.
 const settle = { wait: 600 };
 
 const states = [
   {
     name: "library",
     route: "/library",
+    steps: [settle],
     ready: { selector: card },
     probe: { selector: card, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },

@@ -1,5 +1,5 @@
 // The library list (AC11): entries, scores, title unavailable (AC9), empty, loading (O6), opening an entry, sign out.
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { signOut } from "@/lib/auth-client";
 import {
@@ -126,4 +126,21 @@ test("sign out shows busy with its label kept, then goes to /", async () => {
   expect(router.replace).not.toHaveBeenCalled();
   await act(async () => finish());
   expect(router.replace).toHaveBeenCalledWith("/");
+});
+
+test("the sign-out spinner waits 200 ms before showing, while the busy state is immediate", async () => {
+  let finish = () => {};
+  vi.mocked(signOut).mockReturnValue(new Promise((resolve) => { finish = () => resolve({ data: null, error: null }); }) as never);
+  await renderLibrary();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const button = screen.getByRole("button", { name: "Sign out" }) as HTMLButtonElement;
+
+  fireEvent.click(button);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(button.querySelector('[data-slot="spinner"]')).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(199));
+  expect(button.querySelector('[data-slot="spinner"]')).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(button.querySelector('[data-slot="spinner"]')).not.toBeNull();
+  await act(async () => finish());
 });

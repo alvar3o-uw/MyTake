@@ -21,13 +21,16 @@ export function QuoteMark({ className }: { className?: string }) {
   );
 }
 
-function EntryCard({ item, onOpen }: { item: LibraryItem; onOpen: (item: LibraryItem) => void }) {
+/** `byKeyboard`: opened with Enter (a click with no pointer presses), so the panel opens without motion. */
+export type OpenEntry = (item: LibraryItem, byKeyboard: boolean, card: HTMLElement) => void;
+
+function EntryCard({ item, onOpen }: { item: LibraryItem; onOpen: OpenEntry }) {
   const { title } = item;
 
   function open(event: MouseEvent<HTMLAnchorElement>) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    onOpen(item);
+    onOpen(item, event.detail === 0, event.currentTarget);
   }
 
   return (
@@ -63,7 +66,7 @@ function EntryCard({ item, onOpen }: { item: LibraryItem; onOpen: (item: Library
 /** The A–Z list: poster cards from 768px, a poster wall below. */
 export function EntryList({ entries, onOpen, onAdd }: {
   entries: Promise<LibraryItem[]>;
-  onOpen: (item: LibraryItem) => void;
+  onOpen: OpenEntry;
   onAdd: () => void;
 }) {
   const items = use(entries);

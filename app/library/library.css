@@ -189,6 +189,16 @@
   color: var(--mt-accent);
 }
 
+.lib-result[data-highlighted] .lib-result-meta {
+  color: var(--mt-text-2);
+}
+
+/* Results from an older text, shown until the new reply lands: in view, but not pickable. */
+.lib-result[data-disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .lib-result-poster {
   flex: none;
   width: 40px;
@@ -379,19 +389,23 @@
   transition: transform var(--mt-hover) var(--mt-ease);
 }
 
-.lib-entry:active {
+.lib-entry:active:not(:focus-visible) {
   transform: scale(0.98);
   transition-duration: var(--mt-press);
 }
 
 .lib-poster {
   display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 2 / 3;
   object-fit: cover;
   border-radius: var(--mt-radius-wall-poster);
   background: var(--mt-surface-2);
+}
+
+/* The big poster sizes belong to library entries only; search thumbnails and the panel set their own. */
+.lib-entry .lib-poster {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 3;
   box-shadow: var(--mt-shadow);
   transition: transform var(--mt-hover) var(--mt-ease), box-shadow var(--mt-hover) var(--mt-ease);
 }
@@ -482,7 +496,7 @@
     outline-offset: 3px;
   }
 
-  .lib-poster {
+  .lib-entry .lib-poster {
     width: 132px;
     height: 198px;
     border-radius: var(--mt-radius-poster);
@@ -557,7 +571,7 @@
     transform: translateY(-3px);
   }
 
-  .lib-entry:hover:active {
+  .lib-entry:hover:active:not(:focus-visible) {
     transform: translateY(-3px) scale(0.98);
   }
 }
@@ -596,10 +610,14 @@
 }
 
 /* ---------- Entry panel ---------- */
+/* The panel's body scrolls inside the drawer, so its fields, error, Save and Delete stay reachable at 200% zoom. */
 .lib-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  min-height: 100%;
   padding: var(--mt-space-6);
   gap: var(--mt-space-6);
 }
@@ -616,6 +634,7 @@
   width: 112px;
   height: 168px;
   border-radius: var(--mt-radius-poster);
+  box-shadow: var(--mt-shadow);
 }
 
 .lib-panel-title {
@@ -634,11 +653,25 @@
   font-weight: 700;
 }
 
+/* Pinned to the panel (outside the scrolling body), with a fill so scrolled text never shows through it. */
 .lib-close {
   position: absolute;
   top: var(--mt-space-3);
   right: var(--mt-space-3);
   z-index: 1;
+  background: var(--mt-surface);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lib-close:hover {
+    background: var(--mt-surface-2);
+  }
+}
+
+/* A panel opened from the keyboard (or by the URL) appears and leaves without the slide or fade. */
+[data-slot="drawer-popup"][data-instant],
+[data-slot="drawer-overlay"]:has(~ [data-slot="drawer-viewport"] [data-instant]) {
+  transition: none;
 }
 
 .lib-fields {
@@ -832,8 +865,8 @@
 @media (prefers-reduced-motion: reduce) {
   .lib-entry,
   .lib-entry:hover,
-  .lib-entry:active,
-  .lib-entry:hover:active,
+  .lib-entry:active:not(:focus-visible),
+  .lib-entry:hover:active:not(:focus-visible),
   .lib-entry:hover .lib-poster {
     transform: none;
   }

@@ -6,30 +6,13 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Poster, StatusChip, titleMeta } from "./badges";
+import { useDelayedFlag, useWide } from "./hooks";
 import type { LibraryItem, SearchResult } from "./types";
 
 const PAUSE_MS = 300; // ask once typing pauses (Q39)
-const SPINNER_DELAY_MS = 200; // a spinner waits 150–300 ms before showing...
-const SPINNER_MIN_MS = 300; // ...and once shown stays at least 300 ms
 
 type Reply = { query: string; results: SearchResult[]; down: boolean };
 export type Lookup = (result: SearchResult) => { logged: boolean; entry: LibraryItem | null };
-
-/** True once `on` has held for `delay` ms; once true, stays true for at least `min` ms. */
-function useDelayedFlag(on: boolean, delay: number, min: number) {
-  const [shown, setShown] = useState(false);
-  const shownAt = useRef(0);
-  useEffect(() => {
-    if (on === shown) return;
-    const wait = on ? delay : Math.max(0, min - (Date.now() - shownAt.current));
-    const timer = setTimeout(() => {
-      if (on) shownAt.current = Date.now();
-      setShown(on);
-    }, wait);
-    return () => clearTimeout(timer);
-  }, [on, shown, delay, min]);
-  return shown;
-}
 
 function letters(text: string) {
   return Array.from(text.trim()).length;
@@ -39,7 +22,8 @@ function letters(text: string) {
 export function AddSearch({ inputRef, lookup, onPick, shell = false }: {
   inputRef: RefObject<HTMLInputElement | null>;
   lookup: Lookup;
-  onPick: (result: SearchResult) => void;
+  /** `byKeyboard`: picked with Enter, so the panel opens without motion. */
+  onPick: (result: SearchResult, byKeyboard: boolean) => void;
   /** The static shell's copy, shown while the session check runs: no id, so the live field's id stays unique. */
   shell?: boolean;
 }) {
@@ -50,7 +34,8 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false }: {
   const latest = useRef(0);
   const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
   const box = useRef<HTMLDivElement>(null);
-  const searching = useDelayedFlag(pending, SPINNER_DELAY_MS, SPINNER_MIN_MS);
+  const searching = useDelayedFlag(pending);
+  const wide = useWide();
 
   // The list renders inline (Base UI's popup layer would hide the rest of the page from assistive tech while it's
   // open), so closing on a press outside is done here.
@@ -62,12 +47,13 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false }: {
     return () => document.removeEventListener("pointerdown", onPress);
   }, []);
 
-  // "/" focuses the Add field from anywhere on the page.
+  // "/" focuses the Add field from anywhere on the page, except while the panel holds the page inert.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (inputRef.current?.closest("[inert]")) return;
       event.preventDefault();
       inputRef.current?.focus();
     }
@@ -109,6 +95,8 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false }: {
 
   const open = !dismissed && letters(text) >= 2 && reply !== null;
   const hasResults = Boolean(reply?.results.length);
+  // Results belong to the text that asked for them: older ones stay in view (no flicker) but can't be picked.
+  const fresh = reply?.query === text.trim();
   const message = reply?.down
     ? "Search is down, try again"
     : reply && reply.results.length === 0 ? `No titles match “${reply.query}”` : null;
@@ -144,7 +132,7 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false }: {
             ref={inputRef}
             type="search"
             className="lib-add-input"
-            placeholder="Search films, shows and anime"
+            placeholder={wide ? "Search films, shows and anime" : "Films, shows and anime"}
             aria-label="Add a title: search films, shows and anime"
             autoComplete="off"
             spellCheck={false}
@@ -173,7 +161,7 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false }: {
                 )}
               </div>
             )}
-            {hasResults && <Autocomplete.List className="lib-results" aria-label="Matching titles">
+            {hasResults && <Autocomplete.List className="lib-results" aria-label="Matching titles" aria-busy={!fresh || undefined}>
               {(result: SearchResult) => {
                 const { logged, entry } = lookup(result);
                 return (
@@ -181,7 +169,10 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false }: {
                     key={`${result.mediaType}-${result.id}`}
                     value={result}
                     className="lib-result"
-                    onClick={() => onPick(result)}
+                    disabled={!fresh}
+                    onClick={(event) => {
+                      if (fresh) onPick(result, event.detail === 0);
+                    }}
                   >
                     <Poster url={result.posterUrl} className="lib-result-poster" />
                     <span className="lib-result-text">

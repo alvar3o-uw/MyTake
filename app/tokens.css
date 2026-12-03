@@ -9,6 +9,7 @@
   --mt-line: rgb(255 255 255 / 0.07);
   --mt-line-strong: rgb(255 255 255 / 0.12);
   --mt-line-hover: rgb(255 255 255 / 0.2);
+  --mt-line-field: #75706a; /* text field edges: 3.5:1 on the panel (surface), 3.8:1 on the field fill (bg) */
   --mt-text: #f3efe9;
   --mt-text-2: #b6b0a8;
   --mt-text-3: #8c867f;

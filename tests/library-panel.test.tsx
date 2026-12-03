@@ -186,8 +186,10 @@ test("delete asks in place: Cancel takes Delete's spot and Yes ignores clicks fo
   const confirm = within(dialog).getByRole("group", { name: "Delete this entry?" });
   expect(within(confirm).getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel", "Yes, delete"]);
   expect(within(dialog).queryByRole("button", { name: "Delete" })).toBeNull();
+  expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "Cancel" }));
   await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
   expect(within(dialog).queryByRole("group", { name: "Delete this entry?" })).toBeNull();
+  expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Delete" }));
 
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -202,4 +204,147 @@ test("delete asks in place: Cancel takes Delete's spot and Yes ignores clicks fo
   expect(Object.fromEntries(remove.mock.calls[0][0])).toEqual({ id: copperKite.id });
   vi.useRealTimers();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+// ---- Fix round 1 (screenshot review and live pass) ----
+
+const inPanel = (dialog: HTMLElement, name: string) => within(dialog).getByRole("button", { name }) as HTMLButtonElement;
+const locked = (element: HTMLElement) =>
+  (element as HTMLButtonElement).disabled || element.getAttribute("aria-disabled") === "true";
+const spinnerIn = (element: HTMLElement) => element.querySelector('[data-slot="spinner"]');
+const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+test("while the panel is open the page behind it is inert and \"/\" doesn't reach the Add field", async () => {
+  const { user, dialog } = await openEdit();
+
+  expect(document.querySelector("header")?.hasAttribute("inert")).toBe(true);
+  expect(document.querySelector("main")?.hasAttribute("inert")).toBe(true);
+  const save = inPanel(dialog, "Save changes");
+  save.focus();
+  await user.keyboard("/");
+  expect(document.activeElement).toBe(save);
+
+  await user.click(inPanel(dialog, "Close"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.querySelector("header")?.hasAttribute("inert")).toBe(false);
+  expect(document.querySelector("main")?.hasAttribute("inert")).toBe(false);
+});
+
+test("Tab and Shift+Tab wrap inside the panel with no empty stop", async () => {
+  const { user, dialog } = await openEdit();
+  const close = inPanel(dialog, "Close");
+  const remove = inPanel(dialog, "Delete");
+
+  remove.focus();
+  await user.tab();
+  expect(document.activeElement).toBe(close);
+  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(remove);
+});
+
+test("closing returns focus to the card that opened the panel", async () => {
+  const { user, dialog } = await openEdit();
+  await user.click(inPanel(dialog, "Close"));
+  await waitFor(() => expect(document.activeElement).toBe(card("Copper Kite")));
+});
+
+test("closing an add returns focus to the Add field", async () => {
+  const { user } = await openAdd();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(addField()));
+});
+
+test("the fields lock while a save is in flight and come back with the input after a failure", async () => {
+  let fail = () => {};
+  update.mockReturnValue(new Promise((_, reject) => { fail = () => reject(new Error("Failed to fetch")); }));
+  const { user, dialog } = await openEdit();
+
+  await user.clear(field(dialog, "Rating"));
+  await user.type(field(dialog, "Rating"), "7.5");
+  await user.click(inPanel(dialog, "Save changes"));
+  expect(field(dialog, "Rating").readOnly).toBe(true);
+  expect(field(dialog, "Your take").readOnly).toBe(true);
+  for (const name of ["Watchlist", "Watching", "Watched", "Delete"]) expect(locked(inPanel(dialog, name))).toBe(true);
+  await user.type(field(dialog, "Your take"), " and more");
+  expect(field(dialog, "Your take").value).toBe(copperKite.take);
+
+  await act(async () => fail());
+  await within(dialog).findByRole("alert");
+  expect(field(dialog, "Rating").readOnly).toBe(false);
+  expect(field(dialog, "Rating").value).toBe("7.5");
+  expect(field(dialog, "Your take").readOnly).toBe(false);
+  for (const name of ["Watchlist", "Watching", "Watched", "Delete"]) expect(locked(inPanel(dialog, name))).toBe(false);
+});
+
+test("a panel opened from the keyboard opens without motion; a pointer open keeps the slide", async () => {
+  const user = await renderLibrary([copperKite, paperMaze]);
+
+  await user.click(screen.getByRole("link", { name: /^Paper Maze/ }));
+  expect((await screen.findByRole("dialog", { name: "Paper Maze" })).hasAttribute("data-instant")).toBe(false);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  screen.getByRole("link", { name: /^Copper Kite/ }).focus();
+  await user.keyboard("{Enter}");
+  expect((await screen.findByRole("dialog", { name: "Copper Kite" })).hasAttribute("data-instant")).toBe(true);
+});
+
+test("a search result picked with Enter opens the add form without motion", async () => {
+  const user = await renderLibrary([paperMaze]);
+  await user.type(addField(), "kite");
+  await screen.findByRole("option", { name: /Copper Kite/ });
+  await user.keyboard("{ArrowDown}{Enter}");
+  expect((await screen.findByRole("dialog", { name: "Copper Kite" })).hasAttribute("data-instant")).toBe(true);
+});
+
+test("the save and delete spinners wait 200 ms before showing, while the busy state is immediate", async () => {
+  let finish = () => {};
+  update.mockReturnValue(new Promise((resolve) => { finish = () => resolve({ ok: false, error: "title-unavailable" }); }));
+  let finishDelete = () => {};
+  remove.mockReturnValue(new Promise((resolve) => { finishDelete = () => resolve({ ok: false, error: "invalid-input" }); }));
+  const { dialog } = await openEdit();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+
+  const save = inPanel(dialog, "Save changes");
+  fireEvent.click(save);
+  expect(save.getAttribute("aria-busy")).toBe("true");
+  expect(save.disabled).toBe(true);
+  expect(spinnerIn(save)).toBeNull();
+  await later(199);
+  expect(spinnerIn(save)).toBeNull();
+  await later(1);
+  expect(spinnerIn(save)).not.toBeNull();
+  await act(async () => finish());
+  await later(300);
+
+  fireEvent.click(inPanel(dialog, "Delete"));
+  await later(400);
+  const yes = inPanel(dialog, "Yes, delete");
+  fireEvent.click(yes);
+  expect(yes.getAttribute("aria-busy")).toBe("true");
+  expect(spinnerIn(yes)).toBeNull();
+  await later(200);
+  expect(spinnerIn(yes)).not.toBeNull();
+  await act(async () => finishDelete()); // React keeps later transitions waiting on an action that never ends
+});
+
+test("card clicks are ignored for 400 ms after the panel closes, so a double click can't open the next card", async () => {
+  update.mockResolvedValue({ ok: true, entry: { ...copperKite, ...saved } });
+  const { user, dialog } = await openEdit();
+  vi.useFakeTimers({ toFake: ["Date"] });
+
+  await user.click(inPanel(dialog, "Save changes"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await user.click(card("Paper Maze"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  vi.advanceTimersByTime(400);
+  await user.click(card("Paper Maze"));
+  expect(await screen.findByRole("dialog", { name: "Paper Maze" })).toBeTruthy();
+});
+
+test("the selected status is the status group's Tab stop", async () => {
+  const { dialog } = await openEdit();
+  expect(inPanel(dialog, "Watched").tabIndex).toBe(0);
+  expect(inPanel(dialog, "Watchlist").tabIndex).toBe(-1);
+  expect(inPanel(dialog, "Watching").tabIndex).toBe(-1);
 });
