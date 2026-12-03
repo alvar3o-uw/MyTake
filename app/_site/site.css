@@ -1,0 +1,283 @@
+/* The site's frame (top bar, footer) and the small signed-out screens (sign-up, sign-in, About). Plain CSS with
+   site- prefixed classes (this repo's Turbopack rule loads every .css as global CSS). Tokens: app/tokens.css. */
+
+/* ---------- Page frame: the footer sits at the bottom of the window on short pages ---------- */
+.site-page {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.site-page > main {
+  flex: 1 0 auto;
+  width: 100%;
+}
+
+.site-wrap {
+  max-width: var(--mt-content);
+  margin: 0 auto;
+  padding: 0 var(--mt-gutter);
+}
+
+/* ---------- Top bar (signed out): one row at every width ---------- */
+.site-top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--mt-bg-bar);
+  border-bottom: 1px solid var(--mt-line);
+}
+
+.site-top-inner {
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mt-space-4);
+}
+
+.site-brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--mt-target);
+  color: var(--mt-text);
+  text-decoration: none;
+  font: 600 var(--mt-size-wordmark) / 1 var(--mt-display);
+  letter-spacing: -0.01em;
+  border-radius: 10px;
+}
+
+.site-brand-take {
+  color: var(--mt-accent);
+}
+
+.site-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--mt-space-2);
+}
+
+/* ---------- Footer ---------- */
+.site-foot {
+  border-top: 1px solid var(--mt-line);
+}
+
+.site-foot-inner {
+  padding-top: var(--mt-space-6);
+  padding-bottom: 32px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mt-space-2) var(--mt-space-6);
+}
+
+.site-foot-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mt-space-1) var(--mt-space-2);
+  margin-right: -10px;
+}
+
+.site-foot-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--mt-target);
+  padding: 0 10px;
+  border-radius: 10px;
+  color: var(--mt-text-2);
+  font: 700 var(--mt-size-meta) / 1 var(--mt-body);
+  text-decoration: none;
+  transition: color var(--mt-hover) var(--mt-ease);
+}
+
+/* ---------- An inline link in a sentence ("Have an account? Sign in"): underlined, 44px tall to tap ---------- */
+.site-switch {
+  margin: 0;
+  color: var(--mt-text-3);
+  font: 700 var(--mt-size-body) / 1.4 var(--mt-body);
+}
+
+.site-link {
+  display: inline-block;
+  padding: 11px 2px;
+  color: var(--mt-text);
+  text-decoration: underline;
+  text-decoration-color: var(--mt-accent-line);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  transition: text-decoration-color var(--mt-hover) var(--mt-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .site-foot-nav a:hover {
+    color: var(--mt-text);
+  }
+
+  .site-link:hover {
+    text-decoration-color: var(--mt-accent);
+  }
+}
+
+/* ---------- Sign-up and sign-in ---------- */
+.auth {
+  width: 100%;
+  max-width: calc(420px + 2 * var(--mt-gutter));
+  margin: 0 auto;
+  padding: var(--mt-space-9) var(--mt-gutter) 96px;
+}
+
+.auth-title,
+.about-title {
+  margin: 0;
+  font: 600 var(--mt-size-head) / 1.05 var(--mt-display);
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+
+.auth-form {
+  margin-top: var(--mt-space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--mt-space-5);
+  padding: var(--mt-space-6);
+  border-radius: var(--mt-radius-card);
+  background: var(--mt-surface);
+}
+
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mt-space-2);
+}
+
+.auth-label {
+  color: var(--mt-text-2);
+  font: 700 var(--mt-size-meta) / 1.2 var(--mt-body);
+}
+
+.auth-hint {
+  margin: 0;
+  color: var(--mt-text-3);
+  font: 700 var(--mt-size-meta) / 1.4 var(--mt-body);
+}
+
+.auth-field-error {
+  margin: 0;
+  color: var(--mt-destructive);
+  font: 700 var(--mt-size-meta) / 1.4 var(--mt-body);
+}
+
+.auth-alert {
+  margin: 0;
+  padding: var(--mt-space-3) var(--mt-space-4);
+  border-radius: var(--mt-space-4);
+  background: rgb(255 107 107 / 0.1);
+  color: var(--mt-text);
+  font-size: var(--mt-size-body);
+  line-height: 1.4;
+}
+
+.auth-alert .site-link {
+  padding-block: 0;
+}
+
+.auth-submit {
+  width: 100%;
+}
+
+.auth .site-switch {
+  margin-top: var(--mt-space-4);
+  text-align: center;
+}
+
+/* ---------- About ---------- */
+.about {
+  width: 100%;
+  max-width: calc(40rem + 2 * var(--mt-gutter));
+  margin: 0 auto;
+  padding: var(--mt-space-9) var(--mt-gutter) 96px;
+}
+
+.about-lede {
+  margin: var(--mt-space-5) 0 0;
+  color: var(--mt-text-2);
+  font: 600 20px / 1.5 var(--mt-body);
+  text-wrap: pretty;
+}
+
+.about-tmdb {
+  margin-top: var(--mt-space-8);
+  padding-top: var(--mt-space-6);
+  border-top: 1px solid var(--mt-line);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--mt-space-3);
+  color: var(--mt-text-2);
+  font-size: var(--mt-size-body);
+  line-height: 1.5;
+}
+
+.about-tmdb p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+/* TMDB's logo stays smaller and quieter than MyTake's wordmark (TMDB's terms §3); the link is 44px tall to tap. */
+.about-logo {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--mt-target);
+  padding: 0 var(--mt-space-1);
+  margin-left: calc(-1 * var(--mt-space-1));
+  border-radius: var(--mt-space-2);
+}
+
+.about-logo img {
+  display: block;
+  width: auto;
+  height: 11px;
+}
+
+.about-notice {
+  color: var(--mt-text-3);
+}
+
+/* ---------- Narrow windows ---------- */
+@media (max-width: 860px) {
+  .auth-title,
+  .about-title {
+    font-size: var(--mt-size-head-narrow);
+  }
+}
+
+@media (max-width: 767px) {
+  .site-top-inner {
+    height: 64px;
+  }
+
+  .site-foot-inner {
+    padding-top: var(--mt-space-4);
+    padding-bottom: var(--mt-space-6);
+  }
+
+  .site-foot-nav {
+    margin-left: -10px;
+    margin-right: 0;
+  }
+
+  .auth,
+  .about {
+    padding-top: var(--mt-space-8);
+    padding-bottom: var(--mt-space-9);
+  }
+
+  .auth-form {
+    padding: var(--mt-space-5);
+  }
+
+  .about-lede {
+    font-size: 17px;
+  }
+}

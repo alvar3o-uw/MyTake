@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { SiteFooter, SitePage } from "@/app/_site/chrome";
 import type { Entry } from "@/lib/dal";
 import { AddSearch, type Lookup } from "./add-search";
 import { EntryList, LibrarySkeleton, type OpenEntry } from "./entry-list";
@@ -121,7 +122,7 @@ export function LibraryScreen({ entries }: { entries: Promise<LibraryItem[]> | n
   const panelOpen = current !== null;
 
   return (
-    <>
+    <SitePage>
       <header className="lib-top" inert={panelOpen}>
         <div className="lib-top-inner">
           <Link className="lib-brand" href="/library" aria-label="MyTake, library">
@@ -150,6 +151,8 @@ export function LibraryScreen({ entries }: { entries: Promise<LibraryItem[]> | n
         </Suspense>
       </main>
 
+      <SiteFooter signedIn inert={panelOpen} />
+
       <EntryPanel
         open={panelOpen}
         content={shown}
@@ -159,6 +162,6 @@ export function LibraryScreen({ entries }: { entries: Promise<LibraryItem[]> | n
         onSaved={saved}
         onDeleted={deleted}
       />
-    </>
+    </SitePage>
   );
 }

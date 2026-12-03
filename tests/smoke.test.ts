@@ -6,7 +6,7 @@ import { expect, test } from "vitest";
 
 const hostname = "127.0.0.1";
 
-test("the production homepage responds with a MyTake heading", async () => {
+test("the production homepage responds with the landing's headline", async () => {
   const listener = createServer().listen(0, hostname);
   await once(listener, "listening");
   const { port } = listener.address() as AddressInfo;
@@ -42,7 +42,7 @@ test("the production homepage responds with a MyTake heading", async () => {
     }
 
     expect(response.status).toBe(200);
-    expect(await response.text()).toMatch(/<h1(?:\s[^>]*)?>\s*MyTake\s*<\/h1>/);
+    expect(await response.text()).toMatch(/<h1(?:\s[^>]*)?>\s*Your take on what you watch\.\s*<\/h1>/);
   } finally {
     // npm starts Next.js through a shell, so signal the entire process group.
     if (server.pid) {

@@ -5,7 +5,7 @@ import { Plus } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { Poster, StatusChip, titleMeta } from "./badges";
+import { ResultContent } from "./badges";
 import { useDelayedFlag, useWide } from "./hooks";
 import type { LibraryItem, SearchResult } from "./types";
 
@@ -174,17 +174,7 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false }: {
                       if (fresh) onPick(result, event.detail === 0);
                     }}
                   >
-                    <Poster url={result.posterUrl} className="lib-result-poster" />
-                    <span className="lib-result-text">
-                      <span className="lib-result-name">{result.name}</span>
-                      <span className="lib-result-meta">{titleMeta(result)}</span>
-                    </span>
-                    {logged && (
-                      <span className="lib-result-logged">
-                        <span>In library</span>
-                        {entry && <StatusChip status={entry.status} />}
-                      </span>
-                    )}
+                    <ResultContent title={result} logged={logged} status={entry?.status ?? null} />
                   </Autocomplete.Item>
                 );
               }}

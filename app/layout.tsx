@@ -22,7 +22,8 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`dark ${fredoka.variable} ${nunito.variable}`}>
+    // The landing's head script adds its motion classes to <html> before React hydrates (app/page.tsx).
+    <html lang="en" className={`dark ${fredoka.variable} ${nunito.variable}`} suppressHydrationWarning>
       <body>{children}</body>
     </html>
   );

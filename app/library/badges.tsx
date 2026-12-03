@@ -1,7 +1,10 @@
+// The library's parts: the library screen uses them live, and the landing's sample uses them as read-only pictures.
 import { Circle, CircleCheck, Contrast } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { CatalogTitle } from "@/lib/tmdb";
 import type { LibraryItem } from "./types";
+
+export const UNAVAILABLE = "Title unavailable right now";
 
 export type Status = LibraryItem["status"];
 export const statuses: { value: Status; label: string }[] = [
@@ -57,15 +60,79 @@ export function ScoreRing({ rating }: { rating: number | null }) {
 }
 
 /** A poster from TMDB's image server, a tile with the title when there's no poster, or a blank tile. */
-export function Poster({ url, name, className }: { url: string | null | undefined; name?: string; className?: string }) {
+export function Poster({ url, name, className, loading }: {
+  url: string | null | undefined;
+  name?: string;
+  className?: string;
+  loading?: "lazy";
+}) {
   if (url) {
     // Plain images from TMDB's image server, no Next.js optimizer (Q45: no stored copies).
     // eslint-disable-next-line @next/next/no-img-element
-    return <img className={cn("lib-poster", className)} src={url} alt="" decoding="async" />;
+    return <img className={cn("lib-poster", className)} src={url} alt="" decoding="async" loading={loading} />;
   }
   return (
     <span className={cn("lib-poster", "lib-poster-tile", className)} aria-hidden="true">
       {name}
     </span>
+  );
+}
+
+export function QuoteMark({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="14" height="11" viewBox="0 0 25 20" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M10.5 1C5 2 .5 6.5.5 14.5a5 5 0 1 0 5-5c.3-2.5 2-4.7 5-5.9zM24.5 1c-5.5 1-10 5.5-10 13.5a5 5 0 1 0 5-5c.3-2.5 2-4.7 5-5.9z"
+      />
+    </svg>
+  );
+}
+
+/** An entry's words beside its poster: title, year · medium, status chip, score ring and the take bubble. */
+export function EntryBody({ item }: { item: Pick<LibraryItem, "status" | "rating" | "take" | "title"> }) {
+  const { title } = item;
+  return (
+    <span className="lib-body">
+      <span className="lib-title">{title?.name ?? UNAVAILABLE}</span>
+      <span className="lib-details">
+        {title && <span className="lib-meta">{titleMeta(title)}</span>}
+        <span className="lib-badges">
+          <StatusChip status={item.status} />
+          <ScoreRing rating={item.rating} />
+        </span>
+      </span>
+      {item.take && (
+        <span className="lib-take">
+          <span className="lib-take-text">
+            <QuoteMark className="lib-quote" />
+            {item.take}
+          </span>
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** A search result's row: poster, name, year · medium, and "In library" with its status once logged. */
+export function ResultContent({ title, logged, status }: {
+  title: CatalogTitle | null;
+  logged: boolean;
+  status: Status | null;
+}) {
+  return (
+    <>
+      <Poster url={title?.posterUrl} className="lib-result-poster" />
+      <span className="lib-result-text">
+        <span className="lib-result-name">{title?.name ?? UNAVAILABLE}</span>
+        {title && <span className="lib-result-meta">{titleMeta(title)}</span>}
+      </span>
+      {logged && (
+        <span className="lib-result-logged">
+          <span>In library</span>
+          {status && <StatusChip status={status} />}
+        </span>
+      )}
+    </>
   );
 }

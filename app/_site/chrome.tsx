@@ -1,0 +1,61 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import "./site.css";
+
+type AccountPage = "/sign-in" | "/sign-up";
+
+/** The page frame: top bar, main and footer, the footer at the bottom of the window on short pages. */
+export function SitePage({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn("site-page", className)}>{children}</div>;
+}
+
+function Wordmark({ href, label }: { href: string; label: string }) {
+  return (
+    <Link className="site-brand" href={href} aria-label={label}>
+      <span>My<span className="site-brand-take">Take.</span></span>
+    </Link>
+  );
+}
+
+/** The signed-out top bar (landing, sign-up, sign-in, About): MyTake. home, then Sign in and Sign up, minus the
+ *  page you're on. */
+export function SiteHeader({ current }: { current?: AccountPage }) {
+  return (
+    <header className="site-top">
+      <div className="site-wrap site-top-inner">
+        <Wordmark href="/" label="MyTake, home" />
+        <nav className="site-actions" aria-label="Account">
+          {current !== "/sign-in" && (
+            <Link className={cn(buttonVariants({ variant: "outline", size: "sm" }), "hover:text-foreground")} href="/sign-in">
+              Sign in
+            </Link>
+          )}
+          {current !== "/sign-up" && <Link className={buttonVariants({ size: "sm" })} href="/sign-up">Sign up</Link>}
+        </nav>
+      </div>
+    </header>
+  );
+}
+
+/** Every page's footer: MyTake. and About (where TMDB's logo and notice live), plus Sign in and Sign up on the
+ *  signed-out pages. The page says which it is; nothing here reads the session. */
+export function SiteFooter({ signedIn = false, inert }: { signedIn?: boolean; inert?: boolean }) {
+  return (
+    <footer className="site-foot" inert={inert}>
+      <div className="site-wrap site-foot-inner">
+        {signedIn ? <Wordmark href="/library" label="MyTake, library" /> : <Wordmark href="/" label="MyTake, home" />}
+        <nav className="site-foot-nav" aria-label="Footer">
+          <Link href="/about">About</Link>
+          {!signedIn && (
+            <>
+              <Link href="/sign-in">Sign in</Link>
+              <Link href="/sign-up">Sign up</Link>
+            </>
+          )}
+        </nav>
+      </div>
+    </footer>
+  );
+}

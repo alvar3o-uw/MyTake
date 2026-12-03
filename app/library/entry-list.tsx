@@ -5,21 +5,8 @@ import { use, type MouseEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { Poster, ScoreRing, StatusChip, titleMeta } from "./badges";
+import { EntryBody, Poster } from "./badges";
 import type { LibraryItem } from "./types";
-
-export const UNAVAILABLE = "Title unavailable right now";
-
-export function QuoteMark({ className }: { className?: string }) {
-  return (
-    <svg className={className} width="14" height="11" viewBox="0 0 25 20" aria-hidden="true">
-      <path
-        fill="currentColor"
-        d="M10.5 1C5 2 .5 6.5.5 14.5a5 5 0 1 0 5-5c.3-2.5 2-4.7 5-5.9zM24.5 1c-5.5 1-10 5.5-10 13.5a5 5 0 1 0 5-5c.3-2.5 2-4.7 5-5.9z"
-      />
-    </svg>
-  );
-}
 
 /** `byKeyboard`: opened with Enter (a click with no pointer presses), so the panel opens without motion. */
 export type OpenEntry = (item: LibraryItem, byKeyboard: boolean, card: HTMLElement) => void;
@@ -41,24 +28,7 @@ function EntryCard({ item, onOpen }: { item: LibraryItem; onOpen: OpenEntry }) {
       data-slot="entry-card"
     >
       <Poster url={title?.posterUrl} name={title?.name} />
-      <span className="lib-body">
-        <span className="lib-title">{title?.name ?? UNAVAILABLE}</span>
-        <span className="lib-details">
-          {title && <span className="lib-meta">{titleMeta(title)}</span>}
-          <span className="lib-badges">
-            <StatusChip status={item.status} />
-            <ScoreRing rating={item.rating} />
-          </span>
-        </span>
-        {item.take && (
-          <span className="lib-take">
-            <span className="lib-take-text">
-              <QuoteMark className="lib-quote" />
-              {item.take}
-            </span>
-          </span>
-        )}
-      </span>
+      <EntryBody item={item} />
     </a>
   );
 }

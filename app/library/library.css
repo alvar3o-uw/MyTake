@@ -389,7 +389,7 @@
   transition: transform var(--mt-hover) var(--mt-ease);
 }
 
-.lib-entry:active:not(:focus-visible) {
+a.lib-entry:active:not(:focus-visible) {
   transform: scale(0.98);
   transition-duration: var(--mt-press);
 }
@@ -467,24 +467,49 @@
   gap: 6px;
 }
 
+/* The take bubble: hidden on the wall, shown on cards (below). */
 .lib-take {
   display: none;
+  margin: var(--mt-space-4) 0 0;
+  padding: var(--mt-space-3) var(--mt-space-4);
+  border-radius: var(--mt-radius-bubble);
+  background: var(--mt-accent-2-tint);
+  color: var(--mt-text-2);
+  font-size: var(--mt-size-body);
+  line-height: 1.5;
 }
 
+.lib-take-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  text-wrap: pretty;
+}
+
+/* A small teal quote mark opens each take. */
+.lib-quote {
+  display: inline-block;
+  margin-right: var(--mt-space-2);
+  color: var(--mt-accent-2);
+}
+
+/* Hover and press belong to the live cards (links); the landing's read-only sample entries never react. */
 @media (hover: hover) and (pointer: fine) {
-  .lib-entry:hover .lib-title {
+  a.lib-entry:hover .lib-title {
     color: var(--mt-accent);
   }
 }
 
 /* ---------- Library: poster cards (768px and wider) ---------- */
+/* An entry marked data-layout="wall" (the landing's sample wall) keeps the wall look at every width. */
 @media (min-width: 768px) {
   .lib-library {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--mt-space-5);
   }
 
-  .lib-entry {
+  .lib-entry:not([data-layout="wall"]) {
     position: relative;
     display: grid;
     grid-template-columns: 132px minmax(0, 1fr);
@@ -496,33 +521,33 @@
     outline-offset: 3px;
   }
 
-  .lib-entry .lib-poster {
+  .lib-entry:not([data-layout="wall"]) .lib-poster {
     width: 132px;
     height: 198px;
     border-radius: var(--mt-radius-poster);
     box-shadow: 0 14px 26px -16px rgb(0 0 0 / 0.95);
   }
 
-  .lib-body {
+  .lib-entry:not([data-layout="wall"]) .lib-body {
     align-items: flex-start;
     padding: var(--mt-space-1) var(--mt-space-1) 0 0;
   }
 
-  .lib-title {
+  .lib-entry:not([data-layout="wall"]) .lib-title {
     margin-top: 0;
     padding-right: 84px; /* room for the score ring */
     font-size: var(--mt-size-title);
     line-height: 1.2;
   }
 
-  .lib-badges {
+  .lib-entry:not([data-layout="wall"]) .lib-badges {
     margin-top: var(--mt-space-3);
     padding-top: 0;
     justify-content: flex-start;
   }
 
   /* The score sits large in the card's top-right corner. */
-  .lib-entry .lib-score {
+  .lib-entry:not([data-layout="wall"]) .lib-score {
     position: absolute;
     top: var(--mt-space-5);
     right: var(--mt-space-5);
@@ -532,30 +557,8 @@
     font-size: var(--mt-size-score);
   }
 
-  .lib-take {
+  .lib-entry:not([data-layout="wall"]) .lib-take {
     display: block;
-    margin: var(--mt-space-4) 0 0;
-    padding: var(--mt-space-3) var(--mt-space-4);
-    border-radius: var(--mt-radius-bubble);
-    background: var(--mt-accent-2-tint);
-    color: var(--mt-text-2);
-    font-size: var(--mt-size-body);
-    line-height: 1.5;
-  }
-
-  .lib-take-text {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    overflow: hidden;
-    text-wrap: pretty;
-  }
-
-  /* A small teal quote mark opens each take. */
-  .lib-quote {
-    display: inline-block;
-    margin-right: var(--mt-space-2);
-    color: var(--mt-accent-2);
   }
 }
 
@@ -567,18 +570,18 @@
 
 /* Card hover: lift 3px; the title turns orange (above). */
 @media (min-width: 768px) and (hover: hover) and (pointer: fine) {
-  .lib-entry:hover {
+  a.lib-entry:hover {
     transform: translateY(-3px);
   }
 
-  .lib-entry:hover:active:not(:focus-visible) {
+  a.lib-entry:hover:active:not(:focus-visible) {
     transform: translateY(-3px) scale(0.98);
   }
 }
 
 /* Wall hover: lift the poster and ring it in orange. */
 @media (max-width: 767px) and (hover: hover) and (pointer: fine) {
-  .lib-entry:hover .lib-poster {
+  a.lib-entry:hover .lib-poster {
     transform: translateY(-4px);
     box-shadow: 0 0 0 1.5px var(--mt-accent), var(--mt-shadow);
   }
@@ -863,11 +866,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lib-entry,
-  .lib-entry:hover,
-  .lib-entry:active:not(:focus-visible),
-  .lib-entry:hover:active:not(:focus-visible),
-  .lib-entry:hover .lib-poster {
+  a.lib-entry,
+  a.lib-entry:hover,
+  a.lib-entry:active:not(:focus-visible),
+  a.lib-entry:hover:active:not(:focus-visible),
+  a.lib-entry:hover .lib-poster {
     transform: none;
   }
 }

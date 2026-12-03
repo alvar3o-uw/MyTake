@@ -13,8 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { Entry, EntryResult } from "@/lib/dal";
 import type { CatalogTitle } from "@/lib/tmdb";
 import { cn } from "@/lib/utils";
-import { formatRating, Poster, StatusIcon, statuses, titleMeta, type Status } from "./badges";
-import { QuoteMark, UNAVAILABLE } from "./entry-list";
+import { formatRating, Poster, QuoteMark, StatusIcon, statuses, titleMeta, UNAVAILABLE, type Status } from "./badges";
 import { useDelayedFlag, useWide } from "./hooks";
 import type { LibraryItem } from "./types";
 
