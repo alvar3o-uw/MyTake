@@ -112,7 +112,8 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
 
   return (
     <>
-      <form className="auth-form" onSubmit={submit} noValidate>
+      {/* method="post": a submit before the page's JavaScript runs never puts the password in the URL. */}
+      <form className="auth-form" method="post" onSubmit={submit} noValidate>
         <div className="auth-field">
           <Label htmlFor={`${id}-email`} className="auth-label">Email</Label>
           <Input

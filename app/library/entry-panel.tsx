@@ -321,7 +321,7 @@ function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean;
     <div className="lib-delete-row" role="group" aria-labelledby={questionId}>
       {failed && <p role="alert" className={cn("lib-alert", "lib-question")}>{messages["delete-failed"]}</p>}
       <p id={questionId} className="lib-question">Delete this entry?</p>
-      <Button ref={cancelRef} type="button" variant="outline" onClick={cancel}>Cancel</Button>
+      <Button ref={cancelRef} type="button" variant="outline" onClick={cancel} disabled={deleting}>Cancel</Button>
       <Button type="button" variant="destructive" onClick={confirm} disabled={deleting} aria-busy={deleting || undefined}>
         {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
         Yes, delete

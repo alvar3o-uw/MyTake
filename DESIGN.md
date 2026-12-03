@@ -93,7 +93,7 @@ Each has a recipe in `ui-states.mjs` unless noted.
 - add panel open, edit panel open, saving ("Add to library" / "Save changes" busy with the label kept; status, rating, take and Delete locked until it ends), save failed ("Couldn't save. Check your connection and try again.", the panel stays open with the input kept), delete confirm ("Delete this entry?" with Cancel in Delete's spot and "Yes, delete" ignoring clicks for its first 400ms).
 - title unavailable: "Title unavailable right now", a blank poster tile, status, rating and take kept (a pass with a wrong TMDB key, Q50).
 - Field errors: rating "Use 0.0 to 10.0 with one decimal"; take "Keep it under 500 characters"; title unavailable "TMDB isn't answering, so this title can't be checked. Try again in a minute."; title not found "TMDB no longer has this title."; entry not found "This entry was deleted. Close the panel to refresh."
-- Sign out: busy with its label kept, then `/`.
+- Sign out: busy with its label kept, then `/`. Sign out failed: "Couldn't sign out. Try again." under the button, right-aligned, in the destructive colour at 14px (`role="alert"`), cleared on the next try; the bar grows to fit it where it wraps to two lines (861–1099px).
 
 Signed out:
 - landing (main; everything streamed in, rows and wall shown: the recipe pages down through it first).

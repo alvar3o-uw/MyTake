@@ -93,6 +93,12 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false }: {
     pause.current = setTimeout(() => search(value.trim()), PAUSE_MS);
   }
 
+  // Try again asks for the text in the field now, which may be newer than the text that failed.
+  function retry() {
+    clearTimeout(pause.current);
+    search(text.trim());
+  }
+
   const open = !dismissed && letters(text) >= 2 && reply !== null;
   const hasResults = Boolean(reply?.results.length);
   // Results belong to the text that asked for them: older ones stay in view (no flicker) but can't be picked.
@@ -156,9 +162,7 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false }: {
             {message && (
               <div className="lib-status">
                 <Autocomplete.Status>{message}</Autocomplete.Status>
-                {reply?.down && (
-                  <Button variant="outline" size="sm" onClick={() => search(reply.query)}>Try again</Button>
-                )}
+                {reply?.down && <Button variant="outline" size="sm" onClick={retry}>Try again</Button>}
               </div>
             )}
             {hasResults && <Autocomplete.List className="lib-results" aria-label="Matching titles" aria-busy={!fresh || undefined}>

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SiteFooter, SitePage } from "@/app/_site/chrome";
 import type { Entry } from "@/lib/dal";
@@ -50,6 +51,13 @@ function useResolved(entries: Promise<LibraryItem[]> | null) {
 const sameTitle = (a: { mediaType: string; tmdbId: number }, mediaType: string, tmdbId: number) =>
   a.mediaType === mediaType && a.tmdbId === tmdbId;
 
+/** The list's row holds what was saved here. */
+const caughtUp = (row: LibraryItem, saved: LibraryItem) =>
+  row.id === saved.id && row.status === saved.status && row.rating === saved.rating && row.take === saved.take;
+
+/** The item or title a panel shows. */
+const source = (content: PanelContent | null) => content && (content.kind === "edit" ? content.item : content.title);
+
 // After the panel closes, a card may sit where Save, Add or Close was: ignore pointer clicks on cards this long, so
 // a double click can't open it (craft.md's Ban on controls left under the pointer).
 const CARD_GUARD_MS = 400;
@@ -57,29 +65,44 @@ const CARD_GUARD_MS = 400;
 /** The signed-in library: top bar with the Add field, the A–Z list, and the entry panel. `entries` is null while
  *  the session check runs (the static shell), then a promise that resolves once TMDB titles are in. */
 export function LibraryScreen({ entries }: { entries: Promise<LibraryItem[]> | null }) {
+  const router = useRouter();
   const list = useResolved(entries);
-  const [added, setAdded] = useState<LibraryItem[]>([]); // saved here, before the refreshed list arrives
+  const [added, setAdded] = useState<LibraryItem[]>([]); // saved here, before the refreshed list has them
+  const [removed, setRemoved] = useState<string[]>([]); // deleted here: wins over a list or a reply from before
   const [adding, setAdding] = useState<SearchResult | null>(null);
   const entryId = useSyncExternalStore(subscribeUrl, entryInUrl, () => null);
   const addInput = useRef<HTMLInputElement>(null);
   const opener = useRef<HTMLElement | null>(null); // where focus returns when the panel closes
+  const openKey = useRef<string | null>(null); // what the open panel shows, for saves and deletes that end later
   const cardsIgnoredUntil = useRef(0);
   const [instant, setInstant] = useState(true); // a panel opened by the URL or the keyboard appears without motion
 
-  const findById = (id: string) => list?.find((item) => item.id === id) ?? added.find((item) => item.id === id);
-  const editing = entryId ? findById(entryId) : undefined;
+  // What was saved here wins until a refreshed list has it; from then on the list wins.
+  const [listSeen, setListSeen] = useState(list);
+  if (list !== listSeen) {
+    setListSeen(list);
+    setAdded((items) => items.filter((item) => !list?.some((row) => caughtUp(row, item))));
+  }
+  const known = (match: (item: LibraryItem) => boolean) => added.find(match) ?? list?.find(match);
+
+  const editing = entryId ? known((item) => item.id === entryId) : undefined;
   const current: PanelContent | null = editing
     ? { kind: "edit", item: editing }
     : adding ? { kind: "add", title: adding } : null;
 
-  // Keep the last content on screen while the panel plays its exit.
+  // The open panel always shows the newest item (its fields keep what's typed: the form is keyed by entry), and
+  // keeps the last content on screen while it plays its exit.
   const [shown, setShown] = useState<PanelContent | null>(current);
-  if (current && (!shown || contentKey(current) !== contentKey(shown))) setShown(current);
+  if (current && source(current) !== source(shown)) setShown(current);
+  useEffect(() => {
+    openKey.current = current && contentKey(current);
+  });
 
   const lookup: Lookup = (result) => {
-    const entry = list?.find((item) => sameTitle(item, result.mediaType, result.id))
-      ?? added.find((item) => sameTitle(item, result.mediaType, result.id)) ?? null;
-    return { logged: list ? entry !== null : result.logged || entry !== null, entry };
+    const entry = known((item) => sameTitle(item, result.mediaType, result.id) && !removed.includes(item.id)) ?? null;
+    // The search also knows entries this tab hasn't seen (added in another tab), unless this tab deleted it since.
+    const loggedElsewhere = result.logged && !(result.entryId && removed.includes(result.entryId));
+    return { logged: entry !== null || loggedElsewhere, entry };
   };
 
   function pick(result: SearchResult, byKeyboard: boolean) {
@@ -87,7 +110,10 @@ export function LibraryScreen({ entries }: { entries: Promise<LibraryItem[]> | n
     setInstant(byKeyboard);
     const { logged, entry } = lookup(result);
     if (entry) return setEntryInUrl(entry.id);
-    if (logged && result.entryId) return setEntryInUrl(result.entryId); // opens once the list is in
+    if (logged && result.entryId) {
+      if (list) router.refresh(); // the list here doesn't have it yet: fetch one that does
+      return setEntryInUrl(result.entryId); // opens once the list has it
+    }
     setAdding(result);
   }
 
@@ -104,17 +130,20 @@ export function LibraryScreen({ entries }: { entries: Promise<LibraryItem[]> | n
     if (entryInUrl()) setEntryInUrl(null);
   }
 
+  // A save or delete that ends after its panel moved on (closed, or showing another entry) leaves that panel be.
   function saved(entry: Entry, content: PanelContent) {
     const { id, mediaType, tmdbId, status, rating, take } = entry;
     const title = content.kind === "add" ? content.title : content.item.title;
     const item: LibraryItem = { id, mediaType, tmdbId, status, rating, take, title };
     setAdded((items) => [...items.filter((other) => other.id !== id), item]);
-    close();
+    if (openKey.current === contentKey(content)) close();
   }
 
   function deleted(id: string) {
-    opener.current = addInput.current; // its card is going away
     setAdded((items) => items.filter((item) => item.id !== id));
+    setRemoved((ids) => [...ids, id]);
+    if (openKey.current !== id) return;
+    opener.current = addInput.current; // its card is going away
     close();
   }
 

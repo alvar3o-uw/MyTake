@@ -104,6 +104,13 @@ const states = [
     ready: { text: "Delete this entry?" },
   },
   { name: "title-unavailable", route: "/library", ready: { text: "Title unavailable right now" } },
+  {
+    name: "sign-out-failed",
+    route: "/library",
+    mock: [{ url: "**/api/auth/sign-out", status: 500, body: "Internal Server Error", contentType: "text/plain" }],
+    steps: [settle, { click: 'role=button[name="Sign out"]' }],
+    ready: { text: "Couldn't sign out. Try again." },
+  },
 
   // ---- Signed out, straight on the app's port: the landing, sign-up, sign-in and About (slice 5) ----
   // The landing's rows and wall rise as they scroll into view, so its recipes page down through it first and capture

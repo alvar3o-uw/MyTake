@@ -12,8 +12,8 @@
 .lib-top-inner {
   max-width: var(--mt-content);
   margin: 0 auto;
-  padding: 0 var(--mt-gutter);
-  height: 72px;
+  padding: var(--mt-space-1) var(--mt-gutter);
+  min-height: 72px; /* grows only when Sign out's failure message wraps to two lines (861–1099px) */
   display: grid;
   grid-template-columns: 1fr minmax(0, 560px) 1fr;
   grid-template-areas: "brand add signout";
@@ -38,9 +38,24 @@
   color: var(--mt-accent);
 }
 
+/* Sign out, and under it its failure message (destructive error text, right-aligned to the button). */
 .lib-signout {
   grid-area: signout;
   justify-self: end;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--mt-space-1);
+}
+
+.lib-signout-error {
+  margin: 0;
+  color: var(--mt-destructive);
+  font-size: var(--mt-size-meta);
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: right;
+  text-wrap: balance;
 }
 
 /* ---------- Add field and its dropdown ---------- */
@@ -829,7 +844,6 @@ a.lib-entry:active:not(:focus-visible) {
 /* ---------- Narrow windows ---------- */
 @media (max-width: 860px) {
   .lib-top-inner {
-    height: auto;
     padding: var(--mt-space-3) var(--mt-gutter);
     grid-template-columns: 1fr auto;
     grid-template-areas:
