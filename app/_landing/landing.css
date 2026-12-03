@@ -1,0 +1,790 @@
+/* The landing (/, signed out), from the approved sketch (soft-rise.html) and its contract. Plain CSS with land-
+   prefixed classes (this repo's Turbopack rule loads every .css as global CSS). The sample's entries, chips, rings,
+   takes, Add field and result rows are the library's own parts (app/library/library.css), drawn read-only. */
+
+/* ---------- Hero ---------- */
+.land-hero {
+  overflow-x: clip;
+}
+
+.land-hero-copy {
+  padding-top: 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.land-hero-copy h1 {
+  margin: 0;
+  max-width: 8.6em;
+  font: 600 clamp(42px, 7.2vw, 104px) / 0.98 var(--mt-display);
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.land-lede {
+  margin: var(--mt-space-7) 0 0;
+  max-width: 31em;
+  color: var(--mt-text-2);
+  font: 600 20px / 1.5 var(--mt-body);
+  text-wrap: balance;
+}
+
+.land-cta {
+  margin-top: 36px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mt-space-2) var(--mt-space-6);
+}
+
+.land-signup {
+  height: 56px;
+  padding: 0 34px;
+  font-size: 17px;
+}
+
+/* ---------- The stage: real stills from the sample, and one sample entry wearing its score and take ---------- */
+.land-stage {
+  margin: 0;
+  padding-top: 64px;
+}
+
+.land-stage-inner {
+  position: relative;
+  height: 540px;
+  isolation: isolate;
+}
+
+.land-shot {
+  position: absolute;
+  display: block;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 22px;
+  background: var(--mt-surface-2);
+  box-shadow: 0 40px 70px -36px rgb(0 0 0 / 0.95);
+}
+
+.land-shot-main {
+  left: 22%;
+  top: 0;
+  width: 56%;
+  z-index: 2;
+  border-radius: var(--mt-radius-card);
+}
+
+.land-shot-left {
+  left: 2%;
+  top: 64px;
+  width: 24%;
+  z-index: 1;
+  transform: rotate(-6deg);
+}
+
+.land-shot-top {
+  left: 74%;
+  top: 34px;
+  width: 22%;
+  z-index: 1;
+  transform: rotate(5deg);
+}
+
+.land-shot-bottom {
+  left: 70%;
+  top: 296px;
+  width: 22%;
+  z-index: 3;
+  transform: rotate(-3deg);
+}
+
+.land-hero-card {
+  position: absolute;
+  left: 6%;
+  top: 290px;
+  width: 480px;
+  z-index: 4;
+}
+
+/* ---------- Sample pieces ---------- */
+.land-lift {
+  box-shadow: 0 44px 80px -34px rgb(0 0 0 / 0.95);
+}
+
+/* The sample's titles, takes and result names wrap in full and their cards grow: a read-only card has nothing to open
+   to read the rest (WCAG 1.4.4). The library keeps its own clamps. */
+.land :is(.lib-title, .lib-take-text, .lib-result-name) {
+  display: block;
+  -webkit-line-clamp: none;
+  overflow: visible;
+}
+
+/* Every sample entry wears a "Sample" tag on its poster. */
+.land-poster {
+  position: relative;
+  display: block;
+}
+
+.land-tag {
+  position: absolute;
+  left: var(--mt-space-2);
+  bottom: var(--mt-space-2);
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--mt-radius-pill);
+  background: rgb(19 19 19 / 0.88);
+  box-shadow: inset 0 0 0 1px var(--mt-line-strong);
+  color: var(--mt-text);
+  font: 700 var(--mt-size-chip) / 1 var(--mt-body);
+}
+
+/* The Take piece's card keeps the compact form at every width: its take runs across the card. */
+@media (min-width: 768px) {
+  .land .lib-entry.land-compact {
+    grid-template-columns: 80px minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    column-gap: var(--mt-space-4);
+  }
+
+  .land .lib-entry.land-compact .land-poster {
+    grid-row: 1 / 3;
+  }
+
+  .land .lib-entry.land-compact .lib-poster {
+    width: 80px;
+    height: 120px;
+    border-radius: 14px;
+  }
+
+  .land .lib-entry.land-compact .land-tag {
+    left: 5px;
+    bottom: 5px;
+    height: 22px;
+    padding: 0 7px;
+    font-size: var(--mt-size-hint);
+  }
+
+  .land .lib-entry.land-compact .lib-body {
+    display: contents;
+  }
+
+  .land .lib-entry.land-compact .lib-title {
+    grid-column: 2;
+    margin-top: 6px;
+  }
+
+  .land .lib-entry.land-compact .lib-details {
+    grid-column: 2;
+  }
+
+  .land .lib-entry.land-compact .lib-take {
+    grid-column: 1 / -1;
+    margin-top: var(--mt-space-4);
+  }
+}
+
+/* Search: the Add field while typing "sh", and two results already in the library. */
+.lib-add.land-add {
+  border-color: var(--mt-accent);
+  box-shadow: 0 0 0 4px var(--mt-accent-soft), 0 44px 80px -34px rgb(0 0 0 / 0.95);
+}
+
+.land-add .lib-add-label {
+  cursor: default;
+}
+
+.land-add-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--mt-space-3);
+  color: var(--mt-text);
+  font: 600 var(--mt-size-body) / 1 var(--mt-body);
+}
+
+.land-caret {
+  width: 2px;
+  height: 20px;
+  margin-left: 2px;
+  border-radius: 1px;
+  background: var(--mt-accent);
+}
+
+.land-results {
+  margin-top: 10px;
+  padding: var(--mt-space-2);
+  border-radius: 24px;
+  border: 1.5px solid var(--mt-line-strong);
+  background: var(--mt-surface);
+}
+
+.land-results .lib-result {
+  cursor: default;
+}
+
+/* Status: three wall entries, one in each status. */
+.land-panel {
+  margin: 0;
+  padding: var(--mt-space-4);
+  list-style: none;
+  border-radius: var(--mt-radius-card);
+  background: var(--mt-surface);
+}
+
+.land-trio {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.land-trio > li {
+  display: flex;
+}
+
+.land-trio .lib-badges {
+  flex-wrap: wrap;
+}
+
+/* ---------- Feature rows: copy on one side, its piece on the other, sides alternating ---------- */
+.land-features {
+  padding-top: 176px;
+  display: grid;
+  gap: 176px;
+}
+
+.land-feature {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  align-items: center;
+  column-gap: var(--mt-space-9);
+}
+
+.land-feature:nth-child(even) {
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+}
+
+.land-feature:nth-child(even) .land-copy {
+  order: 2;
+}
+
+.land-row-head {
+  margin: 0;
+  font: 600 44px / 1 var(--mt-display);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.land-copy p {
+  margin: 18px 0 0;
+  max-width: 22em;
+  color: var(--mt-text-2);
+  font: 600 20px / 1.5 var(--mt-body);
+  text-wrap: pretty;
+}
+
+.land-piece {
+  position: relative;
+  margin: 0;
+  isolation: isolate;
+}
+
+.land-piece-still {
+  display: block;
+  width: 84%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: var(--mt-space-6);
+  background: var(--mt-surface-2);
+  box-shadow: 0 40px 70px -36px rgb(0 0 0 / 0.95);
+}
+
+.land-piece-ui {
+  position: relative;
+  z-index: 1;
+  width: 76%;
+  margin: -24% 0 0 auto;
+}
+
+.land-piece-ui.land-wide {
+  width: 88%;
+}
+
+.land-flip .land-piece-still {
+  margin-left: auto;
+}
+
+.land-flip .land-piece-ui {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+.land-tag.land-piece-tag {
+  left: 14px;
+  top: 14px;
+  bottom: auto;
+}
+
+.land-flip .land-tag.land-piece-tag {
+  left: calc(16% + 14px);
+}
+
+/* ---------- The sample library: a compact A–Z poster wall ---------- */
+.land-sample {
+  padding-top: 176px;
+}
+
+.land-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 14px;
+}
+
+.land-note {
+  margin: 10px 0 var(--mt-space-7);
+  max-width: 44em;
+  color: var(--mt-text-2);
+  font: 600 var(--mt-size-body) / 1.5 var(--mt-body);
+}
+
+.land-wall {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 32px var(--mt-space-5);
+}
+
+.land-wall > li {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- Closing ---------- */
+.land-closing {
+  padding: 152px 0 128px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.land-closing h2 {
+  margin: 0;
+  font: 600 clamp(36px, 4.6vw, 64px) / 1 var(--mt-display);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.land-closing .land-cta {
+  margin-top: 32px;
+}
+
+/* ---------- Blank tiles while the sample streams in ---------- */
+.land-tile {
+  display: block;
+  background: var(--mt-surface-2);
+}
+
+.land-tile-card {
+  height: 230px;
+  border-radius: var(--mt-radius-card);
+}
+
+.land-tile-ui {
+  height: 200px;
+  border-radius: var(--mt-radius-card);
+}
+
+.land-tile-poster {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--mt-radius-wall-poster);
+}
+
+/* ---------- 768 to 1099: three stills (no Arcane), four posters across ---------- */
+@media (max-width: 1099px) {
+  .land-stage-inner {
+    height: 500px;
+  }
+
+  .land-shot-main {
+    left: 20%;
+    width: 62%;
+  }
+
+  .land-shot-left {
+    left: 0;
+    top: 36px;
+    width: 24%;
+  }
+
+  .land-shot-top {
+    display: none;
+  }
+
+  .land-shot-bottom {
+    left: auto;
+    right: 0;
+    top: 196px;
+    width: 30%;
+  }
+
+  .land-hero-card {
+    left: 0;
+    top: 228px;
+    width: 440px;
+  }
+
+  .land-wall {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* ---------- Below 1024: feature rows stack, copy then piece ---------- */
+@media (max-width: 1023px) {
+  .land-features {
+    gap: 128px;
+  }
+
+  .land-feature,
+  .land-feature:nth-child(even) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--mt-space-8);
+  }
+
+  .land-feature:nth-child(even) .land-copy {
+    order: 0;
+  }
+
+  .land-row-head {
+    font-size: var(--mt-size-head);
+  }
+}
+
+/* ---------- Below 768: the main still with two peeking behind it, compact cards, two posters across ---------- */
+@media (max-width: 767px) {
+  .land-hero-copy {
+    padding-top: 52px;
+  }
+
+  .land-lede {
+    margin-top: var(--mt-space-5);
+    font-size: 17px;
+  }
+
+  .land-cta {
+    margin-top: var(--mt-space-7);
+    flex-direction: column;
+    gap: var(--mt-space-1);
+  }
+
+  .land-stage {
+    padding-top: 88px;
+  }
+
+  .land-stage-inner {
+    height: auto;
+  }
+
+  .land-shot-main {
+    position: relative;
+    left: auto;
+    top: auto;
+    width: 100%;
+    border-radius: var(--mt-space-5);
+  }
+
+  .land-shot-left {
+    left: -34px;
+    top: -44px;
+    width: 46%;
+    transform: rotate(-7deg);
+  }
+
+  .land-shot-bottom {
+    left: auto;
+    right: -40px;
+    top: -30px;
+    width: 44%;
+    z-index: 1;
+    transform: rotate(6deg);
+  }
+
+  .land-hero-card {
+    position: relative;
+    left: auto;
+    top: auto;
+    width: auto;
+    margin: -44px 0 0 var(--mt-space-3);
+  }
+
+  .land-tile-card {
+    height: 200px;
+    border-radius: var(--mt-space-6);
+  }
+
+  /* Every sample card takes the compact form, its take across the card. */
+  .land .lib-entry.land-card {
+    position: relative;
+    display: grid;
+    grid-template-columns: 80px minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    column-gap: 14px;
+    align-items: start;
+    padding: var(--mt-space-3);
+    border-radius: var(--mt-space-6);
+    background: var(--mt-surface);
+  }
+
+  .land .lib-entry.land-card .land-poster {
+    grid-row: 1 / 3;
+  }
+
+  .land .lib-entry.land-card .lib-poster {
+    width: 80px;
+    height: 120px;
+    border-radius: 14px;
+  }
+
+  .land .lib-entry.land-card .lib-body {
+    display: contents;
+  }
+
+  .land .lib-entry.land-card .lib-title {
+    grid-column: 2;
+    margin-top: var(--mt-space-1);
+    padding-right: 70px;
+    font-size: 18px;
+    line-height: 1.2;
+  }
+
+  .land .lib-entry.land-card .lib-details {
+    grid-column: 2;
+  }
+
+  .land .lib-entry.land-card .lib-badges {
+    margin-top: 10px;
+    padding-top: 0;
+    justify-content: flex-start;
+  }
+
+  .land .lib-entry.land-card .lib-score {
+    position: absolute;
+    top: var(--mt-space-3);
+    right: var(--mt-space-3);
+    min-width: 60px;
+    height: 42px;
+    padding: 0 11px;
+    font-size: 22px;
+  }
+
+  .land .lib-entry.land-card .lib-take {
+    display: block;
+    grid-column: 1 / -1;
+    margin-top: var(--mt-space-3);
+    padding: 9px 13px;
+  }
+
+  .land :is(.lib-entry.land-card, .land-trio) .land-tag {
+    left: 5px;
+    bottom: 5px;
+    height: 22px;
+    padding: 0 7px;
+    font-size: var(--mt-size-hint);
+  }
+
+  .land-features {
+    padding-top: 120px;
+    gap: 104px;
+  }
+
+  .land-feature,
+  .land-feature:nth-child(even) {
+    row-gap: var(--mt-space-7);
+  }
+
+  .land-row-head {
+    font-size: var(--mt-size-head-narrow);
+  }
+
+  .land-copy p {
+    margin-top: var(--mt-space-3);
+    font-size: 17px;
+  }
+
+  .land-piece-still {
+    width: 92%;
+    border-radius: var(--mt-space-5);
+  }
+
+  .land-piece-ui,
+  .land-flip .land-piece-ui {
+    width: 96%;
+    margin-top: -12%;
+  }
+
+  .land-piece-ui.land-wide {
+    width: 100%;
+  }
+
+  .land-tag.land-piece-tag {
+    left: var(--mt-space-3);
+    top: var(--mt-space-3);
+  }
+
+  .land-flip .land-tag.land-piece-tag {
+    left: calc(8% + 12px);
+  }
+
+  .land-panel {
+    padding: var(--mt-space-3);
+    border-radius: var(--mt-space-6);
+  }
+
+  .land-trio {
+    gap: 10px;
+  }
+
+  .land-trio .lib-entry .lib-poster {
+    border-radius: var(--mt-space-3);
+  }
+
+  .land-trio .lib-title {
+    font-size: var(--mt-size-meta);
+  }
+
+  .land-trio .lib-badges {
+    justify-content: flex-start;
+  }
+
+  .land-sample {
+    padding-top: 112px;
+  }
+
+  .land-note {
+    margin: var(--mt-space-2) 0 var(--mt-space-5);
+  }
+
+  .land-wall {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--mt-space-7) var(--mt-space-4);
+  }
+
+  .land-closing {
+    padding: 112px 0 96px;
+  }
+}
+
+/* ==========================================================================
+   Motion: soft rise (round 3, Alvaro: "lock in soft rise. Very well done"), on the landing only. Every start state
+   sits under html.mt-motion (the head script, app/page.tsx), so without JavaScript, with reduced motion, or if the
+   page's scripts never start (the 4 s fallback), everything shows in place. Only opacity and transform move (through
+   translate and rotate, so the stills keep their resting tilt); nothing loops or replays; native scroll.
+   ========================================================================== */
+
+/* Load: the headline, line and buttons fade up 16px as soon as the page paints. */
+.mt-motion .land-hero-copy > * {
+  opacity: 0;
+  translate: 0 16px;
+  transition: opacity 500ms var(--mt-ease), translate 500ms var(--mt-ease);
+}
+
+.mt-motion .land-hero-copy > .land-lede {
+  transition-delay: 60ms;
+}
+
+.mt-motion .land-hero-copy > .land-cta {
+  transition-delay: 120ms;
+}
+
+.mt-motion.mt-hero-in .land-hero-copy > * {
+  opacity: 1;
+  translate: none;
+}
+
+/* Stage: once the stills have decoded, they fade up and settle from extra tilt, one after another; the card last. */
+.mt-motion .land-stage-live > .land-shot {
+  opacity: 0;
+  translate: 0 24px;
+  transition: opacity 450ms var(--mt-ease), translate 500ms var(--mt-ease), rotate 500ms var(--mt-ease);
+}
+
+.mt-motion .land-stage-live > .land-shot-main {
+  rotate: 3deg;
+  transition-delay: 100ms;
+}
+
+.mt-motion .land-stage-live > .land-shot-left {
+  rotate: -5deg;
+  transition-delay: 160ms;
+}
+
+.mt-motion .land-stage-live > .land-shot-top {
+  rotate: 5deg;
+  transition-delay: 220ms;
+}
+
+.mt-motion .land-stage-live > .land-shot-bottom {
+  rotate: -4deg;
+  transition-delay: 280ms;
+}
+
+.mt-motion .land-stage-live > .land-hero-card {
+  opacity: 0;
+  translate: 0 32px;
+  transition: opacity 420ms var(--mt-ease) 380ms, translate 420ms var(--mt-ease) 380ms;
+}
+
+.mt-motion .land-stage-live.in > * {
+  opacity: 1;
+  translate: none;
+  rotate: none;
+}
+
+/* Scroll: each feature row once, when a quarter of it is in view: its copy, then its piece 120 ms later. */
+.mt-motion .land-feature > * {
+  opacity: 0;
+  translate: 0 28px;
+  transition: opacity 500ms var(--mt-ease), translate 600ms var(--mt-ease);
+}
+
+.mt-motion .land-feature > .land-piece {
+  translate: 0 40px;
+  transition-delay: 120ms;
+}
+
+.mt-motion .land-feature.in > * {
+  opacity: 1;
+  translate: none;
+}
+
+/* Scroll: the wall's posters rise as they come into view, 45 ms apart when they arrive together. */
+.mt-motion ol.land-wall > li {
+  opacity: 0;
+  translate: 0 20px;
+  transition: opacity 400ms var(--mt-ease), translate 450ms var(--mt-ease);
+  transition-delay: var(--d, 0ms);
+}
+
+.mt-motion ol.land-wall > li.in {
+  opacity: 1;
+  translate: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mt-motion :is(.land-hero-copy > *, .land-stage-live > *, .land-feature > *, ol.land-wall > li) {
+    opacity: 1 !important;
+    translate: none !important;
+    rotate: none !important;
+    transition: none !important;
+  }
+}

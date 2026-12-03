@@ -1,0 +1,331 @@
+"use client";
+
+import { X } from "lucide-react";
+import { useEffect, useId, useRef, useState, useTransition, type FormEvent, type KeyboardEvent } from "react";
+import { addEntryAction, deleteEntryAction, updateEntryAction } from "@/app/actions/entries";
+import { Button } from "@/components/ui/button";
+import { Drawer, DrawerClose, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import type { Entry, EntryResult } from "@/lib/dal";
+import type { CatalogTitle } from "@/lib/tmdb";
+import { cn } from "@/lib/utils";
+import { formatRating, Poster, QuoteMark, StatusIcon, statuses, titleMeta, UNAVAILABLE, type Status } from "./badges";
+import { useDelayedFlag, useWide } from "./hooks";
+import type { LibraryItem } from "./types";
+
+export type PanelContent = { kind: "add"; title: CatalogTitle } | { kind: "edit"; item: LibraryItem };
+
+const TAKE_LIMIT = 500;
+const CONFIRM_ARM_MS = 400; // "Yes, delete" ignores clicks this long (craft.md's double-click Ban)
+const RATING_TEXT = /^(?:\d+(?:\.\d)?)?$/; // the server's own rule (lib/entry-input.ts)
+
+const messages = {
+  rating: "Use 0.0 to 10.0 with one decimal",
+  take: "Keep it under 500 characters",
+  "save-failed": "Couldn't save. Check your connection and try again.",
+  "delete-failed": "Couldn't delete. Check your connection and try again.",
+  "invalid-input": "Use 0.0 to 10.0 with one decimal",
+  "title-unavailable": "TMDB isn't answering, so this title can't be checked. Try again in a minute.",
+  "title-not-found": "TMDB no longer has this title.",
+  "entry-not-found": "This entry was deleted. Close the panel to refresh.",
+} as const;
+
+function ratingProblem(text: string) {
+  const value = text.trim();
+  if (!RATING_TEXT.test(value)) return messages.rating;
+  const [whole, tenth = "0"] = value.split(".");
+  return value && Number(whole) * 10 + Number(tenth) > 100 ? messages.rating : undefined;
+}
+
+const TABBABLE = "button, input, textarea, select, a[href], [tabindex]";
+
+/** Tab and Shift+Tab wrap inside the panel, so focus never lands on Base UI's focus guards between the ends. */
+function wrapTab(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== "Tab") return;
+  const panel = event.currentTarget;
+  const stops = Array.from(panel.querySelectorAll<HTMLElement>(TABBABLE))
+    .filter((element) => element.tabIndex >= 0 && !(element as HTMLButtonElement).disabled);
+  if (stops.length === 0) return;
+  const active = document.activeElement;
+  const atEdge = event.shiftKey ? active === stops[0] || active === panel : active === stops.at(-1);
+  if (!atEdge) return;
+  event.preventDefault();
+  (event.shiftKey ? stops.at(-1) : stops[0])?.focus();
+}
+
+export function contentKey(content: PanelContent) {
+  return content.kind === "edit" ? content.item.id : `${content.title.mediaType}-${content.title.id}`;
+}
+
+/** One panel for adding and editing an entry (Q52): a drawer from the right, or a bottom sheet on phones.
+ *  `instant`: opened from the keyboard (or the URL), so it appears without motion. `returnFocus`: where focus goes
+ *  on close (the card that opened it, or the Add field). */
+export function EntryPanel({ open, content, instant, returnFocus, onClose, onSaved, onDeleted }: {
+  open: boolean;
+  content: PanelContent | null;
+  instant: boolean;
+  returnFocus: () => HTMLElement | null;
+  onClose: () => void;
+  onSaved: (entry: Entry, content: PanelContent) => void;
+  onDeleted: (id: string) => void;
+}) {
+  const wide = useWide();
+  return (
+    <Drawer open={open} onOpenChange={(next) => { if (!next) onClose(); }} swipeDirection={wide ? "right" : "down"}>
+      <DrawerContent
+        className="data-[swipe-axis=x]:max-w-[calc(100vw-2rem)]"
+        data-instant={instant || undefined}
+        onKeyDown={wrapTab}
+        finalFocus={() => returnFocus() ?? true}
+      >
+        {content && (
+          <EntryForm key={contentKey(content)} content={content} onSaved={onSaved} onDeleted={onDeleted} />
+        )}
+      </DrawerContent>
+    </Drawer>
+  );
+}
+
+function EntryForm({ content, onSaved, onDeleted }: {
+  content: PanelContent;
+  onSaved: (entry: Entry, content: PanelContent) => void;
+  onDeleted: (id: string) => void;
+}) {
+  const id = useId();
+  const editing = content.kind === "edit" ? content.item : null;
+  const title = content.kind === "add" ? content.title : content.item.title;
+  const [status, setStatus] = useState<Status>(editing?.status ?? "watched"); // Watched picked when adding (Q40)
+  const [rating, setRating] = useState(editing?.rating == null ? "" : formatRating(editing.rating));
+  const [take, setTake] = useState(editing?.take ?? "");
+  const [errors, setErrors] = useState<{ rating?: string; take?: string; form?: string }>({});
+  const [saving, startSave] = useTransition();
+  const showSpinner = useDelayedFlag(saving);
+  const ratingRef = useRef<HTMLInputElement>(null);
+  const takeRef = useRef<HTMLTextAreaElement>(null);
+  const takeLength = Array.from(take).length;
+
+  function pickStatus(next: Status) {
+    setStatus(next);
+    if (next === "watchlist") {
+      setRating(""); // a Watchlist entry has no rating (Q5)
+      setErrors((current) => ({ ...current, rating: undefined }));
+    }
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const problems = {
+      rating: status === "watchlist" ? undefined : ratingProblem(rating),
+      take: takeLength > TAKE_LIMIT || take.includes("\0") ? messages.take : undefined,
+    };
+    setErrors(problems);
+    if (problems.rating) return ratingRef.current?.focus();
+    if (problems.take) return takeRef.current?.focus();
+
+    const form = new FormData();
+    if (content.kind === "add") {
+      form.set("mediaType", content.title.mediaType);
+      form.set("tmdbId", String(content.title.id));
+    } else {
+      form.set("id", content.item.id);
+    }
+    form.set("status", status);
+    if (status !== "watchlist") form.set("rating", rating.trim());
+    form.set("take", take);
+
+    startSave(async () => {
+      let result: EntryResult | { ok: false; error: "save-failed" };
+      try {
+        result = await (content.kind === "add" ? addEntryAction(form) : updateEntryAction(form));
+      } catch {
+        result = { ok: false, error: "save-failed" };
+      }
+      // Updates after an await join the transition only when wrapped, so the outcome and the
+      // button leaving its busy state show together.
+      startSave(() => {
+        if (result.ok) onSaved(result.entry, content);
+        else setErrors({ form: messages[result.error] });
+      });
+    });
+  }
+
+  return (
+    <form className="lib-panel" onSubmit={submit} noValidate>
+      <DrawerClose
+        render={<Button variant="ghost" size="icon" className="lib-close" aria-label="Close" />}
+      >
+        <X aria-hidden="true" className="size-5" />
+      </DrawerClose>
+
+      <div className="lib-panel-head">
+        <Poster url={title?.posterUrl} name={title?.name} className="lib-panel-poster" />
+        <div>
+          <DrawerTitle className="lib-panel-title">{title?.name ?? UNAVAILABLE}</DrawerTitle>
+          {title && <p className="lib-panel-meta">{titleMeta(title)}</p>}
+        </div>
+      </div>
+
+      <div className="lib-fields">
+        <div className="lib-field">
+          <span id={`${id}-status`} className="lib-label">Status</span>
+          <ToggleGroup
+            aria-labelledby={`${id}-status`}
+            value={[status]}
+            onValueChange={(value) => { if (value[0]) pickStatus(value[0] as Status); }}
+            className="lib-segments"
+            spacing={1}
+            disabled={saving}
+          >
+            {statuses.map(({ value, label }) => (
+              <ToggleGroupItem
+                key={value}
+                value={value}
+                className={cn("lib-segment", `lib-${value}`)}
+                // Base UI's composite starts its Tab stop on the item marked active (as Tabs and Radio do).
+                data-composite-item-active={value === status ? "" : undefined}
+              >
+                <StatusIcon status={value} />
+                {label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </div>
+
+        {status !== "watchlist" && (
+          <div className="lib-field">
+            <Label htmlFor={`${id}-rating`} className="lib-label">Rating</Label>
+            <div className="lib-rating-row">
+              <Input
+                ref={ratingRef}
+                id={`${id}-rating`}
+                name="rating"
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="9.4"
+                value={rating}
+                readOnly={saving}
+                onChange={(event) => setRating(event.target.value)}
+                aria-invalid={errors.rating ? true : undefined}
+                aria-describedby={errors.rating ? `${id}-rating-error` : `${id}-rating-hint`}
+                className="lib-rating-input"
+              />
+              <span id={`${id}-rating-hint`} className="lib-hint-text">0.0 to 10.0, optional</span>
+            </div>
+            {errors.rating && <p id={`${id}-rating-error`} className="lib-field-error">{errors.rating}</p>}
+          </div>
+        )}
+
+        <div className="lib-field">
+          <Label htmlFor={`${id}-take`} className="lib-label">Your take</Label>
+          <div className="lib-take-box">
+            <QuoteMark className="lib-take-quote" />
+            <Textarea
+              ref={takeRef}
+              id={`${id}-take`}
+              name="take"
+              placeholder="What stayed with you?"
+              value={take}
+              readOnly={saving}
+              onChange={(event) => setTake(event.target.value)}
+              aria-invalid={errors.take ? true : undefined}
+              aria-describedby={`${id}-take-count${errors.take ? ` ${id}-take-error` : ""}`}
+              className="lib-take-input"
+            />
+          </div>
+          <span id={`${id}-take-count`} className="lib-counter" data-over={takeLength > TAKE_LIMIT || undefined}>
+            {takeLength}/{TAKE_LIMIT}
+          </span>
+          {errors.take && <p id={`${id}-take-error`} className="lib-field-error">{errors.take}</p>}
+        </div>
+      </div>
+
+      <div className="lib-footer">
+        {errors.form && <p role="alert" className="lib-alert">{errors.form}</p>}
+        <Button type="submit" disabled={saving} aria-busy={saving || undefined}>
+          {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
+          {editing ? "Save changes" : "Add to library"}
+        </Button>
+        {editing && <DeleteControl id={editing.id} locked={saving} onDeleted={onDeleted} />}
+      </div>
+    </form>
+  );
+}
+
+/** Delete asks in place (Q42): Cancel takes Delete's spot, and "Yes, delete" ignores clicks for its first 400 ms. */
+function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean; onDeleted: (id: string) => void }) {
+  const questionId = useId();
+  const [confirming, setConfirming] = useState(false);
+  const [armed, setArmed] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [deleting, startDelete] = useTransition();
+  const showSpinner = useDelayedFlag(deleting);
+  const deleteRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const toggled = useRef(false);
+
+  // The button that was pressed goes away, so focus moves to the one now in its spot (Cancel, then Delete again).
+  useEffect(() => {
+    if (toggled.current) (confirming ? cancelRef : deleteRef).current?.focus();
+  }, [confirming]);
+
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = setTimeout(() => setArmed(true), CONFIRM_ARM_MS);
+    return () => clearTimeout(timer);
+  }, [confirming]);
+
+  function cancel() {
+    toggled.current = true;
+    setConfirming(false);
+    setArmed(false);
+  }
+
+  function confirm() {
+    if (!armed || deleting) return;
+    const form = new FormData();
+    form.set("id", id);
+    startDelete(async () => {
+      const gone = await deleteEntryAction(form).then(
+        (result) => result.ok || result.error === "entry-not-found",
+        () => false,
+      );
+      startDelete(() => (gone ? onDeleted(id) : setFailed(true)));
+    });
+  }
+
+  if (!confirming) {
+    return (
+      <div className="lib-delete-row">
+        <Button
+          type="button"
+          ref={deleteRef}
+          variant="outline-destructive"
+          disabled={locked}
+          onClick={() => {
+            toggled.current = true;
+            setFailed(false);
+            setConfirming(true);
+          }}
+        >
+          Delete
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="lib-delete-row" role="group" aria-labelledby={questionId}>
+      {failed && <p role="alert" className={cn("lib-alert", "lib-question")}>{messages["delete-failed"]}</p>}
+      <p id={questionId} className="lib-question">Delete this entry?</p>
+      <Button ref={cancelRef} type="button" variant="outline" onClick={cancel} disabled={deleting}>Cancel</Button>
+      <Button type="button" variant="destructive" onClick={confirm} disabled={deleting} aria-busy={deleting || undefined}>
+        {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
+        Yes, delete
+      </Button>
+    </div>
+  );
+}
