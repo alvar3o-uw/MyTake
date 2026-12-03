@@ -150,23 +150,28 @@ export async function searchTitles(query: string): Promise<CatalogTitle[]> {
     return mediaType === "movie" || mediaType === "tv" ? [{ mediaType, row } as const] : [];
   }).slice(0, 8);
 
-  return Promise.all(hits.map(async ({ mediaType, row }) => {
-    const fields = titleFields(mediaType, row);
-    const name = string(row[titleKeys[mediaType].name]).trim();
-    const genreIds = list(row.genre_ids);
-    if (!genreIds.every(positiveId)) throw new TmdbError("unavailable");
-    const animation = genreIds.includes(16);
-    const countries = list(row.origin_country ?? []).map(string);
+  const results = await Promise.all(hits.map(async ({ mediaType, row }) => {
+    try {
+      const fields = titleFields(mediaType, row);
+      const name = string(row[titleKeys[mediaType].name]).trim();
+      const genreIds = list(row.genre_ids);
+      if (!genreIds.every(positiveId)) throw new TmdbError("unavailable");
+      const animation = genreIds.includes(16);
+      const countries = list(row.origin_country ?? []).map(string);
 
-    // Movie search hits can omit origin_country even when details include it.
-    if (!name || name === fields.original || (animation && fields.language !== "ja" && row.origin_country == null)) {
-      try {
+      // Movie search hits can omit origin_country even when details include it.
+      if (!name || (fields.language !== "en" && name === fields.original)
+        || (animation && fields.language !== "ja" && row.origin_country == null)) {
         return await getCachedTitle(mediaType, fields.id, "interactive");
-      } catch (error) {
-        if (error instanceof TmdbError && error.code === "not-found") throw new TmdbError("unavailable");
-        throw error;
       }
+      return catalogTitle(fields, animation, countries, name);
+    } catch (error) {
+      if (error instanceof TmdbError) return null;
+      throw error;
     }
-    return catalogTitle(fields, animation, countries, name);
   }));
+
+  const titles = results.filter(title => title !== null);
+  if (hits.length && !titles.length) throw new TmdbError("unavailable");
+  return titles;
 }

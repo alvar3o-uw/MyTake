@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { cacheLife } from "next/cache";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -89,6 +90,88 @@ test("search keeps only films and shows, up to eight in TMDB order", async () =>
   expect(Object.fromEntries(url.searchParams)).toEqual({
     query: "paper & copper", include_adult: "false", language: "en-US",
   });
+});
+
+test("search uses the English hit directly when its name matches the original", async () => {
+  fetchStub
+    .mockResolvedValueOnce(searchReply([{
+      ...filmHit, original_title: film.title, original_language: "en", backdrop_path: "/lantern-courtyard.png",
+    }]))
+    .mockResolvedValueOnce(Response.json({ ...filmDetail, original_title: film.title, original_language: "en" }));
+
+  const results = await catalog.searchTitles("copper");
+  expect(fetchStub).toHaveBeenCalledTimes(1);
+  expect(results).toMatchObject([{
+    id: film.id, name: film.title, isRomaji: false, stillUrl: "https://image.tmdb.org/t/p/w1280/lantern-courtyard.png",
+  }]);
+});
+
+test.each([
+  ["a non-English hit with a matching name", { title: film.original_title }],
+  ["an English hit with an empty name", { title: "", original_language: "en", original_title: film.title }],
+] as const)("search uses details for %s", async (_label, fields) => {
+  fetchStub
+    .mockResolvedValueOnce(searchReply([{ ...filmHit, ...fields }]))
+    .mockResolvedValueOnce(Response.json(filmDetail));
+
+  await expect(catalog.searchTitles("copper")).resolves.toMatchObject([{ id: film.id, name: film.title }]);
+  expect(fetchStub).toHaveBeenCalledTimes(2);
+  expect(new URL(String(fetchStub.mock.calls[1][0])).pathname).toBe(`/3/movie/${film.id}`);
+});
+
+test.each([
+  ["title fields", { id: 0 }],
+  ["genre IDs", { genre_ids: ["18"] }],
+  ["name", { title: null }],
+  ["origin country", { origin_country: [42] }],
+] as const)("search drops a hit with malformed %s after applying the eight-hit cap", async (_label, fields) => {
+  const moreFilms = Array.from({ length: 6 }, (_, index) => ({ ...filmHit, id: film.id + index + 10 }));
+  fetchStub.mockResolvedValueOnce(searchReply([
+    filmHit, { ...filmHit, id: film.id + 20, ...fields }, tvHit, ...moreFilms,
+  ]));
+
+  const results = await catalog.searchTitles("paper & copper");
+  expect(results.map(({ id }) => id)).toEqual([film.id, tv.id, ...moreFilms.slice(0, 5).map(({ id }) => id)]);
+  expect(fetchStub).toHaveBeenCalledTimes(1);
+});
+
+test.each([404, 503])("search drops a hit whose details return HTTP %s", async status => {
+  const badId = film.id + 20;
+  fetchStub
+    .mockResolvedValueOnce(searchReply([filmHit, { ...filmHit, id: badId, title: "" }, tvHit]))
+    .mockResolvedValueOnce(new Response(null, { status }));
+
+  const results = await catalog.searchTitles("paper & copper");
+  expect(results.map(({ id }) => id)).toEqual([film.id, tv.id]);
+  expect(fetchStub).toHaveBeenCalledTimes(2);
+  expect(new URL(String(fetchStub.mock.calls[1][0])).pathname).toBe(`/3/movie/${badId}`);
+});
+
+test("search is unavailable when every film or show hit is dropped", async () => {
+  fetchStub
+    .mockResolvedValueOnce(searchReply([{ ...filmHit, title: null }, { ...tvHit, name: "" }]))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+
+  await expect(catalog.searchTitles("paper & copper")).rejects.toMatchObject(unavailable);
+  expect(fetchStub).toHaveBeenCalledTimes(2);
+});
+
+test("search returns no titles for empty results or people-only results", async () => {
+  fetchStub
+    .mockResolvedValueOnce(searchReply([]))
+    .mockResolvedValueOnce(searchReply([{ media_type: "person", id: 98123003, name: "Pat Dune" }]));
+
+  await expect(catalog.searchTitles("paper & copper")).resolves.toEqual([]);
+  await expect(catalog.searchTitles("pat dune")).resolves.toEqual([]);
+  expect(fetchStub).toHaveBeenCalledTimes(2);
+});
+
+test("search propagates programming errors from the details lookup", async () => {
+  const error = new TypeError("unexpected cache failure");
+  vi.mocked(cacheLife).mockImplementationOnce(() => { throw error; });
+  fetchStub.mockResolvedValueOnce(searchReply([filmHit, { ...tvHit, name: "" }]));
+
+  await expect(catalog.searchTitles("paper & copper")).rejects.toBe(error);
 });
 
 test("a search hit builds a w1280 still URL from its backdrop path", async () => {
