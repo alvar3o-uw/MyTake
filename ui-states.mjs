@@ -20,6 +20,8 @@ const results = json({
 // The edit panel's server action posts to the page URL, which holds the open entry.
 const saveAction = "**/library?entry=*";
 const openFirst = [{ click: card }];
+// The panel slides (or, with reduced motion, fades) in over --mt-state; capture it once it has finished opening.
+const settle = { wait: 600 };
 
 const states = [
   {
@@ -61,10 +63,10 @@ const states = [
     name: "add-panel",
     route: "/library",
     mock: [results],
-    steps: [{ fill: [addField, "frost"] }, { click: '[role=option]:has-text("Frost Garden")' }],
+    steps: [{ fill: [addField, "frost"] }, { click: '[role=option]:has-text("Frost Garden")' }, settle],
     ready: { text: "Add to library" },
   },
-  { name: "edit-panel", route: "/library", steps: openFirst, ready: { text: "Save changes" } },
+  { name: "edit-panel", route: "/library", steps: [...openFirst, settle], ready: { text: "Save changes" } },
   {
     name: "saving",
     route: "/library",
