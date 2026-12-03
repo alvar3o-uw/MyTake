@@ -17,14 +17,15 @@ function motionOn() {
   return true;
 }
 
-/** Calls `onShow` once for the targets that come into view together, then stops watching them. */
+/** Calls `onShow` once for the targets that come into view together, then stops watching them. A target plays only
+ *  once at least `threshold` of it is in view: the observer's first report also lists slivers below it. */
 function observeOnce(targets: Element[], threshold: number, onShow: (shown: Element[]) => void) {
   if (!("IntersectionObserver" in window)) {
     onShow(targets);
     return;
   }
   const observer = new IntersectionObserver((entries) => {
-    const shown = entries.filter((entry) => entry.isIntersecting).map((entry) => entry.target);
+    const shown = entries.filter((entry) => entry.intersectionRatio >= threshold).map((entry) => entry.target);
     for (const target of shown) observer.unobserve(target);
     if (shown.length) onShow(shown);
   }, { threshold });

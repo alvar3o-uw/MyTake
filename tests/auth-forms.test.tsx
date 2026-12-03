@@ -264,3 +264,48 @@ test("a successful sign-in goes to the library", async () => {
   expect(into).toHaveBeenCalledWith({ email: "name@example.com", password: "a password" });
   expect(router.replace).toHaveBeenCalledWith("/library");
 });
+
+// ---- Fix round 1 (Codex screen review of 81238b1) ----
+
+test("while the password has an error, the error replaces its hint and is what the field describes", async () => {
+  render(<SignUpPage />);
+  const user = await fillIn("name@example.com", "seven77");
+
+  await user.click(button("Sign up"));
+  expect(screen.queryByText("At least 8 characters")).toBeNull();
+  expect(description(password())).toBe("Use at least 8 characters");
+});
+
+test("a flagged sign-up field clears its error and invalid state as soon as it's corrected, before any submit", async () => {
+  render(<SignUpPage />);
+  const user = await fillIn("name@", "seven77");
+
+  await user.click(button("Sign up"));
+  expect(screen.getAllByRole("alert").map((alert) => alert.textContent))
+    .toEqual(["Enter an email like name@example.com", "Use at least 8 characters"]);
+
+  await user.type(email(), "example");
+  expect(screen.getByText("Enter an email like name@example.com")).toBeTruthy(); // still not an address
+  expect(email().getAttribute("aria-invalid")).toBe("true");
+  await user.type(email(), ".com");
+  expect(screen.queryByText("Enter an email like name@example.com")).toBeNull();
+  expect(email().getAttribute("aria-invalid")).toBeNull();
+  expect(email().getAttribute("aria-describedby")).toBeNull();
+
+  await user.type(password(), "7");
+  expect(screen.queryByText("Use at least 8 characters")).toBeNull();
+  expect(password().getAttribute("aria-invalid")).toBeNull();
+  expect(description(password())).toBe("At least 8 characters"); // the hint is back
+  expect(up).not.toHaveBeenCalled();
+});
+
+test("a flagged sign-in password clears its error once something is typed", async () => {
+  render(<SignInPage />);
+  const user = await fillIn("name@example.com", "");
+
+  await user.click(button("Sign in"));
+  expect(screen.getByRole("alert").textContent).toBe("Enter your password");
+  await user.type(password(), "a");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(password().getAttribute("aria-invalid")).toBeNull();
+});

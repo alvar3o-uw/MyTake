@@ -114,6 +114,14 @@
   box-shadow: 0 44px 80px -34px rgb(0 0 0 / 0.95);
 }
 
+/* The sample's titles, takes and result names wrap in full and their cards grow: a read-only card has nothing to open
+   to read the rest (WCAG 1.4.4). The library keeps its own clamps. */
+.land :is(.lib-title, .lib-take-text, .lib-result-name) {
+  display: block;
+  -webkit-line-clamp: none;
+  overflow: visible;
+}
+
 /* Every sample entry wears a "Sample" tag on its poster. */
 .land-poster {
   position: relative;

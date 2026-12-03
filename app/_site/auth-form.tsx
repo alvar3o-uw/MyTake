@@ -12,9 +12,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { signIn, signUp } from "@/lib/auth-client";
 
 type Send = (body: { email: string; password: string }) => Promise<{ error: { status: number } | null }>;
-type Errors = { email?: string; password?: string; form?: ReactNode };
+type Field = "email" | "password";
+type Errors = { [field in Field]?: string } & { form?: ReactNode };
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const emailProblem = (email: string) => EMAIL.test(email.trim()) ? undefined : "Enter an email like name@example.com";
 const TOO_MANY = "Too many attempts. Wait a few seconds and try again.";
 const MIN_PASSWORD = 8; // Better Auth's minimum (AC2)
 
@@ -61,14 +63,20 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
   const passwordRef = useRef<HTMLInputElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
 
+  const problemIn = (field: Field, value: string) =>
+    field === "email" ? emailProblem(value) : form.passwordProblem(value);
+
+  // A flagged field clears its error (and aria-invalid) as soon as it's corrected; a new problem waits for a submit.
+  function edit(field: Field, value: string) {
+    (field === "email" ? setEmail : setPassword)(value);
+    if (errors[field] && !problemIn(field, value)) setErrors((current) => ({ ...current, [field]: undefined }));
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     const address = email.trim();
-    const problems: Errors = {
-      email: EMAIL.test(address) ? undefined : "Enter an email like name@example.com",
-      password: form.passwordProblem(password),
-    };
+    const problems: Errors = { email: problemIn("email", email), password: problemIn("password", password) };
     if (problems.email || problems.password) {
       flushSync(() => setErrors(problems));
       (problems.email ? emailRef : passwordRef).current?.focus();
@@ -98,7 +106,9 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
   const emailError = `${id}-email-error`;
   const passwordHint = `${id}-password-hint`;
   const passwordError = `${id}-password-error`;
-  const passwordDescription = [form.hint && passwordHint, errors.password && passwordError].filter(Boolean).join(" ");
+  // While the password has an error, the error replaces its hint (and is what the field describes).
+  const showHint = Boolean(form.hint) && !errors.password;
+  const passwordDescription = errors.password ? passwordError : showHint ? passwordHint : undefined;
 
   return (
     <>
@@ -114,7 +124,7 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
             spellCheck={false}
             value={email}
             readOnly={busy}
-            onChange={(event) => setEmail(event.target.value)}
+            onChange={(event) => edit("email", event.target.value)}
             aria-invalid={errors.email ? true : undefined}
             aria-describedby={errors.email ? emailError : undefined}
           />
@@ -132,11 +142,11 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
             maxLength={128}
             value={password}
             readOnly={busy}
-            onChange={(event) => setPassword(event.target.value)}
+            onChange={(event) => edit("password", event.target.value)}
             aria-invalid={errors.password ? true : undefined}
-            aria-describedby={passwordDescription || undefined}
+            aria-describedby={passwordDescription}
           />
-          {form.hint && <p id={passwordHint} className="auth-hint">{form.hint}</p>}
+          {showHint && <p id={passwordHint} className="auth-hint">{form.hint}</p>}
           {errors.password && <p id={passwordError} role="alert" className="auth-field-error">{errors.password}</p>}
         </div>
 

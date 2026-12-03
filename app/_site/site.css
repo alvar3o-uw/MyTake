@@ -156,16 +156,17 @@
   font: 700 var(--mt-size-meta) / 1.2 var(--mt-body);
 }
 
+/* Instructions and fixes are body text: 16px. */
 .auth-hint {
   margin: 0;
   color: var(--mt-text-3);
-  font: 700 var(--mt-size-meta) / 1.4 var(--mt-body);
+  font: 600 var(--mt-size-body) / 1.4 var(--mt-body);
 }
 
 .auth-field-error {
   margin: 0;
   color: var(--mt-destructive);
-  font: 700 var(--mt-size-meta) / 1.4 var(--mt-body);
+  font: 700 var(--mt-size-body) / 1.4 var(--mt-body);
 }
 
 .auth-alert {
@@ -178,8 +179,11 @@
   line-height: 1.4;
 }
 
+/* The alert's way forward ("Sign in") sits on its own line with a 44px hit area that reaches into the box's padding. */
 .auth-alert .site-link {
-  padding-block: 0;
+  display: block;
+  width: fit-content;
+  margin: 0 0 -11px -2px;
 }
 
 .auth-submit {

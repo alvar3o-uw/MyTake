@@ -20,7 +20,7 @@
   --mt-accent-2: #2ec4b6; /* teal: takes only */
   --mt-accent-2-tint: #243130; /* teal at about 9% over surface-2 */
   --mt-on-accent-2: #04201d;
-  --mt-destructive: #ff6b6b; /* Delete and its confirm only */
+  --mt-destructive: #ff6b6b; /* Delete, its confirm, and error text */
   --mt-on-destructive: #1f0606;
   --mt-scrim: rgb(0 0 0 / 0.6);
   --mt-shadow: 0 16px 30px -18px rgb(0 0 0 / 0.95);
