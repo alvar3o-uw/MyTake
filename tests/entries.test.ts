@@ -6,8 +6,10 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { POST } from "../app/api/auth/[...all]/route";
 import * as dal from "../lib/dal";
 
+const { revalidatePath } = vi.hoisted(() => ({ revalidatePath: vi.fn() }));
+
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ cacheLife: vi.fn() }));
+vi.mock("next/cache", () => ({ cacheLife: vi.fn(), revalidatePath }));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 
@@ -368,4 +370,24 @@ test("19 signs up through Better Auth, searches, adds to Watchlist and lists aga
   expect(await dal.listEntries()).toMatchObject([{ ...result.entry, title: { name: "Copper Kite" } }]);
   const logged = await search("copper");
   expect(await logged.json()).toMatchObject({ results: [{ entryId: result.entry.id, logged: true }, { logged: false }] });
+});
+
+test("20 successful adds, updates and deletes refresh /library; refused ones don't", async () => {
+  await signUp();
+  const { addEntryAction, updateEntryAction, deleteEntryAction } = await import("../app/actions/entries");
+  revalidatePath.mockClear();
+
+  const result = await addEntryAction(form(copper));
+  if (!result.ok) throw new Error("Add failed");
+  const { id } = result.entry;
+  expect(revalidatePath).toHaveBeenLastCalledWith("/library");
+  expect(await updateEntryAction(form({ id, status: "watched", rating: "8" }))).toMatchObject({ ok: true });
+  expect(await deleteEntryAction(form({ id }))).toMatchObject({ ok: true });
+  expect(revalidatePath.mock.calls).toEqual([["/library"], ["/library"], ["/library"]]);
+
+  revalidatePath.mockClear();
+  expect(await addEntryAction(form({ ...copper, rating: "11" }))).toMatchObject({ ok: false });
+  expect(await updateEntryAction(form({ id, status: "watched" }))).toMatchObject({ ok: false });
+  expect(await deleteEntryAction(form({ id }))).toMatchObject({ ok: false });
+  expect(revalidatePath).not.toHaveBeenCalled();
 });

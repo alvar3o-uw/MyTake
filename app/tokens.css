@@ -1,0 +1,86 @@
+/* MyTake design tokens, from the library contract (plan "Contract", DESIGN.md). Dark only (Q44).
+   Every screen reads these; shadcn's theme variables in globals.css point at them. */
+:root {
+  /* Colour roles (the approved sketch's values) */
+  --mt-bg: #131313;
+  --mt-bg-bar: rgb(19 19 19 / 0.96); /* the sticky top bar: solid bg at 96%, no blur */
+  --mt-surface: #1b1b1b;
+  --mt-surface-2: #232323;
+  --mt-line: rgb(255 255 255 / 0.07);
+  --mt-line-strong: rgb(255 255 255 / 0.12);
+  --mt-line-hover: rgb(255 255 255 / 0.2);
+  --mt-text: #f3efe9;
+  --mt-text-2: #b6b0a8;
+  --mt-text-3: #8c867f;
+  --mt-accent: #ff8a3d;
+  --mt-on-accent: #1c1006;
+  --mt-accent-soft: rgb(255 138 61 / 0.14);
+  --mt-accent-line: rgb(255 138 61 / 0.5);
+  --mt-accent-2: #2ec4b6; /* teal: takes only */
+  --mt-accent-2-tint: #243130; /* teal at about 9% over surface-2 */
+  --mt-on-accent-2: #04201d;
+  --mt-destructive: #ff6b6b; /* Delete and its confirm only */
+  --mt-on-destructive: #1f0606;
+  --mt-scrim: rgb(0 0 0 / 0.6);
+  --mt-shadow: 0 16px 30px -18px rgb(0 0 0 / 0.95);
+
+  /* Fonts (next/font sets the family variables in app/layout.tsx) */
+  --mt-display: var(--font-fredoka), "Nunito", system-ui, sans-serif;
+  --mt-body: var(--font-nunito), system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  /* Type scale (px) */
+  --mt-size-hint: 12px;
+  --mt-size-chip: 13px;
+  --mt-size-meta: 14px;
+  --mt-size-wall-title: 15px;
+  --mt-size-body: 16px;
+  --mt-size-wall-score: 19px;
+  --mt-size-title: 20px;
+  --mt-size-wordmark: 21px;
+  --mt-size-score: 25px;
+  --mt-size-head-narrow: 31px;
+  --mt-size-head: 36px;
+
+  /* Spacing (the sketch's values snapped to these) */
+  --mt-space-1: 4px;
+  --mt-space-2: 8px;
+  --mt-space-3: 12px;
+  --mt-space-4: 16px;
+  --mt-space-5: 20px;
+  --mt-space-6: 24px;
+  --mt-space-7: 28px;
+  --mt-space-8: 40px;
+  --mt-space-9: 72px;
+
+  /* Radii, one per level */
+  --mt-radius-hint: 8px;
+  --mt-radius-wall-poster: 16px;
+  --mt-radius-poster: 18px;
+  --mt-radius-bubble: 18px 18px 18px 6px;
+  --mt-radius-field: 14px;
+  --mt-radius-card: 28px;
+  --mt-radius-pill: 999px;
+
+  /* Widths */
+  --mt-content: 1280px;
+  --mt-gutter: 40px;
+  --mt-panel: 440px;
+  --mt-target: 44px;
+
+  /* Motion: feedback only */
+  --mt-ease: cubic-bezier(0.2, 0, 0, 1);
+  --mt-hover: 200ms;
+  --mt-press: 120ms;
+  --mt-state: 250ms;
+  --mt-exit: 170ms;
+
+  /* Focus */
+  --mt-focus: 2px solid var(--mt-accent);
+  --mt-focus-offset: 3px;
+}
+
+@media (max-width: 860px) {
+  :root {
+    --mt-gutter: 16px;
+  }
+}

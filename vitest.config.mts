@@ -18,6 +18,7 @@ export default defineConfig({
           name: "view",
           environment: "jsdom",
           include: ["**/*.test.tsx"],
+          setupFiles: ["tests/view-env.ts"],
         },
       },
     ],
