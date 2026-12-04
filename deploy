@@ -1,5 +1,128 @@
-#!/bin/bash
-# ./deploy: puts this app live. A stub until the first feature that needs a live app
-# writes the host's own lines here.
-echo "deploy not set up"
-exit 1
+#!/usr/bin/env bash
+set -euo pipefail
+
+fail() {
+  printf 'deploy: %s\n' "$1" >&2
+  exit 1
+}
+
+usage() {
+  fail 'Usage: ./deploy [--dry-run] [--promote <url>]'
+}
+
+require_vercel_project() {
+  VERCEL=$(type -P vercel) || fail 'Install the vercel CLI and put it on PATH.'
+  # Keep relative PATH entries usable after moving into the staging directory.
+  case "$VERCEL" in
+    /*) ;;
+    *) VERCEL="$PWD/$VERCEL" ;;
+  esac
+  [[ -f .vercel/project.json ]] || fail 'Missing .vercel/project.json. Run vercel link.'
+  VERCEL_LINK=$(< .vercel/project.json)
+  VERCEL_IDS=$(node -e '
+    const { projectId, orgId } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    const validId = (id) => typeof id === "string" && /^[\w-]+$/.test(id);
+    if (!validId(projectId) || !validId(orgId)) process.exit(1);
+    console.log(projectId, orgId);
+  ' 2>/dev/null <<< "$VERCEL_LINK") || fail 'Invalid .vercel/project.json. Run vercel link.'
+  read -r PROJECT_ID ORG_ID <<< "$VERCEL_IDS"
+  [[ "${VERCEL_PROJECT_ID-$PROJECT_ID}" == "$PROJECT_ID" ]] || fail 'VERCEL_PROJECT_ID conflicts with .vercel/project.json.'
+  [[ "${VERCEL_ORG_ID-$ORG_ID}" == "$ORG_ID" ]] || fail 'VERCEL_ORG_ID conflicts with .vercel/project.json.'
+}
+
+DRY_RUN=0
+PROMOTE_URL=
+while (( $# > 0 )); do
+  case "$1" in
+    --dry-run) DRY_RUN=1 ;;
+    --promote)
+      [[ -z "$PROMOTE_URL" && -n "${2:-}" && "$2" != -* ]] || usage
+      PROMOTE_URL=$2
+      shift
+      ;;
+    *) usage ;;
+  esac
+  shift
+done
+
+ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+cd "$ROOT"
+
+if [[ -n "$PROMOTE_URL" ]]; then
+  require_vercel_project
+  if (( DRY_RUN )); then
+    printf 'vercel promote %q\n' "$PROMOTE_URL"
+  else
+    unset DATABASE_URL_UNPOOLED
+    PROMOTE_REF=${PROMOTE_URL#https://}
+    PROMOTE_REF=${PROMOTE_REF%/}
+    [[ "$PROMOTE_REF" =~ ^([[:alnum:]-]+(\.[[:alnum:]-]+)+|dpl_[[:alnum:]_-]+)$ ]] || fail 'Invalid deployment URL.'
+    SCOPE=()
+    if [[ "$ORG_ID" == team_* ]]; then
+      SCOPE=(--scope "$ORG_ID")
+    fi
+    # The inspect command's JSON omits the project and owner IDs.
+    DEPLOYMENT=$("$VERCEL" api "/v13/deployments/$PROMOTE_REF" --raw ${SCOPE[@]+"${SCOPE[@]}"} 2>/dev/null) \
+      || fail 'Vercel deployment inspection failed.'
+    DEPLOYMENT_ID=$(node -e '
+      const { id, projectId, ownerId, target } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      const [linkedProject, linkedOrg] = process.argv.slice(1);
+      if (projectId !== linkedProject || ownerId !== linkedOrg || target !== "production") process.exit(1);
+      if (typeof id !== "string" || !/^dpl_[\w-]+$/.test(id)) process.exit(1);
+      console.log(id);
+    ' "$PROJECT_ID" "$ORG_ID" 2>/dev/null <<< "$DEPLOYMENT") \
+      || fail 'Vercel deployment must be a production deployment of the linked project and organization.'
+    "$VERCEL" promote "$DEPLOYMENT_ID" ${SCOPE[@]+"${SCOPE[@]}"} >/dev/null 2>&1 || fail 'Vercel promote failed.'
+    printf 'Promoted %s\n' "$PROMOTE_URL"
+  fi
+  exit 0
+fi
+
+STATUS=$(git status --porcelain --untracked-files=all)
+[[ -z "$STATUS" ]] || fail 'The Git working tree must be clean.'
+[[ -n "${DATABASE_URL_UNPOOLED:-}" ]] || fail 'DATABASE_URL_UNPOOLED must be set before deploying.'
+DB_HOST=$(node -e '
+  const { protocol, hostname } = new URL(process.env.DATABASE_URL_UNPOOLED);
+  if (!hostname || !["postgres:", "postgresql:"].includes(protocol)) process.exit(1);
+  console.log(decodeURIComponent(hostname).toLowerCase());
+' 2>/dev/null) || fail 'DATABASE_URL_UNPOOLED must be a valid Postgres URL with a hostname.'
+[[ "$DB_HOST" != *-pooler* ]] || fail 'DATABASE_URL_UNPOOLED must use the direct host (without -pooler).'
+require_vercel_project
+
+SHA=$(git rev-parse HEAD)
+if (( DRY_RUN )); then
+  printf 'Commit: %s\n' "$SHA"
+  printf '%s\n' 'npm run db:migrate'
+  printf 'git archive %s | tar -x -C "$STAGE_DIR"\n' "$SHA"
+  printf 'vercel deploy --prod --skip-domain --yes -m "gitCommitSha=%s"\n' "$SHA"
+  exit 0
+fi
+
+# Migration diagnostics can contain database credentials.
+printf '%s\n' 'Running npm run db:migrate'
+npm run db:migrate >/dev/null 2>&1 || fail 'Database migration failed.'
+unset DATABASE_URL_UNPOOLED
+
+STAGE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/mytake-deploy.XXXXXXXX")
+trap 'rm -rf -- "$STAGE_DIR"' EXIT
+git archive "$SHA" | tar -x -C "$STAGE_DIR"
+mkdir -p "$STAGE_DIR/.vercel"
+printf '%s\n' "$VERCEL_LINK" > "$STAGE_DIR/.vercel/project.json"
+
+# Vercel can print either the URL or a JSON deployment result to stdout.
+DEPLOY_OUTPUT=$(
+  cd "$STAGE_DIR" && "$VERCEL" deploy --prod --skip-domain --yes -m "gitCommitSha=$SHA" 2>/dev/null
+) || fail 'Vercel deploy failed.'
+STAGED_URL=$(node -e '
+  let url = require("node:fs").readFileSync(0, "utf8").trim();
+  if (url.startsWith("{")) {
+    const payload = JSON.parse(url);
+    url = payload.deployment?.url ?? payload.url;
+    if (typeof url !== "string") process.exit(1);
+    if (!/^https:\/\//i.test(url)) url = `https://${url}`;
+  }
+  if (!/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+\/?$/i.test(url) || /\s/.test(url)) process.exit(1);
+  console.log(new URL(url).origin);
+' 2>/dev/null <<< "$DEPLOY_OUTPUT") || fail 'Vercel did not return a valid HTTPS deployment URL.'
+printf 'Staged deployment: %s\n' "$STAGED_URL"
+printf 'Promote with ./deploy --promote %q\n' "$STAGED_URL"

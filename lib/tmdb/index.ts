@@ -121,7 +121,7 @@ async function fetchTitle(mediaType: MediaType, id: number, priority: "library" 
 
 // Include priority in the cache key so search never joins a queued library lookup.
 async function cachedTitle(mediaType: MediaType, id: number, priority: "library" | "interactive") {
-  "use cache";
+  "use cache: remote";
   cacheLife({ revalidate: 86400, expire: 2592000 });
   return fetchTitle(mediaType, id, priority);
 }

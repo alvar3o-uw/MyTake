@@ -1,0 +1,10 @@
+.env*
+.next
+node_modules
+coverage
+playwright-report
+test-results
+ui-check
+*.tsbuildinfo
+npm-debug.log*
+.DS_Store
