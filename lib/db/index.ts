@@ -11,7 +11,9 @@ export function getDb() {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) throw new Error("DATABASE_URL is required");
 
-    db = drizzle({ client: new Pool({ connectionString }), schema });
+    const pool = new Pool({ connectionString, max: 10, idleTimeoutMillis: 5000 });
+    pool.on("error", (error: Error) => console.error("Neon connection pool error", error));
+    db = drizzle({ client: pool, schema });
   }
   return db;
 }

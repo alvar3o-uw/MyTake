@@ -15,6 +15,8 @@ function createAuth() {
     trustedOrigins: [new URL(baseURL).origin],
     database: drizzleAdapter(getDb(), { provider: "pg", schema, transaction: true }),
     emailAndPassword: { enabled: true },
+    advanced: { ipAddress: { ipAddressHeaders: ["x-forwarded-for"] } },
+    rateLimit: { storage: "database" },
     disabledPaths: [
       "/account-info",
       "/callback/:id",
