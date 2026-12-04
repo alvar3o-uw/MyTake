@@ -41,6 +41,7 @@ beforeEach(() => {
     const path = execFileSync("/bin/sh", ["-c", 'command -v "$1"', "sh", command], { encoding: "utf8" }).trim();
     symlinkSync(path, join(bin, command));
   }
+  symlinkSync(process.execPath, join(bin, "node"));
   env = {
     NODE_ENV: "test",
     PATH: bin,
@@ -74,6 +75,8 @@ if [[ $1 == deploy ]]; then
   [[ ! -e .git && ! -e .env.local && ! -e .vercel/local-cache ]]
   [[ "$UPLOAD_FAIL" != 1 ]]
   printf '%s\\n' '${stagedUrl}'
+elif [[ $1 == api ]]; then
+  printf '%s\\n' '{"id":"dpl_fixture","projectId":"project_fixture","ownerId":"org_fixture","target":"production"}'
 fi
 `, { mode: 0o755 });
 
@@ -171,7 +174,7 @@ test.each([true, false])("promotion checks the project and CLI without migrating
 
   expect(result.status, result.output).toBe(0);
   if (dryRun) expect(result.stdout).toContain(`vercel promote ${stagedUrl}`);
-  expect(calls()).toEqual(dryRun ? [] : [`vercel promote ${stagedUrl}`]);
+  expect(calls()).toEqual(dryRun ? [] : ["vercel api /v13/deployments/staged.example.test --raw", "vercel promote dpl_fixture"]);
 });
 
 test.each([
@@ -199,5 +202,5 @@ test.each([["--promote"], ["--promote", "--dry-run"], ["--unknown"]].map((args) 
 
 test(".vercelignore excludes environment files and local artifacts", () => {
   const patterns = readFileSync(new URL("../.vercelignore", import.meta.url), "utf8").split("\n");
-  expect(patterns).toEqual(expect.arrayContaining([".env", ".env.*", ".next", "node_modules", "coverage", "ui-check"]));
+  expect(patterns).toEqual(expect.arrayContaining([".env*", ".next", "node_modules", "coverage", "ui-check"]));
 });

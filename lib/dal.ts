@@ -196,7 +196,10 @@ async function enforceSearchRateLimit(userId: string) {
 }
 
 export async function searchEntries(query: string | null): Promise<SearchResult[] | null> {
-  const userId = await requireUserId();
+  const userId = await requireUserId().catch((error: unknown) => {
+    if (error instanceof UnauthorizedError) throw error;
+    throw new RateLimitUnavailableError(error);
+  });
   const parsed = searchQuery.safeParse(query);
   if (!parsed.success) return null;
 
