@@ -17,12 +17,21 @@ const getSession = cache(async () => {
   return getAuth().api.getSession({ headers: requestHeaders });
 });
 
-export const verifySession = cache(async () => {
+async function requireSession() {
   const session = await getSession();
   if (!session) redirect("/sign-in");
+  return session;
+}
 
+export const verifySession = cache(async () => {
+  const session = await requireSession();
   return { userId: session.user.id };
 });
+
+export async function getAccount() {
+  const session = await requireSession();
+  return { email: session.user.email };
+}
 
 export class UnauthorizedError extends Error {
   constructor() {

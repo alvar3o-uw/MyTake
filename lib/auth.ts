@@ -41,6 +41,18 @@ export function createAuth(schedule: Scheduler = after) {
         schedule(() => sendPasswordChangedEmail(user.email, changedAt));
       },
     },
+    user: {
+      deleteUser: {
+        enabled: true,
+        async afterDelete(user) {
+          try {
+            await getDb().delete(schema.verification).where(eq(schema.verification.value, user.id));
+          } catch {
+            console.error("MyTake account deletion verification cleanup failed");
+          }
+        },
+      },
+    },
     verification: { storeIdentifier: "hashed" },
     databaseHooks: {
       verification: {
@@ -54,13 +66,18 @@ export function createAuth(schedule: Scheduler = after) {
       },
     },
     advanced: { ipAddress: { ipAddressHeaders: ["x-forwarded-for"] } },
-    rateLimit: { storage: "database", customRules: { "/request-password-reset": { window: 60, max: 10 } } },
+    rateLimit: {
+      storage: "database",
+      customRules: {
+        "/request-password-reset": { window: 60, max: 10 },
+        "/delete-user": { window: 60, max: 5 },
+      },
+    },
     disabledPaths: [
       "/account-info",
       "/callback/:id",
       "/change-email",
       "/change-password",
-      "/delete-user",
       "/delete-user/callback",
       "/error",
       "/get-access-token",

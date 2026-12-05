@@ -4,8 +4,9 @@ import { getAuth } from "./lib/auth";
 
 export async function proxy(request: NextRequest) {
   const sessionCookie = getSessionCookie(request);
+  const { pathname } = request.nextUrl;
 
-  if (request.nextUrl.pathname === "/library") {
+  if (pathname === "/library" || pathname === "/account") {
     return sessionCookie ? NextResponse.next() : NextResponse.redirect(new URL("/sign-in", request.url));
   }
 
@@ -21,5 +22,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/sign-in", "/sign-up", "/library"],
+  matcher: ["/", "/sign-in", "/sign-up", "/library", "/account"],
 };

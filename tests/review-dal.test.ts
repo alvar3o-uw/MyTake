@@ -207,13 +207,16 @@ test.each(["/callback/fixture-provider", "/reset-password/fixture-token"])(
   },
 );
 
-test("the HTTP handler leaves delete-user disabled for signed-in users", async () => {
-  await signUp();
-  const requestHeaders = await headers();
-  requestHeaders.set("origin", origin);
-  requestHeaders.set("content-type", "application/json");
-  const response = await getAuth().handler(new Request(`${origin}/api/auth/delete-user`, {
-    method: "POST", headers: requestHeaders, body: "{}",
-  }));
-  expect(response.status).toBe(404);
-});
+test.each(["/change-password", "/change-email", "/update-user"])(
+  "the HTTP handler leaves POST %s disabled for signed-in users",
+  async (path) => {
+    await signUp();
+    const requestHeaders = await headers();
+    requestHeaders.set("origin", origin);
+    requestHeaders.set("content-type", "application/json");
+    const response = await getAuth().handler(new Request(`${origin}/api/auth${path}`, {
+      method: "POST", headers: requestHeaders, body: "{}",
+    }));
+    expect(response.status).toBe(404);
+  },
+);

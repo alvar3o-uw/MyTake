@@ -2,6 +2,7 @@ import { getAuth } from "../../../../lib/auth";
 import { isMailConfigured } from "../../../../lib/mail";
 
 const requestResetPath = "/api/auth/request-password-reset";
+const deleteUserPath = "/api/auth/delete-user";
 const allowed = new Set([
   "POST /api/auth/sign-up/email",
   "POST /api/auth/sign-in/email",
@@ -9,15 +10,23 @@ const allowed = new Set([
   "GET /api/auth/get-session",
   `POST ${requestResetPath}`,
   "POST /api/auth/reset-password",
+  `POST ${deleteUserPath}`,
 ]);
 
-function handleAuth(request: Request) {
+async function handleAuth(request: Request) {
   const path = new URL(request.url).pathname;
   if (!allowed.has(`${request.method} ${path}`)) {
     return new Response("Not Found", { status: 404 });
   }
   if (path === requestResetPath && process.env.NODE_ENV === "production" && !isMailConfigured()) {
     return new Response("Service Unavailable", { status: 503 });
+  }
+  if (path === deleteUserPath) {
+    // Better Auth can delete without a password when the session is fresh.
+    const body: { password?: unknown } | null = await request.clone().json().catch(() => null);
+    if (typeof body?.password !== "string" || body.password.length === 0) {
+      return new Response("Password required", { status: 400 });
+    }
   }
   return getAuth().handler(request);
 }

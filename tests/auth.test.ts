@@ -172,7 +172,7 @@ test("verifySession returns a valid user ID and redirects an expired session to 
   await expect(verifySession()).rejects.toMatchObject({ digest: "NEXT_REDIRECT;replace;/sign-in;307;" });
 });
 
-test.each(["/change-email", "/change-password", "/update-user", "/delete-user", "/delete-user/callback"])(
+test.each(["/change-email", "/change-password", "/update-user", "/delete-user/callback"])(
   "the unused %s endpoint returns 404 even when signed in",
   async (path) => {
     const { cookie } = await signUp();
@@ -181,7 +181,7 @@ test.each(["/change-email", "/change-password", "/update-user", "/delete-user", 
   },
 );
 
-test.each(["/request-password-reset", "/reset-password", "/reset-password/fixture-token"])(
+test.each(["/request-password-reset", "/reset-password", "/reset-password/fixture-token", "/delete-user"])(
   "the GET %s endpoint returns 404",
   async (path) => {
     expect((await send(path)).status).toBe(404);

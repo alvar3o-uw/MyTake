@@ -50,15 +50,15 @@ async function requestPage(path: string, cookie?: string) {
   return proxy(new NextRequest(new URL(path, origin), { headers: cookie ? { cookie } : undefined }));
 }
 
-test("redirects a signed-out library request to sign-in without a session lookup", async () => {
-  const response = await requestPage("/library");
+test.each(["/library", "/account"])("redirects signed-out %s to sign-in without a session lookup", async (path) => {
+  const response = await requestPage(path);
   expect(response.status).toBe(307);
   expect(response.headers.get("location")).toBe(`${origin}/sign-in`);
   expect(getAuth).not.toHaveBeenCalled();
 });
 
-test("passes a library request with a session cookie through without a session lookup", async () => {
-  const response = await requestPage("/library", "better-auth.session_token=stale");
+test.each(["/library", "/account"])("passes %s with a session cookie through without a session lookup", async (path) => {
+  const response = await requestPage(path, "better-auth.session_token=stale");
   expect(response.headers.get("x-middleware-next")).toBe("1");
   expect(getAuth).not.toHaveBeenCalled();
 });
@@ -89,9 +89,9 @@ test("passes sign-in through with an expired session", async () => {
   expect(response.headers.get("x-middleware-next")).toBe("1");
 });
 
-test("matches only the four pages and excludes about, API routes, and static files", async () => {
+test("matches only the five pages and excludes about, API routes, and static files", async () => {
   const { config } = await import("../proxy");
-  const matched = [...publicPages, "/library"];
+  const matched = [...publicPages, "/library", "/account"];
   const excluded = ["/about", "/api/auth/get-session", "/_next/static/chunk.js", "/favicon.ico", "/library/nested"];
 
   expect([...matched, ...excluded].filter((url) => unstable_doesMiddlewareMatch({ config, url, nextConfig })))
