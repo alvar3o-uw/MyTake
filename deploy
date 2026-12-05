@@ -98,6 +98,26 @@ if (( DRY_RUN )); then
   exit 0
 fi
 
+REQUIRED_MAIL_ENV=(GMAIL_USER GMAIL_APP_PASSWORD)
+# Keep CLI output private since the listing can include config values.
+MISSING_MAIL_ENV=$(
+  unset DATABASE_URL_UNPOOLED
+  "$VERCEL" env ls production 2>/dev/null | node -e '
+    const output = require("node:util").stripVTControlCharacters(
+      require("node:fs").readFileSync(0, "utf8")
+    );
+    const productionNames = new Set();
+    for (const line of output.split("\n")) {
+      // The padded table ends with the environments and optional creation age.
+      const [name, ...columns] = line.trim().replace(/ {4,}\S+ ago$/, "").split(/ {4,}/);
+      const [targets] = (columns.at(-1) ?? "").split(" (", 1);
+      if (targets.split(", ").includes("Production")) productionNames.add(name);
+    }
+    console.log(process.argv.slice(1).filter(name => !productionNames.has(name)).join(", "));
+  ' "${REQUIRED_MAIL_ENV[@]}" 2>/dev/null
+) || fail "vercel env ls production failed. Could not verify ${REQUIRED_MAIL_ENV[*]} in Vercel Production."
+[[ -z "$MISSING_MAIL_ENV" ]] || fail "Vercel Production is missing required environment variables ($MISSING_MAIL_ENV)."
+
 # Migration diagnostics can contain database credentials.
 printf '%s\n' 'Running npm run db:migrate'
 npm run db:migrate >/dev/null 2>&1 || fail 'Database migration failed.'
