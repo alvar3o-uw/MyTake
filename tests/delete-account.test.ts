@@ -171,31 +171,6 @@ test("the correct password deletes only the caller's account and data, expires s
   expect(sendMail).not.toHaveBeenCalled();
 });
 
-test("a verification cleanup error is redacted and does not fail a committed deletion", async () => {
-  const { email, id, cookie, token } = await signUpWithData();
-  const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
-  await pg.exec(`
-    CREATE FUNCTION fail_fixture_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN
-      RAISE EXCEPTION 'fixture cleanup detail';
-    END;
-    $$;
-    CREATE TRIGGER fail_fixture_cleanup BEFORE DELETE ON verification FOR EACH ROW
-    EXECUTE FUNCTION fail_fixture_cleanup();
-  `);
-  try {
-    const response = await send("/delete-user", { password }, cookie);
-    expect(response.status).toBe(200);
-    expect(await rowCounts(id)).toEqual({ users: 0, sessions: 0, accounts: 0, entries: 0, rate_limits: 0, verifications: 1 });
-    expect(errorLog).toHaveBeenCalledExactlyOnceWith(expect.any(String));
-    for (const detail of [email, id, token, "fixture cleanup detail"]) {
-      expect(errorLog.mock.calls[0][0]).not.toContain(detail);
-    }
-  } finally {
-    await pg.exec("DROP TRIGGER fail_fixture_cleanup ON verification; DROP FUNCTION fail_fixture_cleanup();");
-  }
-});
-
 test("delete-user allows five attempts per IP in 60 seconds", async () => {
   const { cookie } = await signUp();
   const ip = "198.51.100.1";

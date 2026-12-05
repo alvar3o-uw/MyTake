@@ -2,7 +2,7 @@ import "server-only";
 
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { createAuthEndpoint, requestPasswordReset } from "better-auth/api";
+import { APIError, createAuthEndpoint, requestPasswordReset } from "better-auth/api";
 import { eq } from "drizzle-orm";
 import { after } from "next/server";
 import { getDb } from "./db";
@@ -13,13 +13,32 @@ import { countAccountOperation } from "./rate-limit";
 const RESET_WINDOW_SECONDS = 3_600;
 type Scheduler = (task: () => Promise<void>) => void;
 
+function errorCode(error: unknown) {
+  if (error && typeof error === "object" && "code" in error && typeof error.code === "string") return error.code;
+  if (error instanceof APIError) return error.body?.code;
+}
+
+function logAuth(level: "debug" | "info" | "warn" | "error", message: unknown, ...args: unknown[]) {
+  const safeMessage = (typeof message === "string" ? message : "")
+    .replace(/^(Invalid (?:origin|callbackURL|redirectURL|errorCallbackURL|newUserCallbackURL): )[\s\S]+$/, "$1[url]")
+    .replace(/(?:\b[a-z][a-z\d+.-]*:|\/\/)\S+/gi, "[url]");
+  const errors = [message, ...args].filter((arg) => arg instanceof Error).map((error) => {
+    const code = errorCode(error) ?? errorCode(error.cause);
+    return code ? `${error.name} ${code}` : error.name;
+  });
+  console[level]([`[Better Auth] ${level} ${safeMessage}`, ...errors].join(" "));
+}
+
 export function createAuth(schedule: Scheduler = after) {
   const { BETTER_AUTH_URL: baseURL, BETTER_AUTH_SECRET: secret } = process.env;
   if (!baseURL || !secret) throw new Error("BETTER_AUTH_URL and BETTER_AUTH_SECRET are required");
 
-  return betterAuth({
+  const auth = betterAuth({
     baseURL,
     secret,
+    logger: { log: logAuth },
+    // Better Call logs uncaught errors directly unless they propagate to our handler.
+    onAPIError: { throw: true },
     trustedOrigins: [new URL(baseURL).origin],
     database: drizzleAdapter(getDb(), { provider: "pg", schema, transaction: true }),
     emailAndPassword: {
@@ -44,12 +63,8 @@ export function createAuth(schedule: Scheduler = after) {
     user: {
       deleteUser: {
         enabled: true,
-        async afterDelete(user) {
-          try {
-            await getDb().delete(schema.verification).where(eq(schema.verification.value, user.id));
-          } catch {
-            console.error("MyTake account deletion verification cleanup failed");
-          }
+        async beforeDelete(user) {
+          await getDb().delete(schema.verification).where(eq(schema.verification.value, user.id));
         },
       },
     },
@@ -118,8 +133,8 @@ export function createAuth(schedule: Scheduler = after) {
           schedule(async () => {
             try {
               await requestPasswordReset({ body: { email }, context });
-            } catch {
-              console.error("MyTake password reset request failed");
+            } catch (error) {
+              context.logger.error("MyTake password reset request failed", error);
             }
           });
           return ctx.json({
@@ -130,6 +145,17 @@ export function createAuth(schedule: Scheduler = after) {
       },
     }],
   });
+
+  async function handler(request: Request) {
+    try {
+      return await auth.handler(request);
+    } catch (error) {
+      logAuth("error", "INTERNAL_SERVER_ERROR", error);
+      return new Response(null, { status: 500, statusText: "Internal Server Error" });
+    }
+  }
+
+  return { ...auth, handler, fetch: handler };
 }
 
 let auth: ReturnType<typeof createAuth> | undefined;
