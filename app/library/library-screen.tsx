@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SiteFooter, SitePage } from "@/app/_site/chrome";
@@ -8,7 +7,7 @@ import type { Entry } from "@/lib/dal";
 import { AddSearch, type Lookup } from "./add-search";
 import { EntryList, LibrarySkeleton, type OpenEntry } from "./entry-list";
 import { contentKey, EntryPanel, type PanelContent } from "./entry-panel";
-import { SignOutButton } from "./sign-out-button";
+import { SignedInTop } from "./signed-in-top";
 import type { LibraryItem, SearchResult } from "./types";
 import "./library.css";
 
@@ -152,15 +151,9 @@ export function LibraryScreen({ entries }: { entries: Promise<LibraryItem[]> | n
 
   return (
     <SitePage>
-      <header className="lib-top" inert={panelOpen}>
-        <div className="lib-top-inner">
-          <Link className="lib-brand" href="/library" aria-label="MyTake, library">
-            <span>My<span className="lib-brand-take">Take.</span></span>
-          </Link>
-          <AddSearch inputRef={addInput} lookup={lookup} onPick={pick} shell={entries === null} />
-          <SignOutButton className="lib-signout" />
-        </div>
-      </header>
+      <SignedInTop here="/library" inert={panelOpen}>
+        <AddSearch inputRef={addInput} lookup={lookup} onPick={pick} shell={entries === null} />
+      </SignedInTop>
 
       <main className="lib-main" inert={panelOpen}>
         <div className="lib-head">

@@ -7,6 +7,17 @@
   overflow-x: clip;
 }
 
+/* After a delete (/?account=deleted): the notice sits under the top bar, above the hero copy, and takes part of the
+   copy's top space so the headline moves down less. It never moves (outside the load effect). */
+.land-notice {
+  width: fit-content;
+  margin: var(--mt-space-6) auto 0;
+}
+
+.land-notice + .land-hero-copy {
+  padding-top: var(--mt-space-8);
+}
+
 .land-hero-copy {
   padding-top: 76px;
   display: flex;
@@ -474,6 +485,14 @@
 @media (max-width: 767px) {
   .land-hero-copy {
     padding-top: 52px;
+  }
+
+  .land-notice {
+    margin-top: var(--mt-space-4);
+  }
+
+  .land-notice + .land-hero-copy {
+    padding-top: var(--mt-space-7);
   }
 
   .land-lede {

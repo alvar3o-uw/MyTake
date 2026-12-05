@@ -1,7 +1,7 @@
 import { Plus } from "lucide-react";
 import Link from "next/link";
 import { Suspense, use, type ReactNode } from "react";
-import { SiteFooter, SiteHeader, SitePage } from "@/app/_site/chrome";
+import { Notice, SiteFooter, SiteHeader, SitePage } from "@/app/_site/chrome";
 import { EntryBody, Poster, ResultContent, statuses, UNAVAILABLE } from "@/app/library/badges";
 import type { LibraryItem } from "@/app/library/types";
 import { buttonVariants } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import "@/app/library/library.css";
 import "./landing.css";
 
 type Sample = Promise<LibraryItem[]>;
+type Search = Promise<{ account?: string | string[] }>;
 type TitleRef = readonly [LibraryItem["mediaType"], number];
 
 // Where each sample title goes (the landing contract), by TMDB type and id from fixtures/sample-library.json.
@@ -230,15 +231,26 @@ function SignUpCall() {
   );
 }
 
+/** After an account is deleted (/?account=deleted, F3 AC12): above the hero copy, outside its load effect. */
+function DeletedNotice({ searchParams }: { searchParams: Search }) {
+  const { account } = use(searchParams);
+  return account === "deleted" ? <Notice className="land-notice">Your account was deleted.</Notice> : null;
+}
+
 /** The landing (/, signed out): the hero copy and Sign up render at once; the stage, the feature pieces and the
  *  wall stream in from `sample` (TMDB titles), each behind its own Suspense (AC1). */
-export function Landing({ sample }: { sample: Sample }) {
+export function Landing({ sample, searchParams }: { sample: Sample; searchParams?: Search }) {
   return (
     <SitePage className="land">
       <SiteHeader />
       <main>
         <section className="land-hero" aria-labelledby="hero-head">
           <div className="site-wrap">
+            {searchParams && (
+              <Suspense fallback={null}>
+                <DeletedNotice searchParams={searchParams} />
+              </Suspense>
+            )}
             <div className="land-hero-copy">
               <h1 id="hero-head">Your take on what you watch.</h1>
               <p className="land-lede">

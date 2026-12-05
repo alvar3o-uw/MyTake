@@ -38,17 +38,25 @@
   color: var(--mt-accent);
 }
 
-/* Sign out, and under it its failure message (destructive error text, right-aligned to the button). */
-.lib-signout {
+/* Account (or Library) and Sign out, side by side on the right. Sign out's wrapper steps aside (display: contents)
+   so its failure message spans under both buttons, right-aligned, and the buttons stay together. */
+.lib-actions {
   grid-area: signout;
   justify-self: end;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--mt-space-1);
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: var(--mt-space-1) var(--mt-space-2);
 }
 
+.lib-signout {
+  display: contents;
+}
+
+/* Sign out's failure message: destructive error text, right-aligned under the buttons. */
 .lib-signout-error {
+  grid-column: 1 / -1;
+  justify-self: end;
   margin: 0;
   color: var(--mt-destructive);
   font-size: var(--mt-size-meta);
@@ -876,6 +884,20 @@ a.lib-entry:active:not(:focus-visible) {
 
   .lib-h1 {
     font-size: var(--mt-size-head-narrow);
+  }
+}
+
+/* The bar without an Add field (Account): one row at every width, 72px tall (64px below 768px) like the
+   signed-out bar. */
+.lib-top-inner.lib-top-plain {
+  padding: var(--mt-space-1) var(--mt-gutter);
+  grid-template-columns: 1fr auto;
+  grid-template-areas: "brand signout";
+}
+
+@media (max-width: 767px) {
+  .lib-top-inner.lib-top-plain {
+    min-height: 64px;
   }
 }
 

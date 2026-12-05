@@ -1,0 +1,38 @@
+import { LibraryBig, UserRound } from "lucide-react";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { SignOutButton } from "./sign-out-button";
+
+const elsewhere = {
+  "/library": { href: "/account", label: "Account", Icon: UserRound },
+  "/account": { href: "/library", label: "Library", Icon: LibraryBig },
+};
+
+/** The signed-in top bar: MyTake. to the library, the Add field when there is one (`children`), then the other
+ *  signed-in page (Account on the library, Library on Account) and Sign out. Without an Add field it stays one row. */
+export function SignedInTop({ here, inert, children }: {
+  here: keyof typeof elsewhere;
+  inert?: boolean;
+  children?: ReactNode;
+}) {
+  const { href, label, Icon } = elsewhere[here];
+  return (
+    <header className="lib-top" inert={inert}>
+      <div className={cn("lib-top-inner", !children && "lib-top-plain")}>
+        <Link className="lib-brand" href="/library" aria-label="MyTake, library">
+          <span>My<span className="lib-brand-take">Take.</span></span>
+        </Link>
+        {children}
+        <nav className="lib-actions" aria-label="Account">
+          <Link className={cn(buttonVariants({ variant: "outline", size: "sm" }))} href={href}>
+            <Icon aria-hidden="true" />
+            {label}
+          </Link>
+          <SignOutButton className="lib-signout" />
+        </nav>
+      </div>
+    </header>
+  );
+}

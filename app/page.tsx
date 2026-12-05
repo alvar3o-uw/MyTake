@@ -15,11 +15,11 @@ async function loadSample() {
   return listSampleEntries();
 }
 
-export default function Home() {
+export default function Home({ searchParams }: { searchParams: Promise<{ account?: string | string[] }> }) {
   return (
     <>
       <script dangerouslySetInnerHTML={{ __html: MOTION_SCRIPT }} />
-      <Landing sample={loadSample()} />
+      <Landing sample={loadSample()} searchParams={searchParams} />
     </>
   );
 }

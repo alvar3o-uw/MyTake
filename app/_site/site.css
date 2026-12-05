@@ -1,5 +1,6 @@
-/* The site's frame (top bar, footer) and the small signed-out screens (sign-up, sign-in, About). Plain CSS with
-   site- prefixed classes (this repo's Turbopack rule loads every .css as global CSS). Tokens: app/tokens.css. */
+/* The site's frame (top bar, footer) and the small screens (sign-up, sign-in, forgot password, set a new password,
+   About, Account). Plain CSS with site-, auth-, about- and acct- prefixed classes (this repo's Turbopack rule loads
+   every .css as global CSS). Tokens: app/tokens.css. */
 
 /* ---------- Page frame: the footer sits at the bottom of the window on short pages ---------- */
 .site-page {
@@ -119,7 +120,30 @@
   }
 }
 
-/* ---------- Sign-up and sign-in ---------- */
+/* ---------- A notice that something finished ("Password changed…", "Your account was deleted."): a tinted well
+   with a check, quiet, never the error colour ---------- */
+.site-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mt-space-3);
+  margin: 0;
+  padding: var(--mt-space-3) var(--mt-space-4);
+  border-radius: var(--mt-space-4);
+  background: var(--mt-surface-2);
+  color: var(--mt-text);
+  font: 700 var(--mt-size-body) / 1.4 var(--mt-body);
+  text-wrap: pretty;
+}
+
+.site-notice svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  color: var(--mt-text-2);
+}
+
+/* ---------- Sign-up, sign-in, forgot password and set a new password ---------- */
 .auth {
   width: 100%;
   max-width: calc(420px + 2 * var(--mt-gutter));
@@ -128,11 +152,28 @@
 }
 
 .auth-title,
-.about-title {
+.about-title,
+.acct-title {
   margin: 0;
   font: 600 var(--mt-size-head) / 1.05 var(--mt-display);
   letter-spacing: -0.012em;
   text-wrap: balance;
+}
+
+/* One line under the heading on what the form does (forgot password). */
+.auth-lede {
+  margin: var(--mt-space-3) 0 0;
+  color: var(--mt-text-2);
+  font: 600 var(--mt-size-body) / 1.5 var(--mt-body);
+  text-wrap: pretty;
+}
+
+.auth-notice {
+  margin-top: var(--mt-space-6);
+}
+
+.auth-notice + .auth-form {
+  margin-top: var(--mt-space-4);
 }
 
 .auth-form {
@@ -153,6 +194,21 @@
 
 .auth-label {
   color: var(--mt-text-2);
+  font: 700 var(--mt-size-meta) / 1.2 var(--mt-body);
+}
+
+/* A label with a link on its right ("Forgot password?"). The link's 44px hit area reaches up into the gap above
+   the row and down to the field, so the row stays the label's height. */
+.auth-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mt-space-3);
+}
+
+.auth-forgot {
+  padding: var(--mt-space-5) 2px var(--mt-space-2);
+  margin: calc(-1 * var(--mt-space-5)) -2px calc(-1 * var(--mt-space-2)) 0;
   font: 700 var(--mt-size-meta) / 1.2 var(--mt-body);
 }
 
@@ -193,6 +249,55 @@
 .auth .site-switch {
   margin-top: var(--mt-space-4);
   text-align: center;
+}
+
+/* The panel that stands in for a form once it's done or can't go on: "Check your email", a broken link, a changed
+   password. Focus moves to it (or to its message) when it replaces the form. */
+.auth-done {
+  gap: var(--mt-space-4);
+}
+
+.auth-done-head {
+  margin: 0;
+  font: 600 25px / 1.15 var(--mt-display);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.auth-done-line {
+  margin: 0;
+  color: var(--mt-text-2);
+  font: 600 var(--mt-size-body) / 1.5 var(--mt-body);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+/* What to check (the address as typed) and a line that is the panel's whole message read in the text colour. */
+.auth-done-email,
+.auth-done > .auth-done-line:first-child {
+  color: var(--mt-text);
+}
+
+.auth-done-head + .auth-done-line {
+  margin-top: calc(-1 * var(--mt-space-2));
+}
+
+.auth-done-action {
+  align-self: flex-start;
+}
+
+/* Sign out after a reset while another account is signed in; its failure message goes under it. */
+.auth-signout {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--mt-space-1);
+}
+
+.auth-signout .lib-signout-error {
+  margin: 0;
+  color: var(--mt-destructive);
+  font: 700 var(--mt-size-meta) / 1.25 var(--mt-body);
 }
 
 /* ---------- About ---------- */
@@ -248,10 +353,66 @@
   color: var(--mt-text-3);
 }
 
+/* ---------- Account (signed in): a reading column like About's ---------- */
+.acct {
+  width: 100%;
+  max-width: calc(40rem + 2 * var(--mt-gutter));
+  margin: 0 auto;
+  padding: var(--mt-space-9) var(--mt-gutter) 96px;
+}
+
+.acct-details {
+  margin: var(--mt-space-6) 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mt-space-1);
+}
+
+.acct-value {
+  margin: 0;
+  min-height: 24px;
+  color: var(--mt-text);
+  font: 700 var(--mt-size-body) / 1.5 var(--mt-body);
+  overflow-wrap: anywhere;
+}
+
+/* The email's place while the session is checked: one line, not pulsing. */
+.acct-skeleton {
+  width: min(16rem, 100%);
+  height: 20px;
+  margin-top: 2px;
+}
+
+.acct-delete {
+  margin-top: var(--mt-space-8);
+  padding-top: var(--mt-space-6);
+  border-top: 1px solid var(--mt-line);
+}
+
+.acct-head {
+  margin: 0;
+  font: 600 25px / 1.15 var(--mt-display);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.acct-line {
+  margin: var(--mt-space-2) 0 0;
+  color: var(--mt-text-2);
+  font: 600 var(--mt-size-body) / 1.5 var(--mt-body);
+  text-wrap: pretty;
+}
+
+/* The delete form keeps the sign-in panel's width, so its button sizes like the other submits. */
+.acct-form {
+  max-width: 420px;
+}
+
 /* ---------- Narrow windows ---------- */
 @media (max-width: 860px) {
   .auth-title,
-  .about-title {
+  .about-title,
+  .acct-title {
     font-size: var(--mt-size-head-narrow);
   }
 }
@@ -272,7 +433,8 @@
   }
 
   .auth,
-  .about {
+  .about,
+  .acct {
     padding-top: var(--mt-space-8);
     padding-bottom: var(--mt-space-9);
   }
