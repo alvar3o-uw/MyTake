@@ -1,10 +1,11 @@
 // The password reset screens: /forgot-password (AC2 page side, AC9's message) and /reset-password (AC5–AC8 page side):
 // the checks before sending, Better Auth's refusals with their exact text, busy with the label kept and the fields
 // locked, the token read from the URL fragment and never shown, and where a finished reset goes.
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToString } from "react-dom/server";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import ForgotPasswordPage from "@/app/forgot-password/page";
 import ResetPasswordPage from "@/app/reset-password/page";
 import { getLiveSession, requestPasswordReset, resetPassword, signOut } from "@/lib/auth-client";
@@ -82,7 +83,9 @@ test("forgot-password refuses an email that isn't an address before sending, and
   expect(request).not.toHaveBeenCalled();
 });
 
-test("after a 200, the form gives way to Check your email with the address as typed, trimmed", async () => {
+// The same words for every address: the server gives a known and an unknown address the same 200 (the PGlite route
+// test in password-reset.test.ts), and this message holds nothing but the address as typed.
+test("after a 200, the form gives way to Check your email: the same words for every address, as typed, trimmed", async () => {
   request.mockResolvedValue(ok());
   const user = await askFor("  someone@example.com ");
 
@@ -95,20 +98,6 @@ test("after a 200, the form gives way to Check your email with the address as ty
   expect(screen.queryByRole("button", { name: "Send reset link" })).toBeNull();
   expect(done.closest("[tabindex='-1']")).toBe(document.activeElement); // focus moves to the message
   expect(within(screen.getByRole("main")).getByRole("link", { name: "Sign in" })).toBeTruthy();
-});
-
-test("a known and an unknown email get the same message after a 200: only the address differs", async () => {
-  request.mockResolvedValue(ok());
-  const messages: string[] = [];
-  for (const address of ["known@example.com", "nobody@example.com"]) {
-    const user = await askFor(address);
-    await user.click(sendLink());
-    await screen.findByRole("heading", { name: "Check your email" });
-    messages.push(screen.getByRole("main").textContent!.replace(address, "<email>"));
-    cleanup();
-  }
-  expect(messages[0]).toBe(messages[1]);
-  expect(messages[0]).toContain(sent("<email>"));
 });
 
 test.each([
@@ -154,6 +143,44 @@ test("Send reset link shows busy with its label kept and the field locked, ignor
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(spinnerIn(submit)).not.toBeNull();
   expect(submit.textContent).toBe("Send reset link");
+});
+
+/** A reply held until `answer` is called with what Better Auth's client resolves with. */
+function held(mock: typeof request | typeof reset) {
+  const reply: { answer: (value: never) => void } = { answer: () => {} };
+  mock.mockReturnValue(new Promise((resolve) => { reply.answer = resolve; }) as never);
+  return reply;
+}
+
+/** The click was at 0 ms; the spinner shows at 200 and, once shown, stays 300. Answer at `at` ms and expect `panel`
+ *  to replace the form at `swap` ms, with the busy button and its spinner kept until then. */
+async function answerAt(at: number, swap: number, answer: () => void, busyButton: () => HTMLButtonElement,
+  panel: () => HTMLElement | null) {
+  await act(() => vi.advanceTimersByTimeAsync(at));
+  await act(async () => answer());
+  if (swap > at) {
+    await act(() => vi.advanceTimersByTimeAsync(swap - at - 1));
+    expect(panel()).toBeNull();
+    expect(busyButton().getAttribute("aria-busy")).toBe("true");
+    expect(spinnerIn(busyButton())).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+  } else {
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  }
+  expect(panel()).not.toBeNull();
+}
+
+test.each([
+  ["after the spinner shows, Check your email waits out its 300 ms", 250, 500],
+  ["before the spinner shows, Check your email replaces the form at once", 150, 150],
+])("a 200 %s", async (_, at, swap) => {
+  const reply = held(request);
+  await askFor("someone@example.com");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+
+  fireEvent.click(sendLink());
+  await answerAt(at, swap, () => reply.answer(ok()), sendLink,
+    () => screen.queryByRole("heading", { name: "Check your email" }));
 });
 
 // ---- /reset-password (AC5–AC8) ----
@@ -225,6 +252,24 @@ test("a fragment without a token is cleared and shows the broken state", async (
   expect(window.location.hash).toBe("");
   expect(screen.getByText(BROKEN)).toBeTruthy();
 });
+
+test("an empty token counts as no token: the fragment is cleared and the broken state shows, not the form", async () => {
+  await openLink("#token=");
+
+  expect(window.location.hash).toBe("");
+  expect(screen.getByText(BROKEN)).toBeTruthy();
+  expect(screen.queryByLabelText("New password")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save new password" })).toBeNull();
+});
+
+test.each([["no fragment", ""], ["a fragment without a token", "#other=1"], ["an empty token", "#token="]])(
+  "arriving with %s focuses the broken state's heading",
+  async (_, hash) => {
+    await openLink(hash);
+
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: BROKEN }));
+  },
+);
 
 test("a new password under 8 characters is refused on its field before sending, replacing the hint", async () => {
   const user = await openLink();
@@ -368,4 +413,118 @@ test("Save new password stays enabled until the request starts, then shows busy 
   await act(async () => finish(refused(500)));
   expect(submit.getAttribute("aria-busy")).toBeNull();
   expect(newPassword().readOnly).toBe(false);
+});
+
+// ---- Another reset link opened in the same tab: only the fragment differs, so the page stays (a hashchange) ----
+
+const another = (n: number) => `Tk9anotherResetToken000${n}`;
+
+async function openAnother(hash: string) {
+  await act(async () => {
+    const changed = new Promise((resolve) => window.addEventListener("hashchange", resolve, { once: true }));
+    window.location.hash = hash;
+    await changed;
+  });
+}
+
+test("a second link opened in the tab is read and cleared like the first, and the form starts over for its token", async () => {
+  const replaceState = vi.spyOn(window.history, "replaceState");
+  const user = await openLink();
+  await fillIn(user, "short", "other");
+  await user.click(save());
+  expect(screen.getAllByRole("alert")).toHaveLength(2);
+
+  await openAnother(`#token=${another(2)}`);
+  expect(replaceState).toHaveBeenLastCalledWith(window.history.state, "", "/reset-password");
+  expect(window.location.hash).toBe("");
+  expect(window.location.href).not.toContain(another(2));
+  expect(newPassword().value).toBe("");
+  expect(confirm().value).toBe("");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(description(newPassword())).toBe("At least 8 characters");
+
+  reset.mockReturnValue(new Promise(() => {}) as never);
+  await fillIn(user, "long enough", "long enough");
+  await user.click(save());
+  expect(reset).toHaveBeenCalledWith({ newPassword: "long enough", token: another(2) });
+});
+
+test("a second link gives the broken or done panel back to the form, and a late reply for the first link is dropped", async () => {
+  reset.mockResolvedValueOnce(refused(400, "INVALID_TOKEN"));
+  const user = await openLink();
+  await fillIn(user, "long enough", "long enough");
+  await user.click(save());
+  await screen.findByText(BROKEN);
+
+  await openAnother(`#token=${another(2)}`);
+  expect(screen.queryByText(BROKEN)).toBeNull();
+  reset.mockResolvedValueOnce(ok());
+  session.mockResolvedValue(ok(someoneElse));
+  await fillIn(user, "long enough", "long enough");
+  await user.click(save());
+  await screen.findByRole("status");
+
+  await openAnother(`#token=${another(3)}`);
+  expect(screen.queryByRole("status")).toBeNull();
+  const reply = held(reset);
+  await fillIn(user, "long enough", "long enough");
+  await user.click(save());
+  expect(reset).toHaveBeenLastCalledWith({ newPassword: "long enough", token: another(3) });
+
+  await openAnother(`#token=${another(4)}`); // while the third link's save is still out
+  expect(save().getAttribute("aria-busy")).toBeNull();
+  await act(async () => reply.answer(refused(400, "INVALID_TOKEN")));
+  expect(screen.queryByText(BROKEN)).toBeNull();
+  expect(newPassword().value).toBe("");
+  expect(newPassword().readOnly).toBe(false);
+});
+
+// ---- The panels that replace the form keep a spinner that has shown for its minimum ----
+
+test.each([
+  ["the done panel, after the spinner shows, waits out its 300 ms", "done", 250, 500],
+  ["the done panel, before the spinner shows, replaces the form at once", "done", 150, 150],
+  ["the broken panel, after the spinner shows, waits out its 300 ms", "broken", 250, 500],
+  ["the broken panel, before the spinner shows, replaces the form at once", "broken", 150, 150],
+])("%s", async (_, panel, at, swap) => {
+  const reply = held(reset);
+  session.mockResolvedValue(ok(someoneElse));
+  const user = await openLink();
+  await fillIn(user, "long enough", "long enough");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+
+  fireEvent.click(save());
+  await answerAt(at, swap, () => reply.answer(panel === "done" ? ok() : refused(400, "INVALID_TOKEN")), save,
+    () => panel === "done" ? screen.queryByRole("status") : screen.queryByText(BROKEN));
+});
+
+// ---- The reset page's Sign out failure is body text ----
+
+/** The library's and the site's stylesheets with the tokens written in: jsdom can't expand a `font` shorthand that
+ *  holds a var(), and next/font's family variable only exists in the built app. */
+function addStyles() {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const tokens = new Map([...read("../app/tokens.css").matchAll(/(--mt-[\w-]+):\s*([^;]+);/g)]
+    .map(([, name, value]) => [name, value.trim().replace(/var\(--font-[\w-]+\),\s*/g, "")]));
+  const style = document.createElement("style");
+  style.textContent = ["../app/library/library.css", "../app/_site/site.css"].map(read).join("\n")
+    .replace(/var\((--mt-[\w-]+)\)/g, (written, name) => tokens.get(name) ?? written);
+  document.head.append(style);
+  onTestFinished(() => style.remove());
+}
+
+test("Couldn't sign out under the reset page's notice is 16px body text, as the panel's fixes are", async () => {
+  addStyles();
+  reset.mockResolvedValue(ok());
+  session.mockResolvedValue(ok(someoneElse));
+  out.mockResolvedValue(refused(500));
+  const user = await openLink();
+  await fillIn(user, "long enough", "long enough");
+  await user.click(save());
+  await screen.findByRole("status");
+
+  await user.click(button("Sign out"));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe("Couldn't sign out. Try again.");
+  expect(getComputedStyle(alert).fontSize).toBe("16px");
 });

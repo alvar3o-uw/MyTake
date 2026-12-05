@@ -219,7 +219,8 @@
   font: 600 var(--mt-size-body) / 1.4 var(--mt-body);
 }
 
-.auth-field-error {
+.auth-field-error,
+.auth-signout .lib-signout-error {
   margin: 0;
   color: var(--mt-destructive);
   font: 700 var(--mt-size-body) / 1.4 var(--mt-body);
@@ -286,18 +287,13 @@
   align-self: flex-start;
 }
 
-/* Sign out after a reset while another account is signed in; its failure message goes under it. */
+/* Sign out after a reset while another account is signed in; its failure message goes under it, as body text like
+   the panel's other fixes (the library's top bar keeps its 14px). */
 .auth-signout {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--mt-space-1);
-}
-
-.auth-signout .lib-signout-error {
-  margin: 0;
-  color: var(--mt-destructive);
-  font: 700 var(--mt-size-meta) / 1.25 var(--mt-body);
 }
 
 /* ---------- About ---------- */

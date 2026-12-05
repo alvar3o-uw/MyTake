@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { emailProblem, Field, Submit, TOO_MANY } from "@/app/_site/form-parts";
+import { spinnerGone } from "@/app/library/hooks";
 import { requestPasswordReset } from "@/lib/auth-client";
 
 /** What a refusal says. Its status is 0 when the server couldn't be reached. */
@@ -47,10 +48,12 @@ export function ForgotPasswordForm() {
     const address = email.trim();
     setAlert(undefined);
     setBusy(true);
+    const since = Date.now();
     let status = 0;
     try {
       const { error: refused } = await requestPasswordReset({ email: address });
       if (!refused) {
+        await spinnerGone(since); // "Check your email" replaces the form, spinner and all
         flushSync(() => {
           setBusy(false);
           setSentTo(address);
