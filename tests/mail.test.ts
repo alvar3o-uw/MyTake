@@ -1,0 +1,100 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { isMailConfigured, sendPasswordChangedEmail, sendPasswordResetEmail } from "../lib/mail";
+
+const { createTransport, sendMail } = vi.hoisted(() => ({
+  createTransport: vi.fn(),
+  sendMail: vi.fn(),
+}));
+vi.mock("server-only", () => ({}));
+vi.mock("nodemailer", () => ({ default: { createTransport } }));
+
+const sender = "mailer@example.test";
+const recipient = "recipient@example.test";
+const appPassword = "unused fixture";
+const token = "fixture-reset-token";
+const link = `https://mytake.example.test/reset-password#token=${token}`;
+
+beforeEach(() => {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("GMAIL_USER", sender);
+  vi.stubEnv("GMAIL_APP_PASSWORD", appPassword);
+  sendMail.mockReset().mockResolvedValue(undefined);
+  createTransport.mockReset().mockReturnValue({ sendMail });
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+test("Gmail SMTP uses implicit TLS, a bounded connection, and both plain and HTML reset messages with only the fragment link", async () => {
+  expect(isMailConfigured()).toBe(true);
+  await sendPasswordResetEmail(recipient, link);
+  expect(createTransport).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    host: "smtp.gmail.com", port: 465, secure: true, auth: { user: sender, pass: appPassword },
+  }));
+  const options = createTransport.mock.lastCall![0];
+  for (const field of ["connectionTimeout", "greetingTimeout", "socketTimeout"]) {
+    expect(options[field]).toBeGreaterThan(0);
+    expect(options[field]).toBeLessThanOrEqual(10_000);
+  }
+  expect(sendMail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    from: sender, to: recipient, subject: "Reset your MyTake password",
+  }));
+  const [{ text, html }] = sendMail.mock.lastCall!;
+  for (const part of [text, html]) {
+    expect(part).toContain("This link works for 1 hour");
+    expect(part).toContain("If you didn't ask for this, you can ignore this email");
+    expect(part.split(link)).toHaveLength(2);
+    expect(part.match(/https?:\/\//g)).toHaveLength(1);
+  }
+  expect(html).toContain(`href="${link}"`);
+  expect(html).not.toMatch(/<(?:img|script|iframe)\b/i);
+});
+
+test("the password change notice gives the UTC time, sign-out status and reply instruction", async () => {
+  const changedAt = new Date("2026-01-02T03:04:05Z");
+  await sendPasswordChangedEmail(recipient, changedAt);
+  expect(sendMail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    from: sender, to: recipient, subject: "Your MyTake password was changed",
+  }));
+  const [{ text, html }] = sendMail.mock.lastCall!;
+  for (const part of [text, html]) {
+    expect(part).toContain(changedAt.toISOString());
+    expect(part.toLowerCase()).toContain("we signed you out everywhere");
+    expect(part.toLowerCase()).toContain("if this wasn't you, reset your password and reply to this email");
+  }
+});
+
+test("development prints the reset email and its link with no SMTP configuration", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("GMAIL_USER", undefined);
+  vi.stubEnv("GMAIL_APP_PASSWORD", undefined);
+  const info = vi.spyOn(console, "info").mockImplementation(() => {});
+  await sendPasswordResetEmail(recipient, link);
+  expect(info.mock.calls.flat().join(" ")).toContain(link);
+  expect(info.mock.calls.flat().join(" ")).toContain("Reset your MyTake password");
+  expect(createTransport).not.toHaveBeenCalled();
+});
+
+test.each(["GMAIL_USER", "GMAIL_APP_PASSWORD"])("production fails closed when %s is blank", async (missing) => {
+  vi.stubEnv(missing, " ");
+  const info = vi.spyOn(console, "info").mockImplementation(() => {});
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(isMailConfigured()).toBe(false);
+  await sendPasswordResetEmail(recipient, link);
+  expect(createTransport).not.toHaveBeenCalled();
+  expect(info).not.toHaveBeenCalled();
+  expect(error).toHaveBeenCalledExactlyOnceWith(expect.any(String));
+  expect(error.mock.calls[0][0]).not.toContain(link);
+});
+
+test("SMTP failures log a redacted message even if the error contains mail details", async () => {
+  sendMail.mockRejectedValueOnce(new Error(`${sender} ${recipient} ${appPassword} ${link}`));
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  await sendPasswordResetEmail(recipient, link);
+  expect(error).toHaveBeenCalledExactlyOnceWith(expect.any(String));
+  for (const detail of [sender, recipient, appPassword, token, link]) {
+    expect(error.mock.calls[0][0]).not.toContain(detail);
+  }
+});

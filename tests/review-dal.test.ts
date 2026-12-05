@@ -191,9 +191,9 @@ test("addEntry stops at three insert attempts if none yields a row or winner", a
   expect((result as Error).constructor).toBe(Error);
 }, 5000);
 
-test("the HTTP handler turns off list-sessions for a signed-in user", async () => {
+test.each(["/list-sessions", "/delete-user/callback"])("the HTTP handler turns off %s", async (path) => {
   await signUp();
-  const response = await getAuth().handler(new Request(`${origin}/api/auth/list-sessions`, {
+  const response = await getAuth().handler(new Request(`${origin}/api/auth${path}`, {
     headers: await headers(),
   }));
   expect(response.status).toBe(404);
@@ -206,3 +206,14 @@ test.each(["/callback/fixture-provider", "/reset-password/fixture-token"])(
     expect(response.status).toBe(404);
   },
 );
+
+test("the HTTP handler leaves delete-user disabled for signed-in users", async () => {
+  await signUp();
+  const requestHeaders = await headers();
+  requestHeaders.set("origin", origin);
+  requestHeaders.set("content-type", "application/json");
+  const response = await getAuth().handler(new Request(`${origin}/api/auth/delete-user`, {
+    method: "POST", headers: requestHeaders, body: "{}",
+  }));
+  expect(response.status).toBe(404);
+});
