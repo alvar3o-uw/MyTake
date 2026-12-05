@@ -133,6 +133,13 @@ printf '%s\\n' "vercel $*" >> "$DEPLOY_CALLS"
 case "$1" in
   api) printf '%s\\n' "$DEPLOY_INSPECTION" ;;
   deploy) printf '%s\\n' "$DEPLOY_OUTPUT" ;;
+  env)
+    [[ $# == 3 && $2 == ls && $3 == production ]] || exit 1
+    printf ' %-24s    %-8s    %-8s    %-14s    %s\\n' \\
+      name value type environments created \\
+      GMAIL_USER Hidden Secret Production '1d ago' \\
+      GMAIL_APP_PASSWORD Hidden Secret Production '1d ago'
+    ;;
   promote) ;;
   *) exit 1 ;;
 esac

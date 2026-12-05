@@ -1,14 +1,15 @@
 import "server-only";
 
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import sampleLibrary from "../fixtures/sample-library.json";
 import { getAuth } from "./auth";
 import { getDb } from "./db";
-import { entries, searchRateLimit } from "./db/schema";
+import { entries } from "./db/schema";
 import { addEntryInput, entryKey, searchQuery, updateEntryInput } from "./entry-input";
+import { countAccountOperation } from "./rate-limit";
 import { checkTitle, getTitleDetails, searchTitles, TmdbError, type CatalogTitle } from "./tmdb";
 
 const getSession = cache(async () => {
@@ -16,12 +17,21 @@ const getSession = cache(async () => {
   return getAuth().api.getSession({ headers: requestHeaders });
 });
 
-export const verifySession = cache(async () => {
+async function requireSession() {
   const session = await getSession();
   if (!session) redirect("/sign-in");
+  return session;
+}
 
+export const verifySession = cache(async () => {
+  const session = await requireSession();
   return { userId: session.user.id };
 });
+
+export async function getAccount() {
+  const session = await requireSession();
+  return { email: session.user.email };
+}
 
 export class UnauthorizedError extends Error {
   constructor() {
@@ -170,24 +180,9 @@ const SEARCH_LIMIT = 30;
 const SEARCH_WINDOW_MS = 60_000;
 
 async function enforceSearchRateLimit(userId: string) {
-  const now = Date.now();
-  const expired = sql`${searchRateLimit.windowStart} <= ${now - SEARCH_WINDOW_MS}`;
-  let bucket;
-  try {
-    [bucket] = await getDb().insert(searchRateLimit)
-      .values({ userId, operation: "search", windowStart: now, count: 1 })
-      .onConflictDoUpdate({
-        target: [searchRateLimit.userId, searchRateLimit.operation],
-        set: {
-          windowStart: sql`case when ${expired} then excluded.window_start else ${searchRateLimit.windowStart} end`,
-          count: sql`case when ${expired} then 1 else ${searchRateLimit.count} + 1 end`,
-        },
-      })
-      .returning({ count: searchRateLimit.count, windowStart: searchRateLimit.windowStart });
-    if (!bucket) throw new Error("Search rate limit returned no bucket");
-  } catch (error) {
+  const bucket = await countAccountOperation(userId, "search", SEARCH_WINDOW_MS).catch((error: unknown) => {
     throw new RateLimitUnavailableError(error);
-  }
+  });
 
   if (bucket.count > SEARCH_LIMIT) {
     const remainingMs = bucket.windowStart + SEARCH_WINDOW_MS - Date.now();

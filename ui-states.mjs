@@ -38,6 +38,17 @@ const auth = (form, status, body) => ({
   url: `**/api/auth/${form}/email`, status, body: JSON.stringify(body), contentType: "application/json",
 });
 
+// F3 slice 4's helpers: any auth path's reply, and the forgot, reset and delete forms' fields.
+const authAt = (path, status, body) => ({
+  url: `**/api/auth/${path}`, status, body: JSON.stringify(body), contentType: "application/json",
+});
+const resetLink = "/reset-password#token=uiCheckMadeUpToken000000";
+const fillEmail = { fill: ['input[name="email"]', "someone@example.test"] };
+const fillNew = (password, confirm) => [
+  { fill: ['input[name="new-password"]', password] }, { fill: ['input[name="confirm-password"]', confirm] },
+];
+const fillPassword = { fill: ['input[name="password"]', "not the password"] };
+
 const states = [
   {
     name: "library",
@@ -181,6 +192,88 @@ const states = [
     ready: { selector: 'main button[aria-busy="true"]' },
   },
   { name: "about", route: "/about", ready: { text: "About MyTake" } },
+
+  // ---- F3 slice 4, signed out, straight on the app's port (http://127.0.0.1:3000): forgot password, set a new
+  // password, sign-in after a reset, the landing after a delete. Better Auth's client posts to
+  // /api/auth/request-password-reset and /api/auth/reset-password and reads /api/auth/get-session; those are mocked,
+  // and the token in the reset link is made up. ----
+  { name: "forgot-password", route: "/forgot-password", ready: { text: "Reset your password" } },
+  {
+    name: "forgot-password-sent",
+    route: "/forgot-password",
+    mock: [authAt("request-password-reset", 200, { status: true, message: "If this email exists in our system, check your email for the reset link" })],
+    steps: [fillEmail, submit],
+    ready: { text: "Check your email" },
+  },
+  {
+    name: "forgot-password-too-many",
+    route: "/forgot-password",
+    mock: [authAt("request-password-reset", 429, { message: "Too many requests" })],
+    steps: [fillEmail, submit],
+    ready: { text: "Too many attempts. Wait a few seconds and try again." },
+  },
+  {
+    name: "forgot-password-unavailable",
+    route: "/forgot-password",
+    mock: [{ url: "**/api/auth/request-password-reset", status: 503, body: "Service Unavailable", contentType: "text/plain" }],
+    steps: [fillEmail, submit],
+    ready: { text: "Reset is unavailable right now. Try again later." },
+  },
+  {
+    name: "forgot-password-submitting",
+    route: "/forgot-password",
+    mock: [{ url: "**/api/auth/request-password-reset", hold: true }],
+    steps: [fillEmail, submit, spinner],
+    ready: { selector: 'main button[aria-busy="true"]' },
+  },
+  {
+    name: "reset-password",
+    route: resetLink,
+    steps: [settle], // let hydration read the fragment before the probe locates the submit
+    ready: { text: "Save new password" },
+    probe: { selector: submitButton, hover: [150, 250], press: [100, 150], state: [200, 300] },
+  },
+  {
+    name: "reset-password-field-errors",
+    route: resetLink,
+    steps: [...fillNew("short", "different"), submit],
+    ready: { text: "Use at least 8 characters" },
+  },
+  { name: "reset-password-broken", route: "/reset-password", ready: { text: "This link is broken or has expired" } },
+  {
+    name: "reset-password-signed-in",
+    route: resetLink,
+    mock: [
+      authAt("reset-password", 200, { status: true }),
+      authAt("get-session*", 200, {
+        session: { id: "ui-session", userId: "ui-user", expiresAt: "2030-01-01T00:00:00.000Z" },
+        user: { id: "ui-user", email: "someone-else@example.test", name: "someone-else" },
+      }),
+    ],
+    steps: [...fillNew("long enough", "long enough"), submit],
+    ready: { text: "Password changed. Sign out to sign in with the new password." },
+  },
+  { name: "sign-in-reset-done", route: "/sign-in?reset=done", ready: { text: "Password changed. Sign in with your new password." } },
+  { name: "landing-account-deleted", route: "/?account=deleted", steps: scrollThrough, ready: { text: "Your account was deleted." } },
+
+  // ---- F3 slice 4, signed in, through tools/ui-session.mjs's proxy (http://127.0.0.1:3100, like the library's):
+  // the Account page. Delete is always mocked, and its password is never the session account's (a real delete
+  // would be refused). ----
+  { name: "account", route: "/account", ready: { selector: "main dd.acct-value:not([aria-busy])" } },
+  {
+    name: "account-wrong-password",
+    route: "/account",
+    mock: [authAt("delete-user", 400, { code: "INVALID_PASSWORD", message: "Invalid password" })],
+    steps: [settle, fillPassword, submit], // settle: the email streams in after the session check
+    ready: { text: "Password is wrong" },
+  },
+  {
+    name: "account-deleting",
+    route: "/account",
+    mock: [{ url: "**/api/auth/delete-user", hold: true }],
+    steps: [settle, fillPassword, submit, spinner],
+    ready: { selector: 'main button[aria-busy="true"]' },
+  },
 ];
 
 export default states;

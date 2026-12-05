@@ -26,6 +26,8 @@ beforeAll(async () => {
   vi.stubEnv("BETTER_AUTH_URL", origin);
   vi.stubEnv("BETTER_AUTH_SECRET", randomBytes(32).toString("hex"));
   vi.stubEnv("BETTER_AUTH_TELEMETRY", "false");
+  vi.stubEnv("GMAIL_USER", "mailer@example.test");
+  vi.stubEnv("GMAIL_APP_PASSWORD", "unused fixture");
   await migrate(db, { migrationsFolder: "drizzle" });
 });
 
@@ -170,7 +172,7 @@ test("verifySession returns a valid user ID and redirects an expired session to 
   await expect(verifySession()).rejects.toMatchObject({ digest: "NEXT_REDIRECT;replace;/sign-in;307;" });
 });
 
-test.each(["/change-email", "/change-password", "/update-user", "/delete-user"])(
+test.each(["/change-email", "/change-password", "/update-user", "/delete-user/callback"])(
   "the unused %s endpoint returns 404 even when signed in",
   async (path) => {
     const { cookie } = await signUp();
@@ -178,6 +180,20 @@ test.each(["/change-email", "/change-password", "/update-user", "/delete-user"])
     expect(response.status).toBe(404);
   },
 );
+
+test.each(["/request-password-reset", "/reset-password", "/reset-password/fixture-token", "/delete-user"])(
+  "the GET %s endpoint returns 404",
+  async (path) => {
+    expect((await send(path)).status).toBe(404);
+  },
+);
+
+test.each([
+  ["/request-password-reset", { email: "invalid" }],
+  ["/reset-password", { token: "invalid", newPassword: password }],
+])("POST %s is available for Better Auth validation", async (path, body) => {
+  expect((await send(path, body)).status).toBe(400);
+});
 
 test("the browser client signs up with the email's local part, signs out and signs in", async () => {
   const login = credentials();

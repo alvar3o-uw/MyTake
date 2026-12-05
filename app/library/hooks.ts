@@ -22,6 +22,15 @@ export function useDelayedFlag(on: boolean, delay = SPINNER_DELAY_MS, min = SPIN
   return shown;
 }
 
+/** For a reply that replaces the busy control, so `useDelayedFlag` can't hold its spinner: resolves at once if the
+ *  spinner hasn't shown yet (busy began at `since`, a `Date.now()`), else once it has stayed its minimum. */
+export async function spinnerGone(since: number) {
+  const shownFor = Date.now() - since - SPINNER_DELAY_MS;
+  if (shownFor >= 0 && shownFor < SPINNER_MIN_MS) {
+    await new Promise((resolve) => setTimeout(resolve, SPINNER_MIN_MS - shownFor));
+  }
+}
+
 const WIDE = "(min-width: 768px)";
 
 function subscribeWide(onChange: () => void) {

@@ -55,6 +55,8 @@ beforeEach(() => {
     DATABASE_URL_UNPOOLED: migrationUrl,
     DEPLOY_TEST_CALLS: join(temp, "calls"),
     DEPLOY_TEST_STAGE: join(temp, "stage"),
+    DEPLOY_TEST_GMAIL_USER_TARGET: "Preview, Production",
+    DEPLOY_TEST_GMAIL_APP_PASSWORD_TARGET: "Production",
   };
 
   writeFileSync(join(bin, "npm"), `#!/usr/bin/env bash
@@ -68,7 +70,19 @@ fi
 set -e
 printf '%s\\n' "vercel $*" >> "$DEPLOY_TEST_CALLS"
 [[ -z "$DATABASE_URL_UNPOOLED" ]]
-if [[ $1 == deploy ]]; then
+if [[ $1 == env ]]; then
+  [[ $# == 3 && $2 == ls && $3 == production ]]
+  printf ' %-32s %-24s %-10s %-24s %s\\n' \\
+    name value type environments created \\
+    GMAIL_USER fixture@example.test Config "$DEPLOY_TEST_GMAIL_USER_TARGET" '1d ago' \\
+    GMAIL_APP_PASSWORD fixture-mail-value Config "$DEPLOY_TEST_GMAIL_APP_PASSWORD_TARGET" '1d ago' \\
+    GMAIL_USER_EXTRA Hidden Secret Production '1d ago' \\
+    GMAIL_APP_PASSWORD_EXTRA Hidden Secret Production '1d ago'
+  if [[ "$DEPLOY_TEST_ENV_FAIL" == 1 ]]; then
+    printf '%s\\n' 'fixture Vercel diagnostic' >&2
+    exit 38
+  fi
+elif [[ $1 == deploy ]]; then
   printf '%s\\n' "$PWD" > "$DEPLOY_TEST_STAGE"
   [[ $(< tracked.txt) == tracked ]]
   [[ $(< .vercel/project.json) == '${projectLink}' ]]
@@ -124,6 +138,45 @@ test("AC5 dry-run prints the exact commit and plan without calling either servic
   expect(calls()).toEqual([]);
 });
 
+test.each([
+  ["GMAIL_USER", "Preview (Production)"],
+  ["GMAIL_APP_PASSWORD", "Development"],
+])("AC14 blocks migration and deployment when Production lacks %s", (name, targets) => {
+  env["DEPLOY_TEST_" + name + "_TARGET"] = targets;
+
+  const result = runDeploy();
+
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toMatch(/missing.*Production|Production.*missing/i);
+  expect(result.stderr).toContain(name);
+  expect(calls()).toEqual(["vercel env ls production"]);
+});
+
+test("AC14 checks both Production names before migrating and deploying without printing values", () => {
+  const result = runDeploy();
+
+  expect(result.status, result.output).toBe(0);
+  expect(calls()).toEqual([
+    "vercel env ls production",
+    "npm run db:migrate",
+    expect.stringMatching(/^vercel deploy /),
+  ]);
+  expect(result.output).not.toContain("fixture@example.test");
+  expect(result.output).not.toContain("fixture-mail-value");
+});
+
+test("AC14 blocks migration and deployment when the Production listing fails", () => {
+  env.DEPLOY_TEST_ENV_FAIL = "1";
+
+  const result = runDeploy();
+
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toMatch(/vercel env ls production.*failed/i);
+  expect(result.output).not.toContain("fixture Vercel diagnostic");
+  expect(result.output).not.toContain("fixture-mail-value");
+  expect(calls()).toEqual(["vercel env ls production"]);
+});
+
 test("a failed migration stops deployment and keeps migration diagnostics private", () => {
   env.MIGRATION_FAIL = "1";
 
@@ -131,7 +184,7 @@ test("a failed migration stops deployment and keeps migration diagnostics privat
 
   expect(result.status).not.toBe(0);
   expect(result.stderr).toMatch(/migration failed/i);
-  expect(calls()).toEqual(["npm run db:migrate"]);
+  expect(calls()).toEqual(["vercel env ls production", "npm run db:migrate"]);
 });
 
 test("a successful migration uploads the commit archive, then cleans up the staging directory", () => {
@@ -143,6 +196,7 @@ test("a successful migration uploads the commit archive, then cleans up the stag
 
   expect(result.status, result.output).toBe(0);
   expect(calls()).toEqual([
+    "vercel env ls production",
     "npm run db:migrate",
     `vercel deploy --prod --skip-domain --yes -m gitCommitSha=${sha}`,
   ]);

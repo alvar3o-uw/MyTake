@@ -1,3 +1,4 @@
+import { CircleCheck } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { buttonVariants } from "@/components/ui/button";
@@ -9,6 +10,17 @@ type AccountPage = "/sign-in" | "/sign-up";
 /** The page frame: top bar, main and footer, the footer at the bottom of the window on short pages. */
 export function SitePage({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn("site-page", className)}>{children}</div>;
+}
+
+/** A quiet notice that something finished ("Password changed…", "Your account was deleted."): a tinted well with a
+ *  check, announced as a status, never in the error colour. */
+export function Notice({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <p role="status" className={cn("site-notice", className)}>
+      <CircleCheck aria-hidden="true" />
+      <span>{children}</span>
+    </p>
+  );
 }
 
 function Wordmark({ href, label }: { href: string; label: string }) {

@@ -10,3 +10,11 @@ export function signUp({ email, password }: { email: string; password: string })
 
 export const signIn = client.signIn.email;
 export const signOut = client.signOut;
+export const requestPasswordReset = client.requestPasswordReset;
+export const resetPassword = client.resetPassword;
+export const deleteUser = client.deleteUser;
+
+/** Who is signed in right now, read from the database rather than the session cookie's cached copy. */
+export function getLiveSession() {
+  return client.getSession({ query: { disableCookieCache: true } });
+}
