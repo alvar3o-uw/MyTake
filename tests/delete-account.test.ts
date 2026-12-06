@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -7,6 +7,7 @@ import { GET, POST } from "../app/api/auth/[...all]/route";
 import * as auth from "../lib/auth";
 import * as dal from "../lib/dal";
 import { entries, searchRateLimit } from "../lib/db/schema";
+import { createSignedInAccount } from "./helpers/session";
 
 const { after, sendMail } = vi.hoisted(() => {
   // Better Auth enables its IP limiter at import time in production.
@@ -75,12 +76,11 @@ function sessionCookie(response: Response) {
   return cookie.split(";", 1)[0];
 }
 
-async function signUp() {
-  const email = `${randomUUID()}@example.test`;
-  const response = await send("/sign-up/email", { email, password, name: "Fixture User" });
-  expect(response.status).toBe(200);
-  const { user } = await response.json();
-  return { email, id: user.id as string, cookie: sessionCookie(response) };
+function signUp() {
+  return createSignedInAccount(POST, origin, {
+    password,
+    headers: { "x-forwarded-for": `192.0.2.${++address}` },
+  });
 }
 
 async function drainAfter() {
@@ -99,10 +99,10 @@ async function issueResetToken(email: string) {
 }
 
 async function signUpWithData() {
-  const user = await signUp();
-  await db.insert(entries).values({ userId: user.id, tmdbId: 1, mediaType: "movie", status: "watchlist" });
-  await db.insert(searchRateLimit).values({ userId: user.id, operation: "search", windowStart: Date.now(), count: 1 });
-  return { ...user, token: await issueResetToken(user.email) };
+  const { email, id, cookie } = await signUp();
+  await db.insert(entries).values({ userId: id, tmdbId: 1, mediaType: "movie", status: "watchlist" });
+  await db.insert(searchRateLimit).values({ userId: id, operation: "search", windowStart: Date.now(), count: 1 });
+  return { email, id, cookie, token: await issueResetToken(email) };
 }
 
 async function rowCounts(userId: string) {

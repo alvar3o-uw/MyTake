@@ -6,6 +6,7 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { GET, POST } from "../app/api/auth/[...all]/route";
 import { entries, searchRateLimit, verification } from "../lib/db/schema";
+import { createSignedInAccount } from "./helpers/session";
 
 const { after } = vi.hoisted(() => {
   vi.stubEnv("NODE_ENV", "production");
@@ -52,14 +53,11 @@ function send(path: string, body?: object, cookie?: string) {
   return body ? POST(request) : GET(request);
 }
 
-async function signUp() {
-  const email = `${randomUUID()}@example.test`;
-  const response = await send("/sign-up/email", { email, password, name: "Fixture User" });
-  expect(response.status).toBe(200);
-  const { user, token } = await response.json() as { user: { id: string }; token: string };
-  const cookie = response.headers.getSetCookie().find((value) => value.startsWith("better-auth.session_token="));
-  if (!cookie) throw new Error("Fixture did not get a session cookie");
-  return { email, id: user.id, token, cookie: cookie.split(";", 1)[0] };
+function signUp() {
+  return createSignedInAccount(POST, origin, {
+    password,
+    headers: { "x-forwarded-for": `192.0.2.${++address}` },
+  });
 }
 
 function captureConsole() {

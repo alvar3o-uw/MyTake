@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -7,6 +7,7 @@ import { getAuth } from "../lib/auth";
 import { addEntry, listEntries, listSampleEntries, verifySession } from "../lib/dal";
 import { entries } from "../lib/db/schema";
 import { checkTitle, getTitleDetails, type CatalogTitle } from "../lib/tmdb";
+import { createSignedInAccount } from "./helpers/session";
 
 const { headers } = vi.hoisted(() => ({ headers: vi.fn<() => Promise<Headers>>() }));
 vi.mock("server-only", () => ({}));
@@ -56,19 +57,9 @@ afterAll(async () => {
 });
 
 async function signUp() {
-  const response = await getAuth().handler(new Request(`${origin}/api/auth/sign-up/email`, {
-    method: "POST",
-    headers: { origin, "content-type": "application/json" },
-    body: JSON.stringify({
-      email: `${randomUUID()}@example.test`, password: "sample8!", name: "Fixture User",
-    }),
-  }));
-  expect(response.status).toBe(200);
-  const cookie = response.headers.getSetCookie().find((value) => value.startsWith("better-auth.session_token="));
-  if (!cookie) throw new Error("Fixture sign-up did not set a session cookie");
-  headers.mockResolvedValue(new Headers({ cookie: cookie.split(";", 1)[0] }));
-  const { user } = await response.json();
-  return user.id as string;
+  const { id, cookie } = await createSignedInAccount(getAuth().handler, origin);
+  headers.mockResolvedValue(new Headers({ cookie }));
+  return id;
 }
 
 test("prerender waits for request headers before initializing auth without env", async () => {

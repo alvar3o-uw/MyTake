@@ -1,9 +1,10 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { GET, POST } from "../app/api/auth/[...all]/route";
+import { createSignedInAccount } from "./helpers/session";
 
 const { after, getDb, sendMail } = vi.hoisted(() => {
   // Better Auth enables its IP limiter at import time in production.
@@ -77,12 +78,11 @@ function sessionCookie(response: Response) {
   return cookie.split(";", 1)[0];
 }
 
-async function signUp() {
-  const email = `${randomUUID()}@example.test`;
-  const response = await send("/sign-up/email", { email, password, name: "Fixture User" });
-  expect(response.status).toBe(200);
-  const { user } = await response.json();
-  return { email, id: user.id as string, cookie: sessionCookie(response) };
+function signUp() {
+  return createSignedInAccount(POST, origin, {
+    password,
+    headers: { "x-forwarded-for": `192.0.2.${++address}` },
+  });
 }
 
 const requestReset = (email: string, ip?: string) => send("/request-password-reset", { email }, undefined, ip);

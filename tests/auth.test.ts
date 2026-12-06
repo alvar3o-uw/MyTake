@@ -5,6 +5,7 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { GET, POST } from "../app/api/auth/[...all]/route";
 import { verifySession } from "../lib/dal";
+import { createSignedInAccount } from "./helpers/session";
 
 vi.hoisted(() => {
   // Better Auth reads this at import time to enable the production rate limit.
@@ -75,6 +76,13 @@ async function signUp() {
   return { ...login, setCookie, cookie: setCookie.split(";", 1)[0] };
 }
 
+function signedInAccount() {
+  return createSignedInAccount(POST, origin, {
+    ...credentials(),
+    headers: { "x-forwarded-for": `192.0.2.${address}` },
+  });
+}
+
 test("sign-up with an eight-character password creates a user and a session", async () => {
   const { email, cookie } = await signUp();
   const response = await send("/get-session", undefined, cookie);
@@ -97,7 +105,7 @@ test("sign-up stores a password hash for the credential account", async () => {
 });
 
 test("duplicate email is refused even with different casing", async () => {
-  const { email } = await signUp();
+  const { email } = await signedInAccount();
   const response = await send("/sign-up/email", { email: email.toUpperCase(), password, name: "Duplicate" });
   expect(response.status).toBe(422);
   expect(Boolean(sessionCookie(response))).toBe(false);
@@ -126,7 +134,7 @@ test("the correct password signs in and the session cookie is HttpOnly", async (
 });
 
 test("wrong password and unknown email return the same error and no session", async () => {
-  const { email } = await signUp();
+  const { email } = await signedInAccount();
   for (const login of [{ email, password: "incorrect" }, credentials()]) {
     const response = await send("/sign-in/email", login);
     expect(response.status).toBe(401);
@@ -136,7 +144,7 @@ test("wrong password and unknown email return the same error and no session", as
 });
 
 test("sign-out invalidates the session even if the old cookie is sent again", async () => {
-  const { cookie } = await signUp();
+  const { cookie } = await signedInAccount();
   expect((await send("/sign-out", {}, cookie)).status).toBe(200);
   const response = await send("/get-session", undefined, cookie);
   expect(response.status).toBe(200);
@@ -162,7 +170,7 @@ test("verifySession redirects a request without a session to sign-in", async () 
 });
 
 test("verifySession returns a valid user ID and redirects an expired session to sign-in", async () => {
-  const { cookie } = await signUp();
+  const { cookie } = await signedInAccount();
   requestHeaders.set("cookie", cookie);
   const { user } = await (await send("/get-session", undefined, cookie)).json();
   await expect(verifySession()).resolves.toEqual({ userId: user.id });
@@ -175,7 +183,7 @@ test("verifySession returns a valid user ID and redirects an expired session to 
 test.each(["/change-email", "/change-password", "/update-user", "/delete-user/callback"])(
   "the unused %s endpoint returns 404 even when signed in",
   async (path) => {
-    const { cookie } = await signUp();
+    const { cookie } = await signedInAccount();
     const response = await send(path, {}, cookie);
     expect(response.status).toBe(404);
   },

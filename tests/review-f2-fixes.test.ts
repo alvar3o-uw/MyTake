@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import * as authRoute from "../app/api/auth/[...all]/route";
 import { GET as search } from "../app/api/search/route";
 import { searchTitles } from "../lib/tmdb";
+import { createSignedInAccount } from "./helpers/session";
 
 vi.hoisted(() => vi.stubEnv("NODE_ENV", "production"));
 vi.mock("server-only", () => ({}));
@@ -56,15 +57,11 @@ describe("auth and search with Postgres", () => {
     requestHeaders = signedOut.headers;
     expect((await search(signedOut)).status).toBe(401);
 
-    const signup = await authRoute.POST(new Request(`${origin}/api/auth/sign-up/email`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json", "x-forwarded-for": "192.0.2.11" },
-      body: JSON.stringify({ name: "Test User", email: "search@example.test", password: "sample8!" }),
-    }));
-    expect(signup.status).toBe(200);
-    const cookie = signup.headers.getSetCookie().find((value) => value.startsWith("__Secure-better-auth.session_token="));
-    if (!cookie) throw new Error("Sign-up did not set a session cookie");
-    const signedIn = new Request(searchUrl, { headers: { cookie: cookie.split(";", 1)[0] } });
+    const { cookie } = await createSignedInAccount(authRoute.POST, origin, {
+      email: "search@example.test",
+      headers: { "x-forwarded-for": "192.0.2.11" },
+    });
+    const signedIn = new Request(searchUrl, { headers: { cookie } });
     requestHeaders = signedIn.headers;
     const session = await authRoute.GET(new Request(`${origin}/api/auth/get-session`, { headers: requestHeaders }));
     expect(await session.json()).toMatchObject({ user: { email: "search@example.test" } });

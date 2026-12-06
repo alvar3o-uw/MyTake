@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 import { POST } from "../app/api/auth/[...all]/route";
 import { GET } from "../app/api/search/route";
 import { searchTitles } from "../lib/tmdb";
+import { createSignedInAccount } from "./helpers/session";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
@@ -38,15 +39,8 @@ afterAll(async () => {
 });
 
 async function signUp() {
-  const response = await POST(new Request(`${origin}/api/auth/sign-up/email`, {
-    method: "POST",
-    headers: { origin, "content-type": "application/json" },
-    body: JSON.stringify({ name: "Test User", email: `${randomUUID()}@example.test`, password: "sample8!" }),
-  }));
-  expect(response.status).toBe(200);
-  const cookie = response.headers.getSetCookie().find((value) => value.startsWith("better-auth.session_token="));
-  if (!cookie) throw new Error("Sign-up did not set a session cookie");
-  return new Headers({ cookie: cookie.split(";", 1)[0] });
+  const { cookie } = await createSignedInAccount(POST, origin);
+  return new Headers({ cookie });
 }
 
 function search(headers?: Headers, query = "kite") {
