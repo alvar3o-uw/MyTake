@@ -1,4 +1,6 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import "./helpers/no-smtp";
+import { createSignedInAccount } from "./helpers/session";
+import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -56,19 +58,9 @@ afterAll(async () => {
 });
 
 async function signUp() {
-  const response = await getAuth().handler(new Request(`${origin}/api/auth/sign-up/email`, {
-    method: "POST",
-    headers: { origin, "content-type": "application/json" },
-    body: JSON.stringify({
-      email: `${randomUUID()}@example.test`, password: "sample8!", name: "Fixture User",
-    }),
-  }));
-  expect(response.status).toBe(200);
-  const cookie = response.headers.getSetCookie().find((value) => value.startsWith("better-auth.session_token="));
-  if (!cookie) throw new Error("Fixture sign-up did not set a session cookie");
-  headers.mockResolvedValue(new Headers({ cookie: cookie.split(";", 1)[0] }));
-  const { user } = await response.json();
-  return user.id as string;
+  const { id, cookie } = await createSignedInAccount(getAuth().handler, origin, db);
+  headers.mockResolvedValue(new Headers({ cookie }));
+  return id;
 }
 
 test("prerender waits for request headers before initializing auth without env", async () => {
@@ -191,7 +183,7 @@ test("addEntry stops at three insert attempts if none yields a row or winner", a
   expect((result as Error).constructor).toBe(Error);
 }, 5000);
 
-test.each(["/list-sessions", "/delete-user/callback"])("the HTTP handler turns off %s", async (path) => {
+test.each(["/list-sessions", "/delete-user/callback", "/verify-email", "/send-verification-email"])("the HTTP handler turns off %s", async (path) => {
   await signUp();
   const response = await getAuth().handler(new Request(`${origin}/api/auth${path}`, {
     headers: await headers(),
@@ -207,7 +199,7 @@ test.each(["/callback/fixture-provider", "/reset-password/fixture-token"])(
   },
 );
 
-test.each(["/change-password", "/change-email", "/update-user"])(
+test.each(["/change-password", "/change-email", "/update-user", "/verify-email", "/send-verification-email"])(
   "the HTTP handler leaves POST %s disabled for signed-in users",
   async (path) => {
     await signUp();

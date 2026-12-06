@@ -1,3 +1,5 @@
+import "./helpers/no-smtp";
+import { drainAfter } from "./helpers/after";
 import { randomBytes, randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -5,6 +7,7 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { GET, POST } from "../app/api/auth/[...all]/route";
 import { verifySession } from "../lib/dal";
+import { createSignedInAccount } from "./helpers/session";
 
 vi.hoisted(() => {
   // Better Auth reads this at import time to enable the production rate limit.
@@ -38,6 +41,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -70,18 +74,24 @@ async function signUp() {
   const login = credentials();
   const response = await send("/sign-up/email", { ...login, name: "Test User" });
   expect(response.status).toBe(200);
-  const setCookie = sessionCookie(response);
-  if (!setCookie) throw new Error("Sign-up did not set a session cookie");
-  return { ...login, setCookie, cookie: setCookie.split(";", 1)[0] };
+  await drainAfter();
+  return { ...login, response };
 }
 
-test("sign-up with an eight-character password creates a user and a session", async () => {
-  const { email, cookie } = await signUp();
-  const response = await send("/get-session", undefined, cookie);
-  expect(response.status).toBe(200);
-  const { user, session } = await response.json();
-  expect(user.email).toBe(email);
-  expect(session.userId).toBe(user.id);
+function signedInAccount() {
+  return createSignedInAccount(POST, origin, db, {
+    ...credentials(),
+    headers: { "x-forwarded-for": `192.0.2.${address}` },
+  });
+}
+
+test("sign-up with an eight-character password creates an unconfirmed user without a session", async () => {
+  const { email, response } = await signUp();
+  expect(response.headers.getSetCookie()).toEqual([]);
+  expect(await response.json()).toEqual({ status: true });
+  expect((await pg.query('SELECT email_verified FROM "user" WHERE email = $1', [email])).rows)
+    .toEqual([{ email_verified: false }]);
+  expect(await (await send("/get-session")).json()).toBeNull();
 });
 
 test("sign-up stores a password hash for the credential account", async () => {
@@ -96,13 +106,21 @@ test("sign-up stores a password hash for the credential account", async () => {
   expect(rows[0].password === password).toBe(false);
 });
 
-test("duplicate email is refused even with different casing", async () => {
-  const { email } = await signUp();
-  const response = await send("/sign-up/email", { email: email.toUpperCase(), password, name: "Duplicate" });
-  expect(response.status).toBe(422);
-  expect(Boolean(sessionCookie(response))).toBe(false);
-  const { rows } = await pg.query('SELECT id FROM "user" WHERE lower(email) = $1', [email]);
-  expect(rows).toHaveLength(1);
+test("duplicate email returns a sessionless success and preserves the account even with different casing", async () => {
+  const { email, id } = await signedInAccount();
+  const account = () => pg.query(`SELECT "user".*, account.password FROM "user" JOIN account
+    ON account.user_id = "user".id WHERE lower(email) = $1`, [email]);
+  const before = await account();
+  expect(before.rows).toMatchObject([{ id }]);
+  const logs = (["debug", "info", "warn", "error"] as const)
+    .map((level) => vi.spyOn(console, level).mockImplementation(() => {}));
+  const response = await send("/sign-up/email", { email: email.toUpperCase(), password: "duplicate password", name: "Duplicate" });
+  expect(response.status).toBe(200);
+  expect(response.headers.getSetCookie()).toEqual([]);
+  expect(await response.json()).toEqual({ status: true });
+  await drainAfter();
+  expect((await account()).rows).toEqual(before.rows);
+  expect(logs.flatMap((log) => log.mock.calls).flat().join(" ").toLowerCase()).not.toContain(email);
 });
 
 test("sign-up refuses a seven-character password", async () => {
@@ -114,8 +132,7 @@ test("sign-up refuses a seven-character password", async () => {
 });
 
 test("the correct password signs in and the session cookie is HttpOnly", async () => {
-  const { email, setCookie } = await signUp();
-  expect(setCookie.split("; ").slice(1)).toContain("HttpOnly");
+  const { email } = await signedInAccount();
   const response = await send("/sign-in/email", { email, password });
   expect(response.status).toBe(200);
   const signedInCookie = sessionCookie(response);
@@ -126,7 +143,7 @@ test("the correct password signs in and the session cookie is HttpOnly", async (
 });
 
 test("wrong password and unknown email return the same error and no session", async () => {
-  const { email } = await signUp();
+  const { email } = await signedInAccount();
   for (const login of [{ email, password: "incorrect" }, credentials()]) {
     const response = await send("/sign-in/email", login);
     expect(response.status).toBe(401);
@@ -136,7 +153,7 @@ test("wrong password and unknown email return the same error and no session", as
 });
 
 test("sign-out invalidates the session even if the old cookie is sent again", async () => {
-  const { cookie } = await signUp();
+  const { cookie } = await signedInAccount();
   expect((await send("/sign-out", {}, cookie)).status).toBe(200);
   const response = await send("/get-session", undefined, cookie);
   expect(response.status).toBe(200);
@@ -162,7 +179,7 @@ test("verifySession redirects a request without a session to sign-in", async () 
 });
 
 test("verifySession returns a valid user ID and redirects an expired session to sign-in", async () => {
-  const { cookie } = await signUp();
+  const { cookie } = await signedInAccount();
   requestHeaders.set("cookie", cookie);
   const { user } = await (await send("/get-session", undefined, cookie)).json();
   await expect(verifySession()).resolves.toEqual({ userId: user.id });
@@ -172,16 +189,16 @@ test("verifySession returns a valid user ID and redirects an expired session to 
   await expect(verifySession()).rejects.toMatchObject({ digest: "NEXT_REDIRECT;replace;/sign-in;307;" });
 });
 
-test.each(["/change-email", "/change-password", "/update-user", "/delete-user/callback"])(
+test.each(["/change-email", "/change-password", "/update-user", "/delete-user/callback", "/verify-email", "/send-verification-email"])(
   "the unused %s endpoint returns 404 even when signed in",
   async (path) => {
-    const { cookie } = await signUp();
+    const { cookie } = await signedInAccount();
     const response = await send(path, {}, cookie);
     expect(response.status).toBe(404);
   },
 );
 
-test.each(["/request-password-reset", "/reset-password", "/reset-password/fixture-token", "/delete-user"])(
+test.each(["/request-password-reset", "/reset-password", "/reset-password/fixture-token", "/delete-user", "/confirm-email", "/verify-email", "/send-verification-email"])(
   "the GET %s endpoint returns 404",
   async (path) => {
     expect((await send(path)).status).toBe(404);
@@ -191,11 +208,14 @@ test.each(["/request-password-reset", "/reset-password", "/reset-password/fixtur
 test.each([
   ["/request-password-reset", { email: "invalid" }],
   ["/reset-password", { token: "invalid", newPassword: password }],
+  ["/confirm-email", {}],
+  ["/confirm-email", { token: "" }],
+  ["/confirm-email", { token: 123 }],
 ])("POST %s is available for Better Auth validation", async (path, body) => {
   expect((await send(path, body)).status).toBe(400);
 });
 
-test("the browser client signs up with the email's local part, signs out and signs in", async () => {
+test("the browser client signs up with the email's local part and signs in after confirmation", async () => {
   const login = credentials();
   let cookie: string | undefined;
   const paths: string[] = [];
@@ -210,15 +230,18 @@ test("the browser client signs up with the email's local part, signs out and sig
   const client = await import("../lib/auth-client");
   const signedUp = await client.signUp(login);
   expect(signedUp.error).toBeNull();
-  expect(signedUp.data?.user.name).toBe(login.email.split("@", 1)[0]);
-  expect(Boolean(cookie)).toBe(true);
-
-  const signedOut = await client.signOut();
-  expect(signedOut.error).toBeNull();
+  expect(signedUp.data).toEqual({ status: true });
+  expect(cookie).toBeUndefined();
+  await drainAfter();
+  const { rows } = await pg.query('UPDATE "user" SET email_verified = true WHERE email = $1 RETURNING name', [login.email]);
+  expect(rows).toEqual([{ name: login.email.split("@", 1)[0] }]);
 
   const signedIn = await client.signIn(login);
   expect(signedIn.error).toBeNull();
   expect(signedIn.data?.user.email).toBe(login.email);
   expect(Boolean(cookie)).toBe(true);
-  expect(paths).toEqual(["/api/auth/sign-up/email", "/api/auth/sign-out", "/api/auth/sign-in/email"]);
+
+  const signedOut = await client.signOut();
+  expect(signedOut.error).toBeNull();
+  expect(paths).toEqual(["/api/auth/sign-up/email", "/api/auth/sign-in/email", "/api/auth/sign-out"]);
 });

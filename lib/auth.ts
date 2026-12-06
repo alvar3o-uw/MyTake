@@ -1,16 +1,18 @@
 import "server-only";
 
-import { betterAuth } from "better-auth";
+import { BASE_ERROR_CODES, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthEndpoint, requestPasswordReset } from "better-auth/api";
+import { APIError, createAuthEndpoint, requestPasswordReset, signUpEmail, verifyEmail } from "better-auth/api";
 import { eq } from "drizzle-orm";
 import { after } from "next/server";
+import { z } from "zod";
 import { getDb } from "./db";
 import * as schema from "./db/schema";
-import { sendPasswordChangedEmail, sendPasswordResetEmail } from "./mail";
+import { sendAccountExistsEmail, sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail } from "./mail";
 import { countAccountOperation } from "./rate-limit";
 
 const RESET_WINDOW_SECONDS = 3_600;
+const signUp = signUpEmail();
 type Scheduler = (task: () => Promise<void>) => void;
 
 function errorCode(error: unknown) {
@@ -20,6 +22,7 @@ function errorCode(error: unknown) {
 
 function logAuth(level: "debug" | "info" | "warn" | "error", message: unknown, ...args: unknown[]) {
   const safeMessage = (typeof message === "string" ? message : "")
+    .replace(/^Sign-up attempt for existing email: [\s\S]+$/, "Sign-up attempt for existing email")
     .replace(/^(Invalid (?:origin|callbackURL|redirectURL|errorCallbackURL|newUserCallbackURL): )[\s\S]+$/, "$1[url]")
     .replace(/(?:\b[a-z][a-z\d+.-]*:|\/\/)\S+/gi, "[url]");
   const errors = [message, ...args].filter((arg) => arg instanceof Error).map((error) => {
@@ -33,6 +36,19 @@ export function createAuth(schedule: Scheduler = after) {
   const { BETTER_AUTH_URL: baseURL, BETTER_AUTH_SECRET: secret } = process.env;
   if (!baseURL || !secret) throw new Error("BETTER_AUTH_URL and BETTER_AUTH_SECRET are required");
 
+  function scheduleAccountEmail(userId: string, send: () => Promise<void>) {
+    schedule(async () => {
+      let count: number;
+      try {
+        ({ count } = await countAccountOperation(userId, "confirm-email", 3_600_000));
+      } catch {
+        console.error("MyTake account email rate limit failed");
+        return;
+      }
+      if (count <= 3) await send();
+    });
+  }
+
   const auth = betterAuth({
     baseURL,
     secret,
@@ -43,6 +59,12 @@ export function createAuth(schedule: Scheduler = after) {
     database: drizzleAdapter(getDb(), { provider: "pg", schema, transaction: true }),
     emailAndPassword: {
       enabled: true,
+      requireEmailVerification: true,
+      async onExistingUserSignUp({ user }) {
+        scheduleAccountEmail(user.id, () => sendAccountExistsEmail(
+          user.email, new URL("/sign-in", baseURL).href, new URL("/forgot-password", baseURL).href,
+        ));
+      },
       resetPasswordTokenExpiresIn: RESET_WINDOW_SECONDS,
       revokeSessionsOnPasswordReset: true,
       async sendResetPassword({ user, token }) {
@@ -52,12 +74,32 @@ export function createAuth(schedule: Scheduler = after) {
       },
       async onPasswordReset({ user }) {
         const changedAt = new Date();
+        if (!user.emailVerified) {
+          try {
+            await getDb().update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, user.id));
+          } catch {
+            console.error("MyTake password reset email verification failed");
+          }
+        }
         try {
           await getDb().delete(schema.verification).where(eq(schema.verification.value, user.id));
         } catch {
           console.error("MyTake password reset verification cleanup failed");
         }
         schedule(() => sendPasswordChangedEmail(user.email, changedAt));
+      },
+    },
+    emailVerification: {
+      sendOnSignUp: true,
+      sendOnSignIn: true,
+      autoSignInAfterVerification: true,
+      expiresIn: 3_600,
+      async sendVerificationEmail({ user, token }) {
+        scheduleAccountEmail(user.id, () => {
+          const url = new URL("/confirm-email", baseURL);
+          url.hash = new URLSearchParams({ token }).toString();
+          return sendVerificationEmail(user.email, url.href);
+        });
       },
     },
     user: {
@@ -84,6 +126,7 @@ export function createAuth(schedule: Scheduler = after) {
     rateLimit: {
       storage: "database",
       customRules: {
+        "/sign-up/email": { window: 3600, max: 10 },
         "/request-password-reset": { window: 60, max: 10 },
         "/delete-user": { window: 60, max: 5 },
       },
@@ -124,6 +167,35 @@ export function createAuth(schedule: Scheduler = after) {
         }
       },
     }, {
+      id: "defer-email-sign-up",
+      endpoints: {
+        signUpEmail: createAuthEndpoint(signUp.path, {
+          ...signUp.options,
+          onValidationError({ issues }) {
+            // The body schema rejects these fields before the handler runs.
+            if (issues.some(({ path }) => path?.[0] === "email")) {
+              throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.INVALID_EMAIL);
+            }
+            if (issues.some(({ path }) => path?.[0] === "password")) {
+              throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.INVALID_PASSWORD);
+            }
+          },
+        }, async ({ body, context, json }) => {
+          const { minPasswordLength, maxPasswordLength } = context.password.config;
+          if (body.password.length < minPasswordLength) throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.PASSWORD_TOO_SHORT);
+          if (body.password.length > maxPasswordLength) throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.PASSWORD_TOO_LONG);
+
+          schedule(async () => {
+            try {
+              await signUp({ body, context });
+            } catch (error) {
+              context.logger.error("MyTake sign-up failed", error);
+            }
+          });
+          return json({ status: true });
+        }),
+      },
+    }, {
       id: "defer-password-reset-request",
       endpoints: {
         requestPasswordReset: createAuthEndpoint(requestPasswordReset.path, requestPasswordReset.options, async (ctx) => {
@@ -140,6 +212,29 @@ export function createAuth(schedule: Scheduler = after) {
           return ctx.json({
             status: true,
             message: "If this email exists in our system, check your email for the reset link",
+          });
+        }),
+      },
+    }, {
+      id: "confirm-email",
+      endpoints: {
+        confirmEmail: createAuthEndpoint("/confirm-email", {
+          method: "POST",
+          body: z.object({ token: z.string().min(1) }),
+        }, async (ctx) => {
+          const { headers } = await verifyEmail({
+            query: { token: ctx.body.token },
+            context: ctx.context,
+            request: ctx.request,
+            headers: ctx.headers,
+            returnHeaders: true,
+          });
+          const cookies = headers.getSetCookie();
+          const sessionCookie = ctx.context.authCookies.sessionToken.name;
+          for (const cookie of cookies) ctx.responseHeaders.append("set-cookie", cookie);
+          // Better Auth returns the same JSON for new and previously confirmed emails.
+          return ctx.json({
+            status: cookies.some((cookie) => cookie.startsWith(`${sessionCookie}=`)) ? "confirmed" : "already-confirmed",
           });
         }),
       },

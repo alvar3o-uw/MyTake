@@ -10,8 +10,8 @@ import { Spinner } from "@/components/ui/spinner";
 // The forms' shared parts (sign-up, sign-in, forgot password, set a new password, delete account).
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-export const emailProblem = (email: string) =>
-  EMAIL.test(email.trim()) ? undefined : "Enter an email like name@example.com";
+export const NOT_AN_EMAIL = "Enter an email like name@example.com";
+export const emailProblem = (email: string) => EMAIL.test(email.trim()) ? undefined : NOT_AN_EMAIL;
 export const TOO_MANY = "Too many attempts. Wait a few seconds and try again.";
 export const MIN_PASSWORD = 8; // Better Auth's minimum (F1 AC2)
 

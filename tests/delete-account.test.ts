@@ -1,4 +1,5 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { drainAfter } from "./helpers/after";
+import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -7,17 +8,16 @@ import { GET, POST } from "../app/api/auth/[...all]/route";
 import * as auth from "../lib/auth";
 import * as dal from "../lib/dal";
 import { entries, searchRateLimit } from "../lib/db/schema";
+import { createSignedInAccount } from "./helpers/session";
 
-const { after, sendMail } = vi.hoisted(() => {
+const { sendMail } = vi.hoisted(() => {
   // Better Auth enables its IP limiter at import time in production.
   vi.stubEnv("NODE_ENV", "production");
   return {
-    after: vi.fn<(task: () => Promise<void>) => void>(),
     sendMail: vi.fn<(message: { to: string; text: string }) => Promise<void>>(),
   };
 });
 vi.mock("server-only", () => ({}));
-vi.mock("next/server", () => ({ after }));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail }) } }));
@@ -27,7 +27,6 @@ const password = "fixture current password";
 const wrongPassword = { password: "fixture wrong password" };
 const pg = new PGlite();
 const db = drizzle(pg);
-const tasks: (() => Promise<void>)[] = [];
 let address = 0;
 let requestHeaders: Headers;
 
@@ -42,12 +41,10 @@ beforeAll(async () => {
 
 beforeEach(() => {
   requestHeaders = new Headers();
-  after.mockReset().mockImplementation((task) => { tasks.push(task); });
   sendMail.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
-  tasks.length = 0;
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -76,15 +73,12 @@ function sessionCookie(response: Response) {
 }
 
 async function signUp() {
-  const email = `${randomUUID()}@example.test`;
-  const response = await send("/sign-up/email", { email, password, name: "Fixture User" });
-  expect(response.status).toBe(200);
-  const { user } = await response.json();
-  return { email, id: user.id as string, cookie: sessionCookie(response) };
-}
-
-async function drainAfter() {
-  while (tasks.length) await Promise.all(tasks.splice(0).map((task) => task()));
+  const account = await createSignedInAccount(POST, origin, db, {
+    password,
+    headers: { "x-forwarded-for": `192.0.2.${++address}` },
+  });
+  sendMail.mockClear();
+  return account;
 }
 
 async function issueResetToken(email: string) {
@@ -99,10 +93,10 @@ async function issueResetToken(email: string) {
 }
 
 async function signUpWithData() {
-  const user = await signUp();
-  await db.insert(entries).values({ userId: user.id, tmdbId: 1, mediaType: "movie", status: "watchlist" });
-  await db.insert(searchRateLimit).values({ userId: user.id, operation: "search", windowStart: Date.now(), count: 1 });
-  return { ...user, token: await issueResetToken(user.email) };
+  const { email, id, cookie } = await signUp();
+  await db.insert(entries).values({ userId: id, tmdbId: 1, mediaType: "movie", status: "watchlist" });
+  await db.insert(searchRateLimit).values({ userId: id, operation: "search", windowStart: Date.now(), count: 1 });
+  return { email, id, cookie, token: await issueResetToken(email) };
 }
 
 async function rowCounts(userId: string) {
@@ -116,7 +110,7 @@ async function rowCounts(userId: string) {
   return rows[0];
 }
 
-const populatedAccount = { users: 1, sessions: 1, accounts: 1, entries: 1, rate_limits: 2, verifications: 1 };
+const populatedAccount = { users: 1, sessions: 1, accounts: 1, entries: 1, rate_limits: 3, verifications: 1 };
 
 test.each([
   ["missing password", {}],

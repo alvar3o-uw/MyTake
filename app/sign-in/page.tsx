@@ -7,12 +7,15 @@ export const metadata: Metadata = {
   title: "Sign in · MyTake",
 };
 
-type Search = Promise<{ reset?: string | string[] }>;
+type Search = Promise<{ reset?: string | string[]; verified?: string | string[] }>;
 
-/** After a password reset (/sign-in?reset=done, F3 AC7). */
-function ResetDone({ searchParams }: { searchParams: Search }) {
-  const { reset } = use(searchParams);
-  return reset === "done" ? <Notice className="auth-notice">Password changed. Sign in with your new password.</Notice> : null;
+/** After a password reset (/sign-in?reset=done, F3 AC7), or a link whose email was already confirmed
+ *  (/sign-in?verified=1, F3b AC6). */
+function Arrived({ searchParams }: { searchParams: Search }) {
+  const { reset, verified } = use(searchParams);
+  const notice = reset === "done" ? "Password changed. Sign in with your new password."
+    : verified === "1" ? "Email confirmed. Sign in." : null;
+  return notice && <Notice className="auth-notice">{notice}</Notice>;
 }
 
 // Signed-in visitors never see this page: proxy.ts sends them to /library.
@@ -24,7 +27,7 @@ export default function SignInPage({ searchParams }: { searchParams?: Search }) 
         <h1 className="auth-title">Sign in to MyTake</h1>
         {searchParams && (
           <Suspense fallback={null}>
-            <ResetDone searchParams={searchParams} />
+            <Arrived searchParams={searchParams} />
           </Suspense>
         )}
         <AuthForm kind="sign-in" />

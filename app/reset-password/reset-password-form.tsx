@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
+import { focusOnArrival, takeToken } from "@/app/_site/email-link";
 import { Field, MIN_PASSWORD, Submit, TOO_MANY } from "@/app/_site/form-parts";
 import { spinnerGone } from "@/app/library/hooks";
 import { SignOutButton } from "@/app/library/sign-out-button";
@@ -21,14 +22,6 @@ const problems = ({ password, confirm }: Values) => ({
   confirm: confirm !== password ? "Passwords don't match" : undefined,
 });
 
-/** The link's token, taken out of the address bar and the history entry at once (keeping Next's own history state),
- *  so the fragment never reaches the server or its logs. An empty token counts as none. */
-function takeToken() {
-  const { hash, pathname, search } = window.location;
-  if (hash) window.history.replaceState(window.history.state, "", pathname + search);
-  return new URLSearchParams(hash.slice(1)).get("token") || null;
-}
-
 /** Whether a session is still signed in here after the reset; null when it couldn't be read. */
 async function stillSignedIn() {
   try {
@@ -37,12 +30,6 @@ async function stillSignedIn() {
   } catch {
     return null; // No answer: can't tell.
   }
-}
-
-/** The broken state's heading takes focus as it appears, once, whether the link had no token or a reply said it's
- *  used or expired. A stable function, so React calls it only when the heading mounts. */
-function focusOnArrival(heading: HTMLElement | null) {
-  heading?.focus();
 }
 
 /** Set a new password from the reset email's link (F3 AC5–AC8): the token comes from the URL fragment and stays in

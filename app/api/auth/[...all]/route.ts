@@ -3,14 +3,16 @@ import { isMailConfigured } from "../../../../lib/mail";
 
 const requestResetPath = "/api/auth/request-password-reset";
 const deleteUserPath = "/api/auth/delete-user";
+const signUpPath = "/api/auth/sign-up/email";
 const allowed = new Set([
-  "POST /api/auth/sign-up/email",
+  `POST ${signUpPath}`,
   "POST /api/auth/sign-in/email",
   "POST /api/auth/sign-out",
   "GET /api/auth/get-session",
   `POST ${requestResetPath}`,
   "POST /api/auth/reset-password",
   `POST ${deleteUserPath}`,
+  "POST /api/auth/confirm-email",
 ]);
 
 async function handleAuth(request: Request) {
@@ -18,7 +20,7 @@ async function handleAuth(request: Request) {
   if (!allowed.has(`${request.method} ${path}`)) {
     return new Response("Not Found", { status: 404 });
   }
-  if (path === requestResetPath && process.env.NODE_ENV === "production" && !isMailConfigured()) {
+  if ((path === requestResetPath || path === signUpPath) && process.env.NODE_ENV === "production" && !isMailConfigured()) {
     return new Response("Service Unavailable", { status: 503 });
   }
   if (path === deleteUserPath) {

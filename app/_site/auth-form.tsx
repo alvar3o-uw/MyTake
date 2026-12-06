@@ -2,28 +2,37 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
+import { spinnerGone } from "@/app/library/hooks";
 import { signIn, signUp } from "@/lib/auth-client";
-import { emailProblem, Field, MIN_PASSWORD, Submit, TOO_MANY } from "./form-parts";
+import { emailProblem, Field, MIN_PASSWORD, NOT_AN_EMAIL, Submit, TOO_MANY } from "./form-parts";
 
-type Send = (body: { email: string; password: string }) => Promise<{ error: { status: number } | null }>;
+type Refusal = { status: number; code?: string };
+type Send = (body: { email: string; password: string }) => Promise<{ error: Refusal | null }>;
 type FieldName = "email" | "password";
-type Errors = { [field in FieldName]?: string } & { form?: ReactNode };
+type Errors = { [field in FieldName]?: string } & { form?: string };
 
-/** What each form says and sends. A refusal's status is 0 when the server couldn't be reached. */
+/** What each form says and sends. A refusal's status is 0 when the server couldn't be reached; `address` is the
+ *  trimmed email that was sent. */
 const forms = {
   "sign-up": {
     submit: "Sign up",
     autoComplete: "new-password",
     hint: "At least 8 characters",
     forgot: false,
+    checkEmail: true, // a 200 is "Check your email", the same for new and existing emails (F3b AC1, AC2)
     send: signUp as Send,
     passwordProblem: (password: string) => password.length < MIN_PASSWORD ? "Use at least 8 characters" : undefined,
-    refusal: (status: number): ReactNode =>
-      status === 422 ? (
-        <>An account with this email already exists. <Link className="site-link" href="/sign-in">Sign in</Link></>
-      ) : status === 429 ? TOO_MANY : "Couldn't sign you up. Check your connection and try again.",
+    // Better Auth's input codes land on their fields (F3b AC3).
+    refusal: ({ status, code }: Refusal): Errors =>
+      status === 400 && code === "INVALID_EMAIL" ? { email: NOT_AN_EMAIL }
+        : status === 400 && code === "PASSWORD_TOO_SHORT" ? { password: "Use at least 8 characters" }
+          : status === 400 && code === "PASSWORD_TOO_LONG" ? { password: "Use at most 128 characters" }
+            : status === 429 ? { form: TOO_MANY }
+              // Production without mail settings (F3b AC13).
+              : status === 503 ? { form: "Sign-up is unavailable right now. Try again later." }
+                : { form: "Couldn't sign you up. Check your connection and try again." },
     switchTo: { question: "Have an account?", label: "Sign in", href: "/sign-in" },
   },
   "sign-in": {
@@ -31,18 +40,24 @@ const forms = {
     autoComplete: "current-password",
     hint: null,
     forgot: true, // "Forgot password?" on the Password label's row (F3 AC1)
+    checkEmail: false,
     send: signIn as Send,
     passwordProblem: (password: string) => password ? undefined : "Enter your password",
-    // A wrong password and an unknown email read the same (AC3).
-    refusal: (status: number): ReactNode =>
-      status === 401 ? "Email or password is wrong"
-        : status === 429 ? TOO_MANY : "Couldn't sign you in. Check your connection and try again.",
+    // A wrong password and an unknown email read the same (AC3). An unconfirmed account with the right password
+    // has just been sent a fresh link (F3b AC4).
+    refusal: ({ status, code }: Refusal, address: string): Errors => ({
+      form: status === 401 ? "Email or password is wrong"
+        : status === 403 && code === "EMAIL_NOT_VERIFIED"
+          ? `Confirm your email first. We've sent a new link to ${address}. It works for 1 hour.`
+          : status === 429 ? TOO_MANY : "Couldn't sign you in. Check your connection and try again.",
+    }),
     switchTo: { question: "New to MyTake?", label: "Sign up", href: "/sign-up" },
   },
 };
 
 /** Sign-up or sign-in through Better Auth's client (its rate limit applies): checks before sending, busy with the
- *  label kept and the fields locked, the input kept on an error with focus on the fix, then the library. */
+ *  label kept and the fields locked, the input kept on an error with focus on the fix, then "Check your email"
+ *  (sign-up) or the library (sign-in). */
 export function AuthForm({ kind }: { kind: keyof typeof forms }) {
   const form = forms[kind];
   const id = useId();
@@ -51,9 +66,11 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
+  const sentRef = useRef<HTMLDivElement>(null);
 
   const problemIn = (field: FieldName, value: string) =>
     field === "email" ? emailProblem(value) : form.passwordProblem(value);
@@ -77,60 +94,81 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
 
     setErrors({});
     setBusy(true);
-    let status = 0;
+    const since = Date.now();
+    let refused: Refusal = { status: 0 };
     try {
       const { error } = await form.send({ email: address, password });
       if (!error) {
-        router.replace("/library"); // stays busy until the library opens
+        if (!form.checkEmail) {
+          router.replace("/library"); // stays busy until the library opens
+          return;
+        }
+        await spinnerGone(since); // "Check your email" replaces the form, spinner and all
+        flushSync(() => {
+          setBusy(false);
+          setSentTo(address);
+        });
+        sentRef.current?.focus();
         return;
       }
-      status = error.status;
+      refused = error;
     } catch {
       // No answer from the server: status 0.
     }
+    const found = form.refusal(refused, address);
     flushSync(() => {
       setBusy(false);
-      setErrors({ form: form.refusal(status) });
+      setErrors(found);
     });
-    alertRef.current?.focus();
+    (found.email ? emailRef : found.password ? passwordRef : alertRef).current?.focus();
   }
 
   return (
     <>
-      {/* method="post": a submit before the page's JavaScript runs never puts the password in the URL. */}
-      <form className="auth-form" method="post" onSubmit={submit} noValidate>
-        <Field
-          ref={emailRef}
-          id={`${id}-email`}
-          label="Email"
-          error={errors.email}
-          name="email"
-          type="email"
-          autoComplete="email"
-          spellCheck={false}
-          value={email}
-          readOnly={busy}
-          onChange={(event) => edit("email", event.target.value)}
-        />
-        <Field
-          ref={passwordRef}
-          id={`${id}-password`}
-          label="Password"
-          hint={form.hint}
-          error={errors.password}
-          aside={form.forgot && <Link className="site-link auth-forgot" href="/forgot-password">Forgot password?</Link>}
-          name="password"
-          type="password"
-          autoComplete={form.autoComplete}
-          maxLength={128}
-          value={password}
-          readOnly={busy}
-          onChange={(event) => edit("password", event.target.value)}
-        />
+      {sentTo !== null ? (
+        // The same words for new and existing emails (F3b AC2): nothing here says whether an account uses it.
+        <div ref={sentRef} tabIndex={-1} className="auth-form auth-done">
+          <h2 className="auth-done-head">Check your email</h2>
+          <p className="auth-done-line">
+            We&apos;ve sent an email to <span className="auth-done-email">{sentTo}</span>. Open the link in it to finish
+            signing up. It works for 1 hour. Check your spam folder too.
+          </p>
+        </div>
+      ) : (
+        // method="post": a submit before the page's JavaScript runs never puts the password in the URL.
+        <form className="auth-form" method="post" onSubmit={submit} noValidate>
+          <Field
+            ref={emailRef}
+            id={`${id}-email`}
+            label="Email"
+            error={errors.email}
+            name="email"
+            type="email"
+            autoComplete="email"
+            spellCheck={false}
+            value={email}
+            readOnly={busy}
+            onChange={(event) => edit("email", event.target.value)}
+          />
+          <Field
+            ref={passwordRef}
+            id={`${id}-password`}
+            label="Password"
+            hint={form.hint}
+            error={errors.password}
+            aside={form.forgot && <Link className="site-link auth-forgot" href="/forgot-password">Forgot password?</Link>}
+            name="password"
+            type="password"
+            autoComplete={form.autoComplete}
+            value={password}
+            readOnly={busy}
+            onChange={(event) => edit("password", event.target.value)}
+          />
 
-        {errors.form && <p ref={alertRef} role="alert" tabIndex={-1} className="auth-alert">{errors.form}</p>}
-        <Submit busy={busy}>{form.submit}</Submit>
-      </form>
+          {errors.form && <p ref={alertRef} role="alert" tabIndex={-1} className="auth-alert">{errors.form}</p>}
+          <Submit busy={busy}>{form.submit}</Submit>
+        </form>
+      )}
       <p className="site-switch">
         {form.switchTo.question} <Link className="site-link" href={form.switchTo.href}>{form.switchTo.label}</Link>
       </p>

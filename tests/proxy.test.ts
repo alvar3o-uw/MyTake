@@ -1,4 +1,6 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import "./helpers/no-smtp";
+import { createSignedInAccount } from "./helpers/session";
+import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -33,18 +35,6 @@ afterAll(async () => {
   await pg.close();
 });
 
-async function signUp() {
-  const response = await POST(new Request(`${origin}/api/auth/sign-up/email`, {
-    method: "POST",
-    headers: { origin, "content-type": "application/json" },
-    body: JSON.stringify({ name: "Test User", email: `${randomUUID()}@example.com`, password: "sample8!" }),
-  }));
-  expect(response.status).toBe(200);
-  const cookie = response.headers.getSetCookie().find((value) => value.startsWith("better-auth.session_token="));
-  if (!cookie) throw new Error("Sign-up did not set a session cookie");
-  return cookie.split(";", 1)[0];
-}
-
 async function requestPage(path: string, cookie?: string) {
   const { proxy } = await import("../proxy");
   return proxy(new NextRequest(new URL(path, origin), { headers: cookie ? { cookie } : undefined }));
@@ -70,7 +60,8 @@ test.each(publicPages)("passes signed-out %s through without a session lookup", 
 });
 
 test.each(publicPages)("redirects %s to the library with a valid session", async (path) => {
-  const response = await requestPage(path, await signUp());
+  const { cookie } = await createSignedInAccount(POST, origin, db);
+  const response = await requestPage(path, cookie);
   expect(response.status).toBe(307);
   expect(response.headers.get("location")).toBe(`${origin}/library`);
 });
@@ -81,7 +72,7 @@ test("passes sign-in through with an invalid cookie", async () => {
 });
 
 test("passes sign-in through with an expired session", async () => {
-  const cookie = await signUp();
+  const { cookie } = await createSignedInAccount(POST, origin, db);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.now() + 8 * 24 * 60 * 60 * 1000);
 
