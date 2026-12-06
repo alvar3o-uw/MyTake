@@ -49,6 +49,18 @@ const fillNew = (password, confirm) => [
 ];
 const fillPassword = { fill: ['input[name="password"]', "not the password"] };
 
+// F3b slice 5's helpers: a made-up confirm token shaped like Better Auth's (base64url header and public payload for
+// new@example.test, then a signature no secret made), and the confirm POST, which every recipe that can click
+// "Confirm email" mocks: a real one never reaches the app.
+const madeUpToken = [
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+  "eyJlbWFpbCI6Im5ld0BleGFtcGxlLnRlc3QiLCJ1c2VySWQiOiJ1aS11c2VyIiwiZXhwIjo0MTAyNDQ0ODAwfQ",
+  "uiCheckMadeUpSignature",
+].join(".");
+const confirmLink = `/confirm-email#token=${madeUpToken}`;
+const confirmPost = "**/api/auth/confirm-email";
+const holdConfirm = { url: confirmPost, hold: true };
+
 const states = [
   {
     name: "library",
@@ -128,19 +140,14 @@ const states = [
   // them shown. landing-tmdb-down runs against an app started with a wrong TMDB key.
   { name: "landing", route: "/", steps: scrollThrough, ready: { selector: "ol.land-wall > li:last-child" } },
   { name: "landing-tmdb-down", route: "/", steps: scrollThrough, ready: { text: "Title unavailable right now" } },
-  { name: "sign-up", route: "/sign-up", ready: { text: "Sign up for MyTake" } },
+  // settle: let hydration finish before the capture, whose caret hiding writes an inline style on the fields that a
+  // hydration in progress reads as a mismatch.
+  { name: "sign-up", route: "/sign-up", steps: [settle], ready: { text: "Sign up for MyTake" } },
   {
     name: "sign-up-field-errors",
     route: "/sign-up",
     steps: [...fillIn("name@", "short"), submit],
     ready: { text: "Use at least 8 characters" },
-  },
-  {
-    name: "sign-up-email-taken",
-    route: "/sign-up",
-    mock: [auth("sign-up", 422, { code: "USER_ALREADY_EXISTS", message: "User already exists" })],
-    steps: [...fillIn("taken@example.test", "long enough"), submit],
-    ready: { text: "An account with this email already exists." },
   },
   {
     name: "sign-up-too-many",
@@ -256,6 +263,67 @@ const states = [
   { name: "sign-in-reset-done", route: "/sign-in?reset=done", ready: { text: "Password changed. Sign in with your new password." } },
   { name: "landing-account-deleted", route: "/?account=deleted", steps: scrollThrough, ready: { text: "Your account was deleted." } },
 
+  // ---- F3b slice 5, signed out, straight on the app's port (http://127.0.0.1:3000): sign-up's "Check your email"
+  // and 503, sign-in's unconfirmed 403 and its notice, and /confirm-email. Every auth reply is mocked; the confirm
+  // link's token is made up. ----
+  {
+    name: "sign-up-sent",
+    route: "/sign-up",
+    mock: [auth("sign-up", 200, { status: true })],
+    steps: [...fillIn("new@example.test", "long enough"), submit],
+    ready: { text: "Check your email" },
+  },
+  {
+    name: "sign-up-unavailable",
+    route: "/sign-up",
+    mock: [{ url: "**/api/auth/sign-up/email", status: 503, body: "Service Unavailable", contentType: "text/plain" }],
+    steps: [...fillIn("new@example.test", "long enough"), submit],
+    ready: { text: "Sign-up is unavailable right now. Try again later." },
+  },
+  {
+    name: "sign-in-unconfirmed",
+    route: "/sign-in",
+    mock: [auth("sign-in", 403, { code: "EMAIL_NOT_VERIFIED", message: "Email not verified" })],
+    steps: [...fillIn("new@example.test", "a password"), submit],
+    ready: { text: "Confirm your email first." },
+  },
+  {
+    name: "sign-in-verified",
+    route: "/sign-in?verified=1",
+    steps: [settle], // as sign-up's
+    ready: { text: "Email confirmed. Sign in." },
+  },
+  {
+    name: "confirm-email",
+    route: confirmLink,
+    mock: [holdConfirm], // the probe's click
+    steps: [settle], // let hydration read the fragment before the probe locates the button
+    ready: { text: "to finish signing up." },
+    probe: { selector: submitButton, hover: [150, 250], press: [100, 150], state: [200, 300] },
+  },
+  {
+    name: "confirm-email-confirming",
+    route: confirmLink,
+    mock: [holdConfirm],
+    steps: [settle, submit, spinner],
+    ready: { selector: 'main button[aria-busy="true"]' },
+  },
+  { name: "confirm-email-broken", route: "/confirm-email", ready: { text: "This link is broken or has expired" } },
+  {
+    name: "confirm-email-expired",
+    route: confirmLink,
+    mock: [authAt("confirm-email", 401, { code: "TOKEN_EXPIRED", message: "Token expired" })],
+    steps: [settle, submit],
+    ready: { text: "This link is broken or has expired" },
+  },
+  {
+    name: "confirm-email-failed",
+    route: confirmLink,
+    mock: [{ url: confirmPost, status: 500, body: "Internal Server Error", contentType: "text/plain" }],
+    steps: [settle, submit],
+    ready: { text: "Couldn't confirm your email. Check your connection and try again." },
+  },
+
   // ---- F3 slice 4, signed in, through tools/ui-session.mjs's proxy (http://127.0.0.1:3100, like the library's):
   // the Account page. Delete is always mocked, and its password is never the session account's (a real delete
   // would be refused). ----
@@ -274,6 +342,18 @@ const states = [
     steps: [settle, fillPassword, submit, spinner],
     ready: { selector: 'main button[aria-busy="true"]' },
   },
+
+  // ---- F3b slice 5, signed in, through tools/ui-session.mjs's proxy (http://127.0.0.1:3100): the confirm page with
+  // another account signed in (the token's new@example.test isn't the session's ui-…@example.test), and the library
+  // after a confirm. The confirm POST is held, never sent. ----
+  {
+    name: "confirm-email-switch",
+    route: confirmLink,
+    mock: [holdConfirm],
+    steps: [settle],
+    ready: { text: "You're signed in as" },
+  },
+  { name: "library-verified", route: "/library?verified=1", steps: [settle], ready: { text: "Email confirmed." } },
 ];
 
 export default states;

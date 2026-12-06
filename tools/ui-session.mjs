@@ -140,6 +140,36 @@ try {
     req.pipe(upstream);
   });
 
+  // WebSocket upgrades (next dev's HMR socket: without it a dev page never hydrates), from this proxy's own pages
+  // only, and without the session cookie.
+  server.on("upgrade", (req, socket, head) => {
+    const { host, origin } = req.headers;
+    if (!allowedHosts.includes(host) || (origin !== undefined && !allowedOrigins.includes(origin))) {
+      socket.destroy();
+      return;
+    }
+    const headers = { ...req.headers };
+    delete headers.cookie;
+    const upstream = request(app, { method: req.method, path: req.url, headers: { ...headers, host: app.host, origin: app.origin } });
+    upstream.on("upgrade", (reply, upstreamSocket, upstreamHead) => {
+      const lines = [];
+      for (let i = 0; i < reply.rawHeaders.length; i += 2) lines.push(`${reply.rawHeaders[i]}: ${reply.rawHeaders[i + 1]}`);
+      socket.write(`HTTP/1.1 ${reply.statusCode} ${reply.statusMessage}\r\n${lines.join("\r\n")}\r\n\r\n`);
+      if (upstreamHead.length) socket.write(upstreamHead);
+      if (head.length) upstreamSocket.write(head);
+      upstreamSocket.on("error", () => socket.destroy());
+      socket.on("error", () => upstreamSocket.destroy());
+      upstreamSocket.pipe(socket).pipe(upstreamSocket);
+    });
+    upstream.on("response", (reply) => {
+      reply.resume();
+      socket.end(`HTTP/1.1 ${reply.statusCode} ${reply.statusMessage}\r\n\r\n`);
+    });
+    upstream.on("error", () => socket.destroy());
+    socket.on("error", () => upstream.destroy());
+    upstream.end();
+  });
+
   failure = `Could not listen on 127.0.0.1:${port}`;
   await once(server.listen(port, "127.0.0.1"), "listening");
   for (const signal of ["SIGINT", "SIGTERM"]) {

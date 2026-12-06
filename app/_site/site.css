@@ -120,8 +120,9 @@
   }
 }
 
-/* ---------- A notice that something finished ("Password changed…", "Your account was deleted."): a tinted well
-   with a check, quiet, never the error colour ---------- */
+/* ---------- A notice that something finished ("Password changed…", "Your account was deleted.", "Email
+   confirmed."): a tinted well with a check, quiet, never the error colour. The confirm page's switch warning wears
+   the same well with a person icon. ---------- */
 .site-notice {
   display: flex;
   align-items: flex-start;
@@ -234,13 +235,7 @@
   color: var(--mt-text);
   font-size: var(--mt-size-body);
   line-height: 1.4;
-}
-
-/* The alert's way forward ("Sign in") sits on its own line with a 44px hit area that reaches into the box's padding. */
-.auth-alert .site-link {
-  display: block;
-  width: fit-content;
-  margin: 0 0 -11px -2px;
+  overflow-wrap: anywhere; /* "We've sent a new link to <email>" */
 }
 
 .auth-submit {
@@ -285,6 +280,23 @@
 
 .auth-done-action {
   align-self: flex-start;
+}
+
+/* A link in a panel's line (the broken confirm link's "Sign in to get a new one." and "Forgot password?") keeps its
+   44px hit area without making the line taller: the area reaches into the gaps around it, and the second line sits
+   8px further down so the two areas never overlap. */
+.auth-done-line .site-link {
+  margin: -11px -2px;
+}
+
+.auth-done-more {
+  margin-top: var(--mt-space-2);
+}
+
+/* "You're signed in as <other>. Confirming signs you in as <email> instead." (the confirm page): the notice's well
+   inside the panel, the addresses wrapping anywhere. */
+.auth-switch {
+  overflow-wrap: anywhere;
 }
 
 /* Sign out after a reset while another account is signed in; its failure message goes under it, as body text like

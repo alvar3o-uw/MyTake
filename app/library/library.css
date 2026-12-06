@@ -271,6 +271,13 @@
   padding: 36px var(--mt-gutter) var(--mt-space-9);
 }
 
+/* After a confirm link signs in (/library?verified=1): the notice under the top bar, above the page head, on the
+   page's left edge like the head. */
+.lib-notice {
+  width: fit-content;
+  margin-bottom: var(--mt-space-6);
+}
+
 .lib-head {
   display: flex;
   flex-wrap: wrap;
@@ -879,6 +886,10 @@ a.lib-entry:active:not(:focus-visible) {
   }
 
   .lib-head {
+    margin-bottom: var(--mt-space-4);
+  }
+
+  .lib-notice {
     margin-bottom: var(--mt-space-4);
   }
 

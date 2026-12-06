@@ -1,8 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { SiteFooter, SitePage } from "@/app/_site/chrome";
+import { Suspense, use, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Notice, SiteFooter, SitePage } from "@/app/_site/chrome";
 import type { Entry } from "@/lib/dal";
 import { AddSearch, type Lookup } from "./add-search";
 import { EntryList, LibrarySkeleton, type OpenEntry } from "./entry-list";
@@ -57,13 +57,25 @@ const caughtUp = (row: LibraryItem, saved: LibraryItem) =>
 /** The item or title a panel shows. */
 const source = (content: PanelContent | null) => content && (content.kind === "edit" ? content.item : content.title);
 
+/** The library's search params, read where they're shown (inside Suspense). */
+export type LibrarySearch = Promise<{ verified?: string | string[] }>;
+
+/** After a confirm link signs in (/library?verified=1, F3b AC5): under the top bar, above the page head. */
+function VerifiedNotice({ searchParams }: { searchParams: LibrarySearch }) {
+  const { verified } = use(searchParams);
+  return verified === "1" ? <Notice className="lib-notice">Email confirmed.</Notice> : null;
+}
+
 // After the panel closes, a card may sit where Save, Add or Close was: ignore pointer clicks on cards this long, so
 // a double click can't open it (craft.md's Ban on controls left under the pointer).
 const CARD_GUARD_MS = 400;
 
 /** The signed-in library: top bar with the Add field, the A–Z list, and the entry panel. `entries` is null while
  *  the session check runs (the static shell), then a promise that resolves once TMDB titles are in. */
-export function LibraryScreen({ entries }: { entries: Promise<LibraryItem[]> | null }) {
+export function LibraryScreen({ entries, searchParams }: {
+  entries: Promise<LibraryItem[]> | null;
+  searchParams?: LibrarySearch;
+}) {
   const router = useRouter();
   const list = useResolved(entries);
   const [added, setAdded] = useState<LibraryItem[]>([]); // saved here, before the refreshed list has them
@@ -156,6 +168,11 @@ export function LibraryScreen({ entries }: { entries: Promise<LibraryItem[]> | n
       </SignedInTop>
 
       <main className="lib-main" inert={panelOpen}>
+        {searchParams && (
+          <Suspense fallback={null}>
+            <VerifiedNotice searchParams={searchParams} />
+          </Suspense>
+        )}
         <div className="lib-head">
           <h1 className="lib-h1">Library</h1>
           {count !== undefined && <p className="lib-count">{count} {count === 1 ? "title" : "titles"} · A–Z</p>}

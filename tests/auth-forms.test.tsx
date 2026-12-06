@@ -1,5 +1,7 @@
 // Sign-up and sign-in (AC2, AC3): the checks before sending, Better Auth's errors with their exact text, busy with
-// the label kept and the fields locked, the input kept on an error, focus moved to the fix, and success to /library.
+// the label kept and the fields locked, the input kept on an error, focus moved to the fix, and where success goes.
+// F3b: sign-up's 200 gives way to "Check your email" (AC1), its 400 codes land on their fields (AC3), its 503 says to
+// try later (AC13), and an unconfirmed sign-in (403) says to confirm first (AC4).
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -22,9 +24,11 @@ beforeEach(() => {
   router.push.mockReset();
 });
 
-// What Better Auth's client resolves with: an error carries the HTTP status.
-const refused = (status: number) => ({ data: null, error: { status, statusText: "", message: "Refused" } }) as never;
+// What Better Auth's client resolves with: an error carries the HTTP status and, from Better Auth, a code.
+const refused = (status: number, code?: string) =>
+  ({ data: null, error: { status, code, statusText: "", message: "Refused" } }) as never;
 const accepted = { data: { user: { id: "u1" } }, error: null } as never;
+const signedUp = { data: { status: true }, error: null } as never; // the same 200 for every valid email (AC1, AC2)
 
 const email = () => screen.getByRole("textbox", { name: "Email" }) as HTMLInputElement;
 const password = () => screen.getByLabelText("Password") as HTMLInputElement;
@@ -79,20 +83,39 @@ test("sign-up refuses a password under 8 characters before sending, and focuses 
   expect(up).not.toHaveBeenCalled();
 });
 
-test("sign-up with an email already in use says so with a Sign in link, keeps the input and focuses the error", async () => {
-  up.mockResolvedValue(refused(422));
+test.each([
+  ["INVALID_EMAIL", "email", "Enter an email like name@example.com"],
+  ["PASSWORD_TOO_SHORT", "password", "Use at least 8 characters"],
+  ["PASSWORD_TOO_LONG", "password", "Use at most 128 characters"],
+])("a 400 %s from the server shows on the %s field, keeps the input and focuses that field (AC3)", async (code, field, message) => {
+  up.mockResolvedValue(refused(400, code));
   render(<SignUpPage />);
-  const user = await fillIn("taken@example.com", "long enough");
+  const user = await fillIn("name@example.com", "long enough");
+
+  await user.click(button("Sign up"));
+  const input = field === "email" ? email() : password();
+  expect((await screen.findByRole("alert")).textContent).toBe(message);
+  expect(screen.getAllByRole("alert")).toHaveLength(1); // on the field, not in the form's box
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(description(input)).toBe(message);
+  expect(document.activeElement).toBe(input);
+  expect(email().value).toBe("name@example.com");
+  expect(password().value).toBe("long enough");
+  expect(screen.queryByText("Check your email")).toBeNull();
+  expect(router.replace).not.toHaveBeenCalled();
+});
+
+test("sign-up refused as unavailable (503) says to try later, keeps the input and focuses the message (AC13)", async () => {
+  up.mockResolvedValue(refused(503));
+  render(<SignUpPage />);
+  const user = await fillIn("name@example.com", "long enough");
 
   await user.click(button("Sign up"));
   const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain("An account with this email already exists.");
-  expect(within(alert).getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+  expect(alert.textContent).toBe("Sign-up is unavailable right now. Try again later.");
   expect(document.activeElement).toBe(alert);
-  expect(email().value).toBe("taken@example.com");
+  expect(email().value).toBe("name@example.com");
   expect(password().value).toBe("long enough");
-  expect(up).toHaveBeenCalledWith({ email: "taken@example.com", password: "long enough" });
-  expect(router.replace).not.toHaveBeenCalled();
 });
 
 test("sign-up refused as too many attempts (429) says to wait", async () => {
@@ -105,8 +128,9 @@ test("sign-up refused as too many attempts (429) says to wait", async () => {
   expect(email().value).toBe("name@example.com");
 });
 
-test("sign-up that fails any other way, or can't reach the server, says to check the connection", async () => {
-  up.mockResolvedValueOnce(refused(500)).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+test("sign-up that fails any other way (another 400 included), or can't reach the server, says to check the connection", async () => {
+  up.mockResolvedValueOnce(refused(500)).mockResolvedValueOnce(refused(400, "INVALID_PASSWORD"))
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"));
   render(<SignUpPage />);
   const user = await fillIn("name@example.com", "long enough");
   const message = "Couldn't sign you up. Check your connection and try again.";
@@ -114,7 +138,10 @@ test("sign-up that fails any other way, or can't reach the server, says to check
   await user.click(button("Sign up"));
   expect((await screen.findByRole("alert")).textContent).toBe(message);
   await user.click(button("Sign up"));
-  expect(up).toHaveBeenCalledTimes(2);
+  expect((await screen.findByRole("alert")).textContent).toBe(message);
+  expect(password().getAttribute("aria-invalid")).toBeNull();
+  await user.click(button("Sign up"));
+  expect(up).toHaveBeenCalledTimes(3);
   expect((await screen.findByRole("alert")).textContent).toBe(message);
   expect(email().value).toBe("name@example.com");
   expect(password().value).toBe("long enough");
@@ -157,15 +184,30 @@ test("the sign-up spinner waits 200 ms before showing, while the busy state is i
   expect(submit.textContent).toBe("Sign up");
 });
 
-test("a successful sign-up goes to the library", async () => {
-  up.mockResolvedValue(accepted);
+const checkEmail = (address: string) => `We've sent an email to ${address}. Open the link in it to finish signing up. ` +
+  "It works for 1 hour. Check your spam folder too.";
+
+test("a 200 sign-up gives way to Check your email naming the address as typed, trimmed, focused, and stays on the page (AC1)", async () => {
+  up.mockResolvedValue(signedUp);
   render(<SignUpPage />);
   const user = await fillIn("  new@example.com ", "long enough");
 
   await user.click(button("Sign up"));
   expect(up).toHaveBeenCalledWith({ email: "new@example.com", password: "long enough" });
-  expect(router.replace).toHaveBeenCalledWith("/library");
+  const head = await screen.findByRole("heading", { level: 2, name: "Check your email" });
+  const line = screen.getByText((_, element) => element?.tagName === "P" && element.textContent === checkEmail("new@example.com"));
+  expect(within(line).getByText("new@example.com").className).toContain("auth-done-email");
+  expect(head.closest("[tabindex='-1']")).toBe(document.activeElement); // focus moves to the panel
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Sign up" })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
+  // The page's heading and its way to sign in stay; nothing navigates (there's no session to open the library with).
+  expect(screen.getByRole("heading", { level: 1, name: "Sign up for MyTake" })).toBeTruthy();
+  const main = screen.getByRole("main");
+  expect(within(main).getByText(/Have an account\?/)).toBeTruthy();
+  expect(within(main).getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+  expect(router.replace).not.toHaveBeenCalled();
+  expect(router.push).not.toHaveBeenCalled();
 });
 
 // ---- Sign in ----
@@ -210,6 +252,21 @@ test("a wrong password and an unknown email get the same error, with the input k
   await user.click(button("Sign in"));
   expect((await screen.findByRole("alert")).textContent).toBe("Email or password is wrong");
   expect(into).toHaveBeenLastCalledWith({ email: "nobody@example.com", password: "wrong password" });
+  expect(router.replace).not.toHaveBeenCalled();
+});
+
+test("an unconfirmed account's sign-in (403) says to confirm first, naming the trimmed address the link went to (AC4)", async () => {
+  into.mockResolvedValue(refused(403, "EMAIL_NOT_VERIFIED"));
+  render(<SignInPage />);
+  const user = await fillIn("  New@Example.com ", "a password");
+
+  await user.click(button("Sign in"));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe("Confirm your email first. We've sent a new link to New@Example.com. It works for 1 hour.");
+  expect(document.activeElement).toBe(alert);
+  expect(email().value).toBe("New@Example.com"); // an email input trims its own value
+  expect(password().value).toBe("a password");
+  expect(into).toHaveBeenCalledWith({ email: "New@Example.com", password: "a password" });
   expect(router.replace).not.toHaveBeenCalled();
 });
 
