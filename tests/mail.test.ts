@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { isMailConfigured, sendPasswordChangedEmail, sendPasswordResetEmail } from "../lib/mail";
+import { isMailConfigured, sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail } from "../lib/mail";
 
 const { createTransport, sendMail } = vi.hoisted(() => ({
   createTransport: vi.fn(),
@@ -13,6 +13,7 @@ const recipient = "recipient@example.test";
 const appPassword = "unused fixture";
 const token = "fixture-reset-token";
 const link = `https://mytake.example.test/reset-password#token=${token}`;
+const confirmLink = "https://mytake.example.test/confirm-email#token=fixture-confirm-token";
 
 beforeEach(() => {
   vi.stubEnv("NODE_ENV", "production");
@@ -64,6 +65,38 @@ test("the password change notice gives the UTC time, sign-out status and reply i
     expect(part.toLowerCase()).toContain("we signed you out everywhere");
     expect(part.toLowerCase()).toContain("if this wasn't you, reset your password and reply to this email");
   }
+});
+
+test("the confirmation email has one fragment link in plain text and HTML, and no tracking", async () => {
+  await sendVerificationEmail(recipient, confirmLink);
+  expect(sendMail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    from: sender, to: recipient, subject: "Confirm your MyTake email",
+  }));
+  const [{ text, html }] = sendMail.mock.lastCall!;
+  for (const part of [text, html]) {
+    expect(part).toContain("This link works for 1 hour");
+    expect(part).toContain("If you didn't sign up for MyTake, you can ignore this email");
+    expect(part.split(confirmLink)).toHaveLength(2);
+    expect(part.match(/https?:\/\//g)).toHaveLength(1);
+  }
+  expect(html).toContain(`href="${confirmLink}"`);
+  expect(html).not.toMatch(/<(?:img|script|iframe)\b/i);
+
+  await sendVerificationEmail(recipient, `${confirmLink}&x="<tag>"`);
+  expect(sendMail.mock.lastCall![0].html).toContain(`href="${confirmLink}&amp;x=&quot;&lt;tag&gt;&quot;"`);
+});
+
+test("development prints the confirmation message and link without SMTP", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("GMAIL_USER", undefined);
+  vi.stubEnv("GMAIL_APP_PASSWORD", undefined);
+  const info = vi.spyOn(console, "info").mockImplementation(() => {});
+  await sendVerificationEmail(recipient, confirmLink);
+  const output = info.mock.calls.flat().join(" ");
+  expect(output).toContain("Confirm your MyTake email");
+  expect(output).toContain(confirmLink);
+  expect(output).not.toContain(recipient);
+  expect(createTransport).not.toHaveBeenCalled();
 });
 
 test("development prints the reset email and its link with no SMTP configuration", async () => {

@@ -11,6 +11,7 @@ import { createSignedInAccount } from "./helpers/session";
 
 const { headers } = vi.hoisted(() => ({ headers: vi.fn<() => Promise<Headers>>() }));
 vi.mock("server-only", () => ({}));
+vi.mock("next/server", () => ({ after: () => {} }));
 vi.mock("next/headers", () => ({ headers }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 vi.mock("../lib/tmdb", { spy: true });
@@ -57,7 +58,7 @@ afterAll(async () => {
 });
 
 async function signUp() {
-  const { id, cookie } = await createSignedInAccount(getAuth().handler, origin);
+  const { id, cookie } = await createSignedInAccount(getAuth().handler, origin, db);
   headers.mockResolvedValue(new Headers({ cookie }));
   return id;
 }
@@ -182,7 +183,7 @@ test("addEntry stops at three insert attempts if none yields a row or winner", a
   expect((result as Error).constructor).toBe(Error);
 }, 5000);
 
-test.each(["/list-sessions", "/delete-user/callback"])("the HTTP handler turns off %s", async (path) => {
+test.each(["/list-sessions", "/delete-user/callback", "/verify-email", "/send-verification-email"])("the HTTP handler turns off %s", async (path) => {
   await signUp();
   const response = await getAuth().handler(new Request(`${origin}/api/auth${path}`, {
     headers: await headers(),
@@ -198,7 +199,7 @@ test.each(["/callback/fixture-provider", "/reset-password/fixture-token"])(
   },
 );
 
-test.each(["/change-password", "/change-email", "/update-user"])(
+test.each(["/change-password", "/change-email", "/update-user", "/verify-email", "/send-verification-email"])(
   "the HTTP handler leaves POST %s disabled for signed-in users",
   async (path) => {
     await signUp();

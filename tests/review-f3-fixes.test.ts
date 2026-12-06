@@ -16,7 +16,9 @@ const { after } = vi.hoisted(() => {
 vi.mock("server-only", () => ({}));
 vi.mock("next/server", () => ({ after }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
-vi.mock("../lib/mail", () => ({ isMailConfigured: () => true, sendPasswordResetEmail: vi.fn() }));
+vi.mock("../lib/mail", () => ({
+  isMailConfigured: () => true, sendPasswordResetEmail: vi.fn(), sendVerificationEmail: vi.fn(),
+}));
 
 const origin = "http://127.0.0.1:3000";
 const password = "fixture current password";
@@ -53,11 +55,13 @@ function send(path: string, body?: object, cookie?: string) {
   return body ? POST(request) : GET(request);
 }
 
-function signUp() {
-  return createSignedInAccount(POST, origin, {
+async function signUp() {
+  const account = await createSignedInAccount(POST, origin, db, {
     password,
     headers: { "x-forwarded-for": `192.0.2.${++address}` },
   });
+  after.mockClear();
+  return account;
 }
 
 function captureConsole() {

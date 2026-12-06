@@ -10,6 +10,7 @@ import { createSignedInAccount } from "./helpers/session";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
+vi.mock("next/server", () => ({ after: () => {} }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 vi.mock("../lib/tmdb", { spy: true });
 
@@ -39,7 +40,7 @@ afterAll(async () => {
 });
 
 async function signUp() {
-  const { cookie } = await createSignedInAccount(POST, origin);
+  const { cookie } = await createSignedInAccount(POST, origin, db);
   return new Headers({ cookie });
 }
 

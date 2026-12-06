@@ -11,6 +11,7 @@ import nextConfig from "../next.config";
 import { createSignedInAccount } from "./helpers/session";
 
 vi.mock("server-only", () => ({}));
+vi.mock("next/server", async (original) => ({ ...await original<typeof import("next/server")>(), after: () => {} }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 
 const origin = "http://localhost:3000";
@@ -59,7 +60,7 @@ test.each(publicPages)("passes signed-out %s through without a session lookup", 
 });
 
 test.each(publicPages)("redirects %s to the library with a valid session", async (path) => {
-  const { cookie } = await createSignedInAccount(POST, origin);
+  const { cookie } = await createSignedInAccount(POST, origin, db);
   const response = await requestPage(path, cookie);
   expect(response.status).toBe(307);
   expect(response.headers.get("location")).toBe(`${origin}/library`);
@@ -71,7 +72,7 @@ test("passes sign-in through with an invalid cookie", async () => {
 });
 
 test("passes sign-in through with an expired session", async () => {
-  const { cookie } = await createSignedInAccount(POST, origin);
+  const { cookie } = await createSignedInAccount(POST, origin, db);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.now() + 8 * 24 * 60 * 60 * 1000);
 

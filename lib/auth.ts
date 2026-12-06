@@ -2,12 +2,13 @@ import "server-only";
 
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthEndpoint, requestPasswordReset } from "better-auth/api";
+import { APIError, createAuthEndpoint, requestPasswordReset, verifyEmail } from "better-auth/api";
 import { eq } from "drizzle-orm";
 import { after } from "next/server";
+import { z } from "zod";
 import { getDb } from "./db";
 import * as schema from "./db/schema";
-import { sendPasswordChangedEmail, sendPasswordResetEmail } from "./mail";
+import { sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail } from "./mail";
 import { countAccountOperation } from "./rate-limit";
 
 const RESET_WINDOW_SECONDS = 3_600;
@@ -20,6 +21,7 @@ function errorCode(error: unknown) {
 
 function logAuth(level: "debug" | "info" | "warn" | "error", message: unknown, ...args: unknown[]) {
   const safeMessage = (typeof message === "string" ? message : "")
+    .replace(/^Sign-up attempt for existing email: [\s\S]+$/, "Sign-up attempt for existing email")
     .replace(/^(Invalid (?:origin|callbackURL|redirectURL|errorCallbackURL|newUserCallbackURL): )[\s\S]+$/, "$1[url]")
     .replace(/(?:\b[a-z][a-z\d+.-]*:|\/\/)\S+/gi, "[url]");
   const errors = [message, ...args].filter((arg) => arg instanceof Error).map((error) => {
@@ -43,6 +45,7 @@ export function createAuth(schedule: Scheduler = after) {
     database: drizzleAdapter(getDb(), { provider: "pg", schema, transaction: true }),
     emailAndPassword: {
       enabled: true,
+      requireEmailVerification: true,
       resetPasswordTokenExpiresIn: RESET_WINDOW_SECONDS,
       revokeSessionsOnPasswordReset: true,
       async sendResetPassword({ user, token }) {
@@ -52,12 +55,30 @@ export function createAuth(schedule: Scheduler = after) {
       },
       async onPasswordReset({ user }) {
         const changedAt = new Date();
+        if (!user.emailVerified) {
+          try {
+            await getDb().update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, user.id));
+          } catch {
+            console.error("MyTake password reset email verification failed");
+          }
+        }
         try {
           await getDb().delete(schema.verification).where(eq(schema.verification.value, user.id));
         } catch {
           console.error("MyTake password reset verification cleanup failed");
         }
         schedule(() => sendPasswordChangedEmail(user.email, changedAt));
+      },
+    },
+    emailVerification: {
+      sendOnSignUp: true,
+      sendOnSignIn: true,
+      autoSignInAfterVerification: true,
+      expiresIn: 3_600,
+      async sendVerificationEmail({ user, token }) {
+        const url = new URL("/confirm-email", baseURL);
+        url.hash = new URLSearchParams({ token }).toString();
+        schedule(() => sendVerificationEmail(user.email, url.href));
       },
     },
     user: {
@@ -140,6 +161,29 @@ export function createAuth(schedule: Scheduler = after) {
           return ctx.json({
             status: true,
             message: "If this email exists in our system, check your email for the reset link",
+          });
+        }),
+      },
+    }, {
+      id: "confirm-email",
+      endpoints: {
+        confirmEmail: createAuthEndpoint("/confirm-email", {
+          method: "POST",
+          body: z.object({ token: z.string().min(1) }),
+        }, async (ctx) => {
+          const { headers } = await verifyEmail({
+            query: { token: ctx.body.token },
+            context: ctx.context,
+            request: ctx.request,
+            headers: ctx.headers,
+            returnHeaders: true,
+          });
+          const cookies = headers.getSetCookie();
+          const sessionCookie = ctx.context.authCookies.sessionToken.name;
+          for (const cookie of cookies) ctx.responseHeaders.append("set-cookie", cookie);
+          // Better Auth returns the same JSON for new and previously confirmed emails.
+          return ctx.json({
+            status: cookies.some((cookie) => cookie.startsWith(`${sessionCookie}=`)) ? "confirmed" : "already-confirmed",
           });
         }),
       },

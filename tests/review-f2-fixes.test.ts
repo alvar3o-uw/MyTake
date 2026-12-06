@@ -15,6 +15,7 @@ import { createSignedInAccount } from "./helpers/session";
 vi.hoisted(() => vi.stubEnv("NODE_ENV", "production"));
 vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
+vi.mock("next/server", () => ({ after: () => {} }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 vi.mock("../lib/tmdb", { spy: true });
 
@@ -28,6 +29,8 @@ describe("auth and search with Postgres", () => {
     vi.stubEnv("BETTER_AUTH_URL", origin);
     vi.stubEnv("BETTER_AUTH_SECRET", randomBytes(32).toString("hex"));
     vi.stubEnv("BETTER_AUTH_TELEMETRY", "false");
+    vi.stubEnv("GMAIL_USER", "mailer@example.test");
+    vi.stubEnv("GMAIL_APP_PASSWORD", "unused fixture");
     await migrate(db, { migrationsFolder: "drizzle" });
   });
 
@@ -57,7 +60,7 @@ describe("auth and search with Postgres", () => {
     requestHeaders = signedOut.headers;
     expect((await search(signedOut)).status).toBe(401);
 
-    const { cookie } = await createSignedInAccount(authRoute.POST, origin, {
+    const { cookie } = await createSignedInAccount(authRoute.POST, origin, db, {
       email: "search@example.test",
       headers: { "x-forwarded-for": "192.0.2.11" },
     });

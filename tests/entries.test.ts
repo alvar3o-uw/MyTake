@@ -12,6 +12,7 @@ const { revalidatePath } = vi.hoisted(() => ({ revalidatePath: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ cacheLife: vi.fn(), revalidatePath }));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
+vi.mock("next/server", () => ({ after: () => {} }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 
 const origin = "http://127.0.0.1:3000";
@@ -86,7 +87,7 @@ afterAll(async () => {
 });
 
 async function signUp() {
-  const { id, cookie } = await createSignedInAccount(POST, origin);
+  const { id, cookie } = await createSignedInAccount(POST, origin, db);
   requestHeaders = new Headers({ cookie });
   return { userId: id, headers: requestHeaders };
 }

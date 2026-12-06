@@ -3,12 +3,13 @@ import { PGlite } from "@electric-sql/pglite";
 import { Pool } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
-import { afterAll, afterEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 
 vi.hoisted(() => {
   vi.stubEnv("NODE_ENV", "production");
 });
 vi.mock("server-only", () => ({}));
+vi.mock("next/server", () => ({ after: () => {} }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 
 const origin = "https://mytake.example.test";
@@ -16,6 +17,10 @@ const runtimeUrl = "postgresql://localhost/mytake";
 const migrationUrl = "postgresql://localhost/mytake_migrations";
 const pg = new PGlite();
 const db = drizzle(pg);
+
+beforeAll(async () => {
+  await migrate(db, { migrationsFolder: "drizzle" });
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -44,7 +49,8 @@ test("sign-in limits follow x-forwarded-for across auth instances sharing a data
   vi.stubEnv("BETTER_AUTH_URL", origin);
   vi.stubEnv("BETTER_AUTH_SECRET", randomBytes(32).toString("hex"));
   vi.stubEnv("BETTER_AUTH_TELEMETRY", "false");
-  await migrate(db, { migrationsFolder: "drizzle" });
+  vi.stubEnv("GMAIL_USER", "mailer@example.test");
+  vi.stubEnv("GMAIL_APP_PASSWORD", "unused fixture");
   vi.useFakeTimers({ toFake: ["Date"] });
 
   const login = { email: `${randomUUID()}@example.test`, password: "sample8!" };
@@ -52,6 +58,7 @@ test("sign-in limits follow x-forwarded-for across auth instances sharing a data
   const signUp = await loadAuthRoute();
   const created = await signUp.POST(authRequest("/sign-up/email", address, { ...login, name: "Test User" }));
   expect(created.status).toBe(200);
+  await pg.query('UPDATE "user" SET email_verified = true WHERE email = $1', [login.email]);
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const instance = await loadAuthRoute();
@@ -66,6 +73,33 @@ test("sign-in limits follow x-forwarded-for across auth instances sharing a data
   // The database must hold the shared count even if the runner caches Better Auth across imports.
   await expect(pg.query('SELECT count FROM "rate_limit" WHERE count = 3'))
     .resolves.toMatchObject({ rows: [{ count: 3 }] });
+});
+
+test.each(["GMAIL_USER", "GMAIL_APP_PASSWORD"])("sign-up fails closed without mail settings (%s)", async (missing) => {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("BETTER_AUTH_URL", origin);
+  vi.stubEnv("BETTER_AUTH_SECRET", undefined);
+  vi.stubEnv("BETTER_AUTH_TELEMETRY", "false");
+  vi.stubEnv("GMAIL_USER", "mailer@example.test");
+  vi.stubEnv("GMAIL_APP_PASSWORD", "unused fixture");
+  const configured = process.env[missing];
+  vi.stubEnv(missing, undefined);
+
+  const login = { email: `${randomUUID()}@example.test`, password: "sample8!" };
+  const signup = () => authRequest("/sign-up/email", "192.0.2.12", { ...login, name: "Test User" });
+  const route = await loadAuthRoute();
+  expect((await route.POST(signup())).status).toBe(503);
+
+  vi.stubEnv("BETTER_AUTH_SECRET", randomBytes(32).toString("hex"));
+  vi.stubEnv(missing, configured);
+  expect((await route.POST(signup())).status).toBe(200);
+  await pg.query('UPDATE "user" SET email_verified = true WHERE email = $1', [login.email]);
+  vi.stubEnv(missing, undefined);
+  const signedIn = await route.POST(authRequest("/sign-in/email", "192.0.2.12", login));
+  expect(signedIn.status).toBe(200);
+  expect(signedIn.headers.getSetCookie()).toEqual(expect.arrayContaining([
+    expect.stringMatching(/^__Secure-better-auth\.session_token=/),
+  ]));
 });
 
 test.each([

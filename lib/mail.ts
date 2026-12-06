@@ -20,7 +20,7 @@ async function sendMail(message: { to: string; subject: string; text: string; ht
     if (process.env.NODE_ENV === "production") {
       console.error("MyTake mail is unavailable");
     } else {
-      console.info(`MyTake mail to ${message.to}\n${message.subject}\n\n${message.text}`);
+      console.info(`MyTake mail\n${message.subject}\n\n${message.text}`);
     }
     return;
   }
@@ -41,15 +41,30 @@ async function sendMail(message: { to: string; subject: string; text: string; ht
   }
 }
 
-export function sendPasswordResetEmail(to: string, url: string) {
+function sendAccountLink(to: string, url: string, { subject, label, ignore }: { subject: string; label: string; ignore: string }) {
   const expiry = "This link works for 1 hour";
-  const ignore = "If you didn't ask for this, you can ignore this email";
   const href = url.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   return sendMail({
     to,
+    subject,
+    text: `${label}:\n${url}\n\n${expiry}.\n${ignore}.`,
+    html: `<p><a href="${href}">${label}</a></p><p>${expiry}.</p><p>${ignore}.</p>`,
+  });
+}
+
+export function sendPasswordResetEmail(to: string, url: string) {
+  return sendAccountLink(to, url, {
     subject: "Reset your MyTake password",
-    text: `Reset your password:\n${url}\n\n${expiry}.\n${ignore}.`,
-    html: `<p><a href="${href}">Reset your password</a></p><p>${expiry}.</p><p>${ignore}.</p>`,
+    label: "Reset your password",
+    ignore: "If you didn't ask for this, you can ignore this email",
+  });
+}
+
+export function sendVerificationEmail(to: string, url: string) {
+  return sendAccountLink(to, url, {
+    subject: "Confirm your MyTake email",
+    label: "Confirm your email",
+    ignore: "If you didn't sign up for MyTake, you can ignore this email",
   });
 }
 

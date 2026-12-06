@@ -4,13 +4,13 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   async headers() {
-    return [{
-      source: "/reset-password",
+    return ["/reset-password", "/confirm-email"].map((source) => ({
+      source,
       headers: [
         { key: "Referrer-Policy", value: "no-referrer" },
         { key: "Cache-Control", value: "no-store" },
       ],
-    }];
+    }));
   },
   turbopack: {
     rules: {

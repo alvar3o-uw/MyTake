@@ -78,11 +78,14 @@ function sessionCookie(response: Response) {
   return cookie.split(";", 1)[0];
 }
 
-function signUp() {
-  return createSignedInAccount(POST, origin, {
+async function signUp() {
+  const account = await createSignedInAccount(POST, origin, db, {
     password,
     headers: { "x-forwarded-for": `192.0.2.${++address}` },
   });
+  await drainAfter();
+  sendMail.mockClear();
+  return account;
 }
 
 const requestReset = (email: string, ip?: string) => send("/request-password-reset", { email }, undefined, ip);
