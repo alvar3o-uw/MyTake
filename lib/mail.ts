@@ -14,13 +14,13 @@ export function isMailConfigured() {
   return mailConfig() !== null;
 }
 
-async function sendMail(message: { to: string; subject: string; text: string; html: string }, { logBody = true } = {}) {
+async function sendMail(message: { to: string; subject: string; text: string; html: string }) {
   const auth = mailConfig();
   if (!auth) {
     if (process.env.NODE_ENV === "production") {
       console.error("MyTake mail is unavailable");
     } else if (process.env.NODE_ENV === "development") {
-      console.info(logBody ? `MyTake mail\n${message.subject}\n\n${message.text}` : `MyTake mail\n${message.subject}`);
+      console.info(`MyTake mail\n${message.subject}\n\n${message.text}`);
     }
     return;
   }
@@ -46,8 +46,8 @@ function emailLink(url: string, label: string) {
   return `<a href="${href}">${label}</a>`;
 }
 
-function sendAccountLink(to: string, url: string, { subject, label, ignore, logBody }: {
-  subject: string; label: string; ignore: string; logBody?: boolean;
+function sendAccountLink(to: string, url: string, { subject, label, ignore }: {
+  subject: string; label: string; ignore: string;
 }) {
   const expiry = "This link works for 1 hour";
   return sendMail({
@@ -55,7 +55,7 @@ function sendAccountLink(to: string, url: string, { subject, label, ignore, logB
     subject,
     text: `${label}:\n${url}\n\n${expiry}.\n${ignore}.`,
     html: `<p>${emailLink(url, label)}</p><p>${expiry}.</p><p>${ignore}.</p>`,
-  }, { logBody });
+  });
 }
 
 export function sendPasswordResetEmail(to: string, url: string) {
@@ -71,7 +71,6 @@ export function sendVerificationEmail(to: string, url: string) {
     subject: "Confirm your MyTake email",
     label: "Confirm your email",
     ignore: "If you didn't sign up for MyTake, you can ignore this email",
-    logBody: false,
   });
 }
 
@@ -84,7 +83,7 @@ export function sendAccountExistsEmail(to: string, signInUrl: string, forgotPass
     subject: "You already have a MyTake account",
     text: `${signIn}:\n${signInUrl}\n\n${reset}:\n${forgotPasswordUrl}\n\n${ignore}`,
     html: `<p>${emailLink(signInUrl, signIn)}</p><p>${emailLink(forgotPasswordUrl, reset)}</p><p>${ignore}</p>`,
-  }, { logBody: false });
+  });
 }
 
 export function sendPasswordChangedEmail(to: string, changedAt: Date) {

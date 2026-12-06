@@ -16,6 +16,8 @@ const appPassword = "unused fixture";
 const token = "fixture-reset-token";
 const link = `https://mytake.example.test/reset-password#token=${token}`;
 const confirmLink = "https://mytake.example.test/confirm-email#token=fixture-confirm-token";
+const signInUrl = "https://mytake.example.test/sign-in";
+const forgotPasswordUrl = "https://mytake.example.test/forgot-password";
 
 beforeEach(() => {
   vi.stubEnv("NODE_ENV", "production");
@@ -89,8 +91,6 @@ test("the confirmation email has one fragment link in plain text and HTML, and n
 });
 
 test("the existing-account email has two links in both parts and no tracking", async () => {
-  const signInUrl = "https://mytake.example.test/sign-in";
-  const forgotPasswordUrl = "https://mytake.example.test/forgot-password";
   await sendAccountExistsEmail(recipient, signInUrl, forgotPasswordUrl);
   expect(sendMail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     from: sender, to: recipient, subject: "You already have a MyTake account",
@@ -107,16 +107,26 @@ test("the existing-account email has two links in both parts and no tracking", a
   expect(html).not.toMatch(/<(?:img|script|iframe)\b/i);
 });
 
-test("development logs the confirmation subject without exposing the link", async () => {
+test.each([
+  {
+    subject: "Confirm your MyTake email",
+    links: [confirmLink],
+    send: () => sendVerificationEmail(recipient, confirmLink),
+  },
+  {
+    subject: "You already have a MyTake account",
+    links: [signInUrl, forgotPasswordUrl],
+    send: () => sendAccountExistsEmail(recipient, signInUrl, forgotPasswordUrl),
+  },
+])("development prints $subject and its links without the recipient", async ({ subject, links, send }) => {
   vi.stubEnv("NODE_ENV", "development");
   vi.stubEnv("GMAIL_USER", undefined);
   vi.stubEnv("GMAIL_APP_PASSWORD", undefined);
   const info = vi.spyOn(console, "info").mockImplementation(() => {});
-  await sendVerificationEmail(recipient, confirmLink);
+  await send();
   const output = info.mock.calls.flat().join(" ");
-  expect(output).toContain("Confirm your MyTake email");
-  expect(output).not.toContain(confirmLink);
-  expect(output).not.toContain("fixture-confirm-token");
+  expect(output).toContain(subject);
+  for (const url of links) expect(output).toContain(url);
   expect(output).not.toContain(recipient);
   expect(createTransport).not.toHaveBeenCalled();
 });
