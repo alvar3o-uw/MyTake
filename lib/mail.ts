@@ -1,8 +1,14 @@
 import "server-only";
 
+import { lt, sql } from "drizzle-orm";
 import nodemailer from "nodemailer";
+import { getDb } from "./db";
+import { mailSend } from "./db/schema";
 
 const SMTP_TIMEOUT_MS = 10_000;
+const DAILY_MAIL_CAP = 450;
+const MAIL_CAP_WINDOW_MS = 24 * 60 * 60 * 1000;
+const MAIL_CAP_LOCK = 0x4d41494c;
 
 function mailConfig() {
   const user = process.env.GMAIL_USER?.trim();
@@ -14,6 +20,19 @@ export function isMailConfigured() {
   return mailConfig() !== null;
 }
 
+async function reserveMailSlot() {
+  return getDb().transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${MAIL_CAP_LOCK}::bigint)`);
+    const sentAt = Date.now();
+    await tx.delete(mailSend).where(lt(mailSend.sentAt, sentAt - MAIL_CAP_WINDOW_MS));
+    const count = await tx.$count(mailSend);
+    if (count >= DAILY_MAIL_CAP) return false;
+
+    await tx.insert(mailSend).values({ sentAt });
+    return true;
+  }, { isolationLevel: "read committed" });
+}
+
 async function sendMail(message: { to: string; subject: string; text: string; html: string }) {
   const auth = mailConfig();
   if (!auth) {
@@ -22,6 +41,16 @@ async function sendMail(message: { to: string; subject: string; text: string; ht
     } else if (process.env.NODE_ENV === "development") {
       console.info(`MyTake mail\n${message.subject}\n\n${message.text}`);
     }
+    return;
+  }
+
+  try {
+    if (!(await reserveMailSlot())) {
+      console.error("MyTake daily mail cap reached");
+      return;
+    }
+  } catch {
+    console.error("MyTake mail cap check failed");
     return;
   }
 

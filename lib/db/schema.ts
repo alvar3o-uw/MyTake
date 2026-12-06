@@ -91,6 +91,15 @@ export const searchRateLimit = pgTable(
   (table) => [primaryKey({ columns: [table.userId, table.operation] })],
 );
 
+export const mailSend = pgTable(
+  "mail_send",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    sentAt: bigint("sent_at", { mode: "number" }).notNull(),
+  },
+  (table) => [index("mail_send_sent_at_idx").on(table.sentAt)],
+);
+
 export const entries = pgTable(
   "entries",
   {

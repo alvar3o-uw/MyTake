@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
   isMailConfigured, sendAccountExistsEmail, sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail,
 } from "../lib/mail";
@@ -8,8 +11,11 @@ const { createTransport, sendMail } = vi.hoisted(() => ({
   sendMail: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
+vi.mock("../lib/db", () => ({ getDb: () => db }));
 vi.mock("nodemailer", () => ({ default: { createTransport } }));
 
+const pg = new PGlite();
+const db = drizzle(pg);
 const sender = "mailer@example.test";
 const recipient = "recipient@example.test";
 const appPassword = "unused fixture";
@@ -18,6 +24,10 @@ const link = `https://mytake.example.test/reset-password#token=${token}`;
 const confirmLink = "https://mytake.example.test/confirm-email#token=fixture-confirm-token";
 const signInUrl = "https://mytake.example.test/sign-in";
 const forgotPasswordUrl = "https://mytake.example.test/forgot-password";
+
+beforeAll(async () => {
+  await migrate(db, { migrationsFolder: "drizzle" });
+});
 
 beforeEach(() => {
   vi.stubEnv("NODE_ENV", "production");
@@ -30,6 +40,10 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+afterAll(async () => {
+  await pg.close();
 });
 
 test("Gmail SMTP uses implicit TLS, a bounded connection, and both plain and HTML reset messages with only the fragment link", async () => {
