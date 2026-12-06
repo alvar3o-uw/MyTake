@@ -1,3 +1,5 @@
+import "./helpers/no-smtp";
+import { drainAfter, tasks } from "./helpers/after";
 import { randomBytes, randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { Pool } from "@neondatabase/serverless";
@@ -9,7 +11,6 @@ vi.hoisted(() => {
   vi.stubEnv("NODE_ENV", "production");
 });
 vi.mock("server-only", () => ({}));
-vi.mock("next/server", () => ({ after: () => {} }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 
 const origin = "https://mytake.example.test";
@@ -58,6 +59,7 @@ test("sign-in limits follow x-forwarded-for across auth instances sharing a data
   const signUp = await loadAuthRoute();
   const created = await signUp.POST(authRequest("/sign-up/email", address, { ...login, name: "Test User" }));
   expect(created.status).toBe(200);
+  await drainAfter();
   await pg.query('UPDATE "user" SET email_verified = true WHERE email = $1', [login.email]);
 
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -73,6 +75,39 @@ test("sign-in limits follow x-forwarded-for across auth instances sharing a data
   // The database must hold the shared count even if the runner caches Better Auth across imports.
   await expect(pg.query('SELECT count FROM "rate_limit" WHERE count = 3'))
     .resolves.toMatchObject({ rows: [{ count: 3 }] });
+});
+
+test("sign-up allows 10 per hour per IP", async () => {
+  vi.stubEnv("BETTER_AUTH_URL", origin);
+  vi.stubEnv("BETTER_AUTH_SECRET", randomBytes(32).toString("hex"));
+  vi.stubEnv("BETTER_AUTH_TELEMETRY", "false");
+  vi.stubEnv("GMAIL_USER", "mailer@example.test");
+  vi.stubEnv("GMAIL_APP_PASSWORD", "unused fixture");
+  vi.useFakeTimers({ toFake: ["Date"] });
+
+  const existing = `${randomUUID()}@example.test`;
+  const name = "Test User";
+  const address = "192.0.2.13";
+  await pg.query('INSERT INTO "user" (id, name, email, email_verified) VALUES ($1, $2, $3, true)',
+    [randomUUID(), name, existing]);
+  const route = await loadAuthRoute();
+  const signUp = (ip: string, email: string) =>
+    route.POST(authRequest("/sign-up/email", ip, { email, password: "sample8!", name }));
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const email = attempt % 2 ? existing : `${randomUUID()}@example.test`;
+    expect((await signUp(address, email)).status).toBe(200);
+    vi.setSystemTime(Date.now() + 60_000);
+  }
+
+  const scheduled = tasks.length;
+  const blocked = await signUp(address, existing);
+  expect(blocked.status).toBe(429);
+  expect(blocked.headers.get("x-retry-after")).toBe("3540");
+  expect(tasks).toHaveLength(scheduled);
+  expect(scheduled).toBe(10);
+  expect((await signUp("192.0.2.14", existing)).status).toBe(200);
+  expect(tasks).toHaveLength(11);
 });
 
 test.each(["GMAIL_USER", "GMAIL_APP_PASSWORD"])("sign-up fails closed without mail settings (%s)", async (missing) => {
@@ -93,6 +128,7 @@ test.each(["GMAIL_USER", "GMAIL_APP_PASSWORD"])("sign-up fails closed without ma
   vi.stubEnv("BETTER_AUTH_SECRET", randomBytes(32).toString("hex"));
   vi.stubEnv(missing, configured);
   expect((await route.POST(signup())).status).toBe(200);
+  await drainAfter();
   await pg.query('UPDATE "user" SET email_verified = true WHERE email = $1', [login.email]);
   vi.stubEnv(missing, undefined);
   const signedIn = await route.POST(authRequest("/sign-in/email", "192.0.2.12", login));

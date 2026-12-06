@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { createRequire } from "node:module";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { neon } from "@neondatabase/serverless";
 import { eq } from "drizzle-orm";
@@ -43,7 +44,6 @@ try {
   failure = "DATABASE_URL must point to the dev database for both seed modes";
   if (!DATABASE_URL) throw new Error();
   const { user, entries } = createRequire(import.meta.url)("../lib/db/schema.ts");
-  const db = drizzle(neon(DATABASE_URL));
   let sample = [];
   if (values.seed === "sample") {
     failure = "Could not read the sample library";
@@ -61,8 +61,14 @@ try {
   }
 
   failure = "Could not confirm the test account in the dev database";
-  const confirmed = await db.update(user).set({ emailVerified: true }).where(eq(user.email, email)).returning({ id: user.id });
-  if (confirmed.length !== 1) throw new Error();
+  const signal = AbortSignal.timeout(10_000);
+  const confirmDb = drizzle(neon(DATABASE_URL, { fetchOptions: { signal } }));
+  while (true) {
+    const [confirmed] = await confirmDb.update(user).set({ emailVerified: true })
+      .where(eq(user.email, email)).returning({ id: user.id });
+    if (confirmed) break;
+    await delay(100, undefined, { signal });
+  }
 
   failure = "Could not sign in through the app";
   const signin = await postAuth("sign-in/email", { email, password });
@@ -79,6 +85,7 @@ try {
 
   if (sample.length) {
     failure = "Could not insert the sample library";
+    const db = drizzle(neon(DATABASE_URL));
     await db.insert(entries).values(sample.map((entry) => ({ ...entry, userId })));
   }
 

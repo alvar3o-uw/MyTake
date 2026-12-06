@@ -1,17 +1,18 @@
 import "server-only";
 
-import { betterAuth } from "better-auth";
+import { BASE_ERROR_CODES, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthEndpoint, requestPasswordReset, verifyEmail } from "better-auth/api";
+import { APIError, createAuthEndpoint, requestPasswordReset, signUpEmail, verifyEmail } from "better-auth/api";
 import { eq } from "drizzle-orm";
 import { after } from "next/server";
 import { z } from "zod";
 import { getDb } from "./db";
 import * as schema from "./db/schema";
-import { sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail } from "./mail";
+import { sendAccountExistsEmail, sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail } from "./mail";
 import { countAccountOperation } from "./rate-limit";
 
 const RESET_WINDOW_SECONDS = 3_600;
+const signUp = signUpEmail();
 type Scheduler = (task: () => Promise<void>) => void;
 
 function errorCode(error: unknown) {
@@ -35,6 +36,19 @@ export function createAuth(schedule: Scheduler = after) {
   const { BETTER_AUTH_URL: baseURL, BETTER_AUTH_SECRET: secret } = process.env;
   if (!baseURL || !secret) throw new Error("BETTER_AUTH_URL and BETTER_AUTH_SECRET are required");
 
+  function scheduleAccountEmail(userId: string, send: () => Promise<void>) {
+    schedule(async () => {
+      let count: number;
+      try {
+        ({ count } = await countAccountOperation(userId, "confirm-email", 3_600_000));
+      } catch {
+        console.error("MyTake account email rate limit failed");
+        return;
+      }
+      if (count <= 3) await send();
+    });
+  }
+
   const auth = betterAuth({
     baseURL,
     secret,
@@ -46,6 +60,11 @@ export function createAuth(schedule: Scheduler = after) {
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: true,
+      async onExistingUserSignUp({ user }) {
+        scheduleAccountEmail(user.id, () => sendAccountExistsEmail(
+          user.email, new URL("/sign-in", baseURL).href, new URL("/forgot-password", baseURL).href,
+        ));
+      },
       resetPasswordTokenExpiresIn: RESET_WINDOW_SECONDS,
       revokeSessionsOnPasswordReset: true,
       async sendResetPassword({ user, token }) {
@@ -76,9 +95,11 @@ export function createAuth(schedule: Scheduler = after) {
       autoSignInAfterVerification: true,
       expiresIn: 3_600,
       async sendVerificationEmail({ user, token }) {
-        const url = new URL("/confirm-email", baseURL);
-        url.hash = new URLSearchParams({ token }).toString();
-        schedule(() => sendVerificationEmail(user.email, url.href));
+        scheduleAccountEmail(user.id, () => {
+          const url = new URL("/confirm-email", baseURL);
+          url.hash = new URLSearchParams({ token }).toString();
+          return sendVerificationEmail(user.email, url.href);
+        });
       },
     },
     user: {
@@ -105,6 +126,7 @@ export function createAuth(schedule: Scheduler = after) {
     rateLimit: {
       storage: "database",
       customRules: {
+        "/sign-up/email": { window: 3600, max: 10 },
         "/request-password-reset": { window: 60, max: 10 },
         "/delete-user": { window: 60, max: 5 },
       },
@@ -143,6 +165,35 @@ export function createAuth(schedule: Scheduler = after) {
         if (path.startsWith(`${basePath}/callback/`) || path.startsWith(`${basePath}/reset-password/`)) {
           return { response: new Response("Not Found", { status: 404 }) };
         }
+      },
+    }, {
+      id: "defer-email-sign-up",
+      endpoints: {
+        signUpEmail: createAuthEndpoint(signUp.path, {
+          ...signUp.options,
+          onValidationError({ issues }) {
+            // The body schema rejects these fields before the handler runs.
+            if (issues.some(({ path }) => path?.[0] === "email")) {
+              throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.INVALID_EMAIL);
+            }
+            if (issues.some(({ path }) => path?.[0] === "password")) {
+              throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.INVALID_PASSWORD);
+            }
+          },
+        }, async ({ body, context, json }) => {
+          const { minPasswordLength, maxPasswordLength } = context.password.config;
+          if (body.password.length < minPasswordLength) throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.PASSWORD_TOO_SHORT);
+          if (body.password.length > maxPasswordLength) throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.PASSWORD_TOO_LONG);
+
+          schedule(async () => {
+            try {
+              await signUp({ body, context });
+            } catch (error) {
+              context.logger.error("MyTake sign-up failed", error);
+            }
+          });
+          return json({ status: true });
+        }),
       },
     }, {
       id: "defer-password-reset-request",

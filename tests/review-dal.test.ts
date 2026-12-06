@@ -1,3 +1,5 @@
+import "./helpers/no-smtp";
+import { createSignedInAccount } from "./helpers/session";
 import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -7,11 +9,9 @@ import { getAuth } from "../lib/auth";
 import { addEntry, listEntries, listSampleEntries, verifySession } from "../lib/dal";
 import { entries } from "../lib/db/schema";
 import { checkTitle, getTitleDetails, type CatalogTitle } from "../lib/tmdb";
-import { createSignedInAccount } from "./helpers/session";
 
 const { headers } = vi.hoisted(() => ({ headers: vi.fn<() => Promise<Headers>>() }));
 vi.mock("server-only", () => ({}));
-vi.mock("next/server", () => ({ after: () => {} }));
 vi.mock("next/headers", () => ({ headers }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 vi.mock("../lib/tmdb", { spy: true });

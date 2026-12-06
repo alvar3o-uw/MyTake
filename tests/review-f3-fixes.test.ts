@@ -1,3 +1,4 @@
+import { after, drainAfter } from "./helpers/after";
 import { randomBytes, randomUUID } from "node:crypto";
 import { format } from "node:util";
 import { PGlite } from "@electric-sql/pglite";
@@ -8,13 +9,11 @@ import { GET, POST } from "../app/api/auth/[...all]/route";
 import { entries, searchRateLimit, verification } from "../lib/db/schema";
 import { createSignedInAccount } from "./helpers/session";
 
-const { after } = vi.hoisted(() => {
+vi.hoisted(() => {
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("TEST", "false");
-  return { after: vi.fn<(task: () => Promise<void>) => void>() };
 });
 vi.mock("server-only", () => ({}));
-vi.mock("next/server", () => ({ after }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 vi.mock("../lib/mail", () => ({
   isMailConfigured: () => true, sendPasswordResetEmail: vi.fn(), sendVerificationEmail: vi.fn(),
@@ -34,7 +33,6 @@ beforeAll(async () => {
 });
 
 afterEach(() => {
-  after.mockClear();
   vi.restoreAllMocks();
 });
 
@@ -88,7 +86,7 @@ test.each([
     } else {
       expect((await send(path, { email })).status).toBe(200);
       expect(after).toHaveBeenCalledTimes(1);
-      await after.mock.calls[0][0]();
+      await drainAfter();
     }
     const log = output();
     expectRedacted(log, {
@@ -159,7 +157,7 @@ test("failed verification cleanup leaves the account and every dependent row int
       (SELECT count(*)::int FROM entries WHERE user_id = $1) AS entries,
       (SELECT count(*)::int FROM search_rate_limit WHERE user_id = $1) AS rate_limits,
       (SELECT count(*)::int FROM verification WHERE value = $1) AS verifications`, [id]);
-    expect(rows).toEqual([{ users: 1, sessions: 1, accounts: 1, entries: 1, rate_limits: 1, verifications: 1 }]);
+    expect(rows).toEqual([{ users: 1, sessions: 1, accounts: 1, entries: 1, rate_limits: 2, verifications: 1 }]);
     expect((await send("/sign-in/email", { email, password })).status).toBe(200);
     expectRedacted(output(), { email, "user id": id, "session token": token, "raised error": "fixture cleanup detail" });
     expect(output()).toMatch(/\[Better Auth\] error .*\bError\b.*\bP0001\b/);

@@ -1,3 +1,5 @@
+import "./helpers/no-smtp";
+import { createSignedInAccount } from "./helpers/session";
 import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -8,10 +10,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 import { POST } from "../app/api/auth/[...all]/route";
 import * as auth from "../lib/auth";
 import nextConfig from "../next.config";
-import { createSignedInAccount } from "./helpers/session";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/server", async (original) => ({ ...await original<typeof import("next/server")>(), after: () => {} }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 
 const origin = "http://localhost:3000";

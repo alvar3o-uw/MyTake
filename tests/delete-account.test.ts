@@ -1,3 +1,4 @@
+import { drainAfter } from "./helpers/after";
 import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -9,16 +10,14 @@ import * as dal from "../lib/dal";
 import { entries, searchRateLimit } from "../lib/db/schema";
 import { createSignedInAccount } from "./helpers/session";
 
-const { after, sendMail } = vi.hoisted(() => {
+const { sendMail } = vi.hoisted(() => {
   // Better Auth enables its IP limiter at import time in production.
   vi.stubEnv("NODE_ENV", "production");
   return {
-    after: vi.fn<(task: () => Promise<void>) => void>(),
     sendMail: vi.fn<(message: { to: string; text: string }) => Promise<void>>(),
   };
 });
 vi.mock("server-only", () => ({}));
-vi.mock("next/server", () => ({ after }));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail }) } }));
@@ -28,7 +27,6 @@ const password = "fixture current password";
 const wrongPassword = { password: "fixture wrong password" };
 const pg = new PGlite();
 const db = drizzle(pg);
-const tasks: (() => Promise<void>)[] = [];
 let address = 0;
 let requestHeaders: Headers;
 
@@ -43,12 +41,10 @@ beforeAll(async () => {
 
 beforeEach(() => {
   requestHeaders = new Headers();
-  after.mockReset().mockImplementation((task) => { tasks.push(task); });
   sendMail.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
-  tasks.length = 0;
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -81,13 +77,8 @@ async function signUp() {
     password,
     headers: { "x-forwarded-for": `192.0.2.${++address}` },
   });
-  await drainAfter();
   sendMail.mockClear();
   return account;
-}
-
-async function drainAfter() {
-  while (tasks.length) await Promise.all(tasks.splice(0).map((task) => task()));
 }
 
 async function issueResetToken(email: string) {
@@ -119,7 +110,7 @@ async function rowCounts(userId: string) {
   return rows[0];
 }
 
-const populatedAccount = { users: 1, sessions: 1, accounts: 1, entries: 1, rate_limits: 2, verifications: 1 };
+const populatedAccount = { users: 1, sessions: 1, accounts: 1, entries: 1, rate_limits: 3, verifications: 1 };
 
 test.each([
   ["missing password", {}],

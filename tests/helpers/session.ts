@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import type { PgliteDatabase } from "drizzle-orm/pglite";
 import { expect } from "vitest";
 import { user } from "../../lib/db/schema";
+import { drainAfter } from "./after";
 
 export async function createSignedInAccount(
   send: (request: Request) => Promise<Response>,
@@ -23,8 +24,10 @@ export async function createSignedInAccount(
     body: JSON.stringify({ email, password, name: "Test User" }),
   }));
   expect(signUp.status).toBe(200);
-  const { user: created } = await signUp.json() as { user: { id: string } };
-  await db.update(user).set({ emailVerified: true }).where(eq(user.id, created.id));
+  await drainAfter();
+  const confirmed = await db.update(user).set({ emailVerified: true })
+    .where(eq(user.email, email.toLowerCase())).returning({ id: user.id });
+  expect(confirmed).toHaveLength(1);
 
   const response = await send(new Request(`${origin}/api/auth/sign-in/email`, {
     method: "POST",

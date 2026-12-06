@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { isMailConfigured, sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail } from "../lib/mail";
+import {
+  isMailConfigured, sendAccountExistsEmail, sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail,
+} from "../lib/mail";
 
 const { createTransport, sendMail } = vi.hoisted(() => ({
   createTransport: vi.fn(),
@@ -86,7 +88,26 @@ test("the confirmation email has one fragment link in plain text and HTML, and n
   expect(sendMail.mock.lastCall![0].html).toContain(`href="${confirmLink}&amp;x=&quot;&lt;tag&gt;&quot;"`);
 });
 
-test("development prints the confirmation message and link without SMTP", async () => {
+test("the existing-account email has two links in both parts and no tracking", async () => {
+  const signInUrl = "https://mytake.example.test/sign-in";
+  const forgotPasswordUrl = "https://mytake.example.test/forgot-password";
+  await sendAccountExistsEmail(recipient, signInUrl, forgotPasswordUrl);
+  expect(sendMail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    from: sender, to: recipient, subject: "You already have a MyTake account",
+  }));
+  const [{ text, html }] = sendMail.mock.lastCall!;
+  for (const part of [text, html]) {
+    expect(part).toContain("If this wasn't you, you can ignore this email");
+    expect(part.split(signInUrl)).toHaveLength(2);
+    expect(part.split(forgotPasswordUrl)).toHaveLength(2);
+    expect(part.match(/https?:\/\//g)).toHaveLength(2);
+  }
+  expect(html).toContain(`href="${signInUrl}"`);
+  expect(html).toContain(`href="${forgotPasswordUrl}"`);
+  expect(html).not.toMatch(/<(?:img|script|iframe)\b/i);
+});
+
+test("development logs the confirmation subject without exposing the link", async () => {
   vi.stubEnv("NODE_ENV", "development");
   vi.stubEnv("GMAIL_USER", undefined);
   vi.stubEnv("GMAIL_APP_PASSWORD", undefined);
@@ -94,7 +115,8 @@ test("development prints the confirmation message and link without SMTP", async 
   await sendVerificationEmail(recipient, confirmLink);
   const output = info.mock.calls.flat().join(" ");
   expect(output).toContain("Confirm your MyTake email");
-  expect(output).toContain(confirmLink);
+  expect(output).not.toContain(confirmLink);
+  expect(output).not.toContain("fixture-confirm-token");
   expect(output).not.toContain(recipient);
   expect(createTransport).not.toHaveBeenCalled();
 });

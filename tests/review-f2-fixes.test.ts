@@ -1,3 +1,5 @@
+import "./helpers/no-smtp";
+import { createSignedInAccount } from "./helpers/session";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -10,12 +12,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import * as authRoute from "../app/api/auth/[...all]/route";
 import { GET as search } from "../app/api/search/route";
 import { searchTitles } from "../lib/tmdb";
-import { createSignedInAccount } from "./helpers/session";
 
 vi.hoisted(() => vi.stubEnv("NODE_ENV", "production"));
 vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
-vi.mock("next/server", () => ({ after: () => {} }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 vi.mock("../lib/tmdb", { spy: true });
 

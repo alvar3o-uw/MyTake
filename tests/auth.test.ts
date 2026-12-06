@@ -1,3 +1,5 @@
+import "./helpers/no-smtp";
+import { drainAfter } from "./helpers/after";
 import { randomBytes, randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -12,7 +14,6 @@ vi.hoisted(() => {
   vi.stubEnv("NODE_ENV", "production");
 });
 vi.mock("server-only", () => ({}));
-vi.mock("next/server", () => ({ after: () => {} }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
 
@@ -73,6 +74,7 @@ async function signUp() {
   const login = credentials();
   const response = await send("/sign-up/email", { ...login, name: "Test User" });
   expect(response.status).toBe(200);
+  await drainAfter();
   return { ...login, response };
 }
 
@@ -86,7 +88,9 @@ function signedInAccount() {
 test("sign-up with an eight-character password creates an unconfirmed user without a session", async () => {
   const { email, response } = await signUp();
   expect(response.headers.getSetCookie()).toEqual([]);
-  expect(await response.json()).toMatchObject({ token: null, user: { email, emailVerified: false } });
+  expect(await response.json()).toEqual({ status: true });
+  expect((await pg.query('SELECT email_verified FROM "user" WHERE email = $1', [email])).rows)
+    .toEqual([{ email_verified: false }]);
   expect(await (await send("/get-session")).json()).toBeNull();
 });
 
@@ -113,7 +117,8 @@ test("duplicate email returns a sessionless success and preserves the account ev
   const response = await send("/sign-up/email", { email: email.toUpperCase(), password: "duplicate password", name: "Duplicate" });
   expect(response.status).toBe(200);
   expect(response.headers.getSetCookie()).toEqual([]);
-  expect(await response.json()).toMatchObject({ token: null, user: { email } });
+  expect(await response.json()).toEqual({ status: true });
+  await drainAfter();
   expect((await account()).rows).toEqual(before.rows);
   expect(logs.flatMap((log) => log.mock.calls).flat().join(" ").toLowerCase()).not.toContain(email);
 });
@@ -225,9 +230,11 @@ test("the browser client signs up with the email's local part and signs in after
   const client = await import("../lib/auth-client");
   const signedUp = await client.signUp(login);
   expect(signedUp.error).toBeNull();
-  expect(signedUp.data?.user.name).toBe(login.email.split("@", 1)[0]);
+  expect(signedUp.data).toEqual({ status: true });
   expect(cookie).toBeUndefined();
-  await pg.query('UPDATE "user" SET email_verified = true WHERE email = $1', [login.email]);
+  await drainAfter();
+  const { rows } = await pg.query('UPDATE "user" SET email_verified = true WHERE email = $1 RETURNING name', [login.email]);
+  expect(rows).toEqual([{ name: login.email.split("@", 1)[0] }]);
 
   const signedIn = await client.signIn(login);
   expect(signedIn.error).toBeNull();

@@ -1,3 +1,5 @@
+import "./helpers/no-smtp";
+import { createSignedInAccount } from "./helpers/session";
 import { randomBytes, randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -5,14 +7,12 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { POST } from "../app/api/auth/[...all]/route";
 import * as dal from "../lib/dal";
-import { createSignedInAccount } from "./helpers/session";
 
 const { revalidatePath } = vi.hoisted(() => ({ revalidatePath: vi.fn() }));
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ cacheLife: vi.fn(), revalidatePath }));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
-vi.mock("next/server", () => ({ after: () => {} }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 
 const origin = "http://127.0.0.1:3000";

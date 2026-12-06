@@ -1,3 +1,4 @@
+import { after, drainAfter } from "./helpers/after";
 import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -6,17 +7,15 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 import { GET, POST } from "../app/api/auth/[...all]/route";
 import { createSignedInAccount } from "./helpers/session";
 
-const { after, getDb, sendMail } = vi.hoisted(() => {
+const { getDb, sendMail } = vi.hoisted(() => {
   // Better Auth enables its IP limiter at import time in production.
   vi.stubEnv("NODE_ENV", "production");
   return {
-    after: vi.fn<(task: () => Promise<void>) => void>(),
     getDb: vi.fn(() => db),
     sendMail: vi.fn<(message: { to: string; subject: string; text: string; html: string }) => Promise<void>>(),
   };
 });
 vi.mock("server-only", () => ({}));
-vi.mock("next/server", () => ({ after }));
 vi.mock("../lib/db", () => ({ getDb }));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail }) } }));
 
@@ -28,7 +27,6 @@ const changedSubject = "Your MyTake password was changed";
 const pg = new PGlite();
 const logQuery = vi.fn();
 const db = drizzle(pg, { logger: { logQuery } });
-const tasks: (() => Promise<void>)[] = [];
 let address = 0;
 
 beforeAll(async () => {
@@ -41,14 +39,12 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.stubEnv("GMAIL_USER", "mailer@example.test");
   vi.stubEnv("GMAIL_APP_PASSWORD", "unused fixture");
-  after.mockReset().mockImplementation((task) => { tasks.push(task); });
   sendMail.mockReset().mockResolvedValue(undefined);
   getDb.mockClear();
   logQuery.mockClear();
 });
 
 afterEach(() => {
-  tasks.length = 0;
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -68,10 +64,6 @@ function send(path: string, body?: object, cookie?: string, ip = `192.0.2.${++ad
   return body ? POST(request) : GET(request);
 }
 
-async function drainAfter() {
-  while (tasks.length) await Promise.all(tasks.splice(0).map((task) => task()));
-}
-
 function sessionCookie(response: Response) {
   const cookie = response.headers.getSetCookie().find((value) => value.startsWith("better-auth.session_token="));
   if (!cookie) throw new Error("Fixture did not get a session cookie");
@@ -83,7 +75,6 @@ async function signUp() {
     password,
     headers: { "x-forwarded-for": `192.0.2.${++address}` },
   });
-  await drainAfter();
   sendMail.mockClear();
   return account;
 }
