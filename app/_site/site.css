@@ -284,13 +284,13 @@
 
 /* A link in a panel's line (the broken confirm link's "Sign in to get a new one." and "Forgot password?") keeps its
    44px hit area without making the line taller: the area reaches into the gaps around it, and the second line sits
-   8px further down so the two areas never overlap. */
+   16px further down to leave at least 8px between the hit areas. */
 .auth-done-line .site-link {
   margin: -11px -2px;
 }
 
 .auth-done-more {
-  margin-top: var(--mt-space-2);
+  margin-top: var(--mt-space-4);
 }
 
 /* "You're signed in as <other>. Confirming signs you in as <email> instead." (the confirm page): the notice's well

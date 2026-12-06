@@ -28,9 +28,11 @@ export const verifySession = cache(async () => {
   return { userId: session.user.id };
 });
 
-/** Who is signed in here, without redirecting: the email, or null for nobody (the confirm page's switch warning). */
+/** Read the email for the confirmation page's switch warning without refreshing the session. */
 export async function getSignedInEmail() {
-  return (await getSession())?.user.email ?? null;
+  const requestHeaders = await headers();
+  const session = await getAuth().api.getSession({ headers: requestHeaders, query: { disableRefresh: true } });
+  return session?.user.email ?? null;
 }
 
 export async function getAccount() {

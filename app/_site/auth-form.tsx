@@ -160,7 +160,6 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
             name="password"
             type="password"
             autoComplete={form.autoComplete}
-            maxLength={128}
             value={password}
             readOnly={busy}
             onChange={(event) => edit("password", event.target.value)}

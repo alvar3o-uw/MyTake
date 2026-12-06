@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { focusOnArrival, takeToken } from "@/app/_site/email-link";
 import { Submit, TOO_MANY } from "@/app/_site/form-parts";
 import { spinnerGone } from "@/app/library/hooks";
+import { SignOutButton } from "@/app/library/sign-out-button";
 import { confirmEmail } from "@/lib/auth-client";
 
 const CANT_CONFIRM = "Couldn't confirm your email. Check your connection and try again.";
@@ -36,22 +37,28 @@ export function ConfirmEmailForm({ signedInAs }: { signedInAs: Promise<string | 
   const [alert, setAlert] = useState<string>();
   const [busy, setBusy] = useState(false);
   const read = useRef(false);
-  const link = useRef(0); // counts the links opened in this tab: a reply for an earlier one is dropped
+  const inFlight = useRef(false);
+  const queuedToken = useRef<string | null | undefined>(undefined);
   const alertRef = useRef<HTMLParagraphElement>(null);
 
+  function showLink(next: string | null) {
+    setToken(next);
+    setBroken(false);
+    setAlert(undefined);
+    setBusy(false);
+  }
+
   // Read the fragment once on arrival (React's dev double effect included), and again whenever another confirm link
-  // opens in this tab: only its fragment differs, so the page stays and starts over for the new token.
+  // opens in this tab. A pending confirmation can change the session cookie, so wait for its result first.
   useEffect(() => {
     if (!read.current) {
       read.current = true;
       setToken(takeToken());
     }
     function another() {
-      link.current += 1;
-      setBroken(false);
-      setAlert(undefined);
-      setBusy(false);
-      setToken(takeToken());
+      const next = takeToken();
+      if (inFlight.current) queuedToken.current = next;
+      else showLink(next);
     }
     window.addEventListener("hashchange", another);
     return () => window.removeEventListener("hashchange", another);
@@ -59,12 +66,11 @@ export function ConfirmEmailForm({ signedInAs }: { signedInAs: Promise<string | 
 
   async function confirm(event: FormEvent<HTMLFormElement>, sent: string) {
     event.preventDefault();
-    if (busy) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
     setAlert(undefined);
     setBusy(true);
     const since = Date.now();
-    const sentFor = link.current;
-    const current = () => link.current === sentFor;
 
     let status = 0;
     try {
@@ -72,27 +78,28 @@ export function ConfirmEmailForm({ signedInAs }: { signedInAs: Promise<string | 
       if (!error) {
         // A full page load, busy until it lands: the session cookie may now be another account's, so no screen this
         // tab has cached may show. Already confirmed means no session: sign in.
-        if (current()) window.location.replace(data.status === "confirmed" ? "/library?verified=1" : "/sign-in?verified=1");
+        window.location.replace(data.status === "confirmed" ? "/library?verified=1" : "/sign-in?verified=1");
         return;
       }
       status = error.status;
     } catch {
       // No answer from the server: status 0.
     }
-    if (status === 400 || status === 401) {
+    const rejectedLink = status === 400 || status === 401;
+    if (rejectedLink && queuedToken.current === undefined) {
       await spinnerGone(since); // the broken state replaces the form, spinner and all
-      if (current()) {
-        flushSync(() => {
-          setBusy(false);
-          setBroken(true);
-        });
-      }
+    }
+    inFlight.current = false;
+    const next = queuedToken.current;
+    queuedToken.current = undefined;
+    if (next !== undefined) {
+      flushSync(() => showLink(next));
       return;
     }
-    if (!current()) return;
     flushSync(() => {
       setBusy(false);
-      setAlert(status === 429 ? TOO_MANY : CANT_CONFIRM);
+      if (rejectedLink) setBroken(true);
+      else setAlert(status === 429 ? TOO_MANY : CANT_CONFIRM);
     });
     alertRef.current?.focus();
   }
@@ -106,7 +113,14 @@ export function ConfirmEmailForm({ signedInAs }: { signedInAs: Promise<string | 
     return (
       <div className="auth-form auth-done">
         <h2 ref={focusOnArrival} tabIndex={-1} className="auth-done-head">This link is broken or has expired</h2>
-        <p className="auth-done-line"><Link className="site-link" href="/sign-in">Sign in</Link> to get a new one.</p>
+        {other !== null ? (
+          <>
+            <p className="auth-done-line">You&apos;re signed in as {other}. Sign out to sign in and get a new link.</p>
+            <SignOutButton className="auth-signout auth-done-action" to="/sign-in" />
+          </>
+        ) : (
+          <p className="auth-done-line"><Link className="site-link" href="/sign-in">Sign in</Link> to get a new one.</p>
+        )}
         <p className="auth-done-line auth-done-more">
           <Link className="site-link" href="/forgot-password">Forgot password?</Link>
         </p>

@@ -321,7 +321,7 @@ async function openAnother(hash: string) {
   });
 }
 
-test("a second link opened in the tab is read and cleared like the first, and a late reply for the first is dropped", async () => {
+test("a second link opened in the tab is read and cleared like the first, and takes over after a failed first reply", async () => {
   const second = tokenFor({ email: "second@example.com", userId: "u2", exp: 4102444800 });
   const reply = held();
   const user = await openLink();
@@ -331,11 +331,12 @@ test("a second link opened in the tab is read and cleared like the first, and a 
   await openAnother(`#token=${second}`);
   expect(realLocation.hash).toBe("");
   expect(realLocation.href).not.toContain(second);
-  expect(screen.getByText(textOf(confirmLine("second@example.com")))).toBeTruthy();
-  expect(button().getAttribute("aria-busy")).toBeNull();
+  expect(button().getAttribute("aria-busy")).toBe("true");
 
   await act(async () => reply.answer(refused(401, "INVALID_TOKEN")));
   expect(screen.queryByText(BROKEN)).toBeNull();
+  expect(screen.getByText(textOf(confirmLine("second@example.com")))).toBeTruthy();
+  expect(button().getAttribute("aria-busy")).toBeNull();
   expect(load).not.toHaveBeenCalled();
 
   confirm.mockResolvedValue(answered("confirmed"));
