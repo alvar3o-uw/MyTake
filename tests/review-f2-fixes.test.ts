@@ -138,7 +138,8 @@ case "$1" in
     printf ' %-24s    %-8s    %-8s    %-14s    %s\\n' \\
       name value type environments created \\
       GMAIL_USER Hidden Secret Production '1d ago' \\
-      GMAIL_APP_PASSWORD Hidden Secret Production '1d ago'
+      GMAIL_APP_PASSWORD Hidden Secret Production '1d ago' \\
+      CRON_SECRET Hidden Secret Production '1d ago'
     ;;
   promote) ;;
   *) exit 1 ;;

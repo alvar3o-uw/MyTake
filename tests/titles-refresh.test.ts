@@ -1,0 +1,289 @@
+import "./helpers/no-smtp";
+import { createSignedInAccount } from "./helpers/session";
+import { randomBytes, randomUUID } from "node:crypto";
+import { PGlite } from "@electric-sql/pglite";
+import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { POST } from "../app/api/auth/[...all]/route";
+import { addEntry, entryPage, getEntry, listLibrary } from "../lib/dal";
+import { entries, titles } from "../lib/db/schema";
+import { parseLibraryQuery } from "../lib/library-query";
+
+vi.mock("server-only", () => ({}));
+vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
+const { getDb } = vi.hoisted(() => ({ getDb: vi.fn() }));
+vi.mock("../lib/db", () => ({ getDb }));
+
+const pg = new PGlite();
+const db = drizzle(pg);
+const origin = "http://127.0.0.1:3000";
+const fetchCatalog = vi.fn<typeof fetch>();
+const day = 86_400_000;
+const view = parseLibraryQuery({ sort: "title" });
+const schedule = vi.fn<((task: () => Promise<void>) => void)>();
+let requestHeaders: Headers;
+let owner: Awaited<ReturnType<typeof createSignedInAccount>>;
+let other: typeof owner;
+
+function dates(days: number) {
+  return new Date(Date.now() - days * day);
+}
+
+function saved(tmdbId: number, name: string, age: number, checkAge = age): typeof titles.$inferInsert {
+  return {
+    mediaType: "movie", tmdbId, state: "ok", name, sortName: name.toLowerCase(), isRomaji: false,
+    medium: "Film", year: 2024, posterPath: "/fixture.jpg", refreshedAt: dates(age), checkedAt: dates(checkAge),
+  };
+}
+
+async function log(ids: number[], userId = owner.id) {
+  return db.insert(entries).values(ids.map((tmdbId): typeof entries.$inferInsert => ({
+    tmdbId, userId, mediaType: "movie", status: "watchlist",
+  }))).returning();
+}
+
+function idOf(input: Parameters<typeof fetch>[0]) {
+  return Number(new URL(String(input)).pathname.split("/").at(-1));
+}
+
+function reply(id: number, name = `Catalog ${id}`) {
+  return Response.json({
+    id, original_title: name, original_language: "en", release_date: "2025-01-01",
+    genres: [{ id: 18 }], origin_country: ["US"],
+    translations: { translations: [] }, alternative_titles: { titles: [] },
+  });
+}
+
+async function task(index = 0) {
+  expect(schedule.mock.calls[index]).toHaveLength(1);
+  await schedule.mock.calls[index][0]();
+}
+
+const stored = async (id: number) => (await db.select().from(titles).where(eq(titles.tmdbId, id)))[0];
+
+beforeAll(async () => {
+  getDb.mockReturnValue(db);
+  vi.stubEnv("BETTER_AUTH_URL", origin);
+  vi.stubEnv("BETTER_AUTH_SECRET", randomBytes(32).toString("hex"));
+  vi.stubEnv("BETTER_AUTH_TELEMETRY", "false");
+  vi.stubEnv("TMDB_READ_ACCESS_TOKEN", randomUUID());
+  vi.stubGlobal("fetch", fetchCatalog);
+  await migrate(db, { migrationsFolder: "drizzle" });
+  owner = await createSignedInAccount(POST, origin, db);
+  other = await createSignedInAccount(POST, origin, db);
+});
+
+beforeEach(async () => {
+  await pg.exec("TRUNCATE entries, titles");
+  vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+  requestHeaders = new Headers({ cookie: owner.cookie });
+  schedule.mockClear();
+  fetchCatalog.mockReset().mockImplementation(async (input) => reply(idOf(input)));
+});
+
+afterEach(() => vi.useRealTimers());
+
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  await pg.close();
+});
+
+test("AC13 schedules one batch after the reply, in oldest-check order, across owners and with unused titles deleted", async () => {
+  await log([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+  await log([23], other.id);
+  await db.insert(titles).values([
+    saved(10, "Old film", 31, 45),
+    { mediaType: "movie", tmdbId: 11, state: "pending" },
+    { mediaType: "movie", tmdbId: 12, state: "gone", checkedAt: dates(39) },
+    { mediaType: "movie", tmdbId: 13, state: "pending", checkedAt: dates(35) },
+    ...[14, 15, 16, 17].map((id) => saved(id, `Old ${id}`, 31, 51 - id)),
+    saved(18, "Recent title", 29),
+    saved(19, "Old title checked recently", 31, 0),
+    { mediaType: "movie", tmdbId: 20, state: "gone", checkedAt: dates(29) },
+    saved(22, "Unused title", 52),
+    saved(23, "Other owner's title", 47),
+  ]);
+  const stamp = new Date();
+
+  const first = await listLibrary(view, schedule);
+  expect(first.items.find(({ tmdbId }) => tmdbId === 10)?.title?.name).toBe("Old film");
+  expect(first.items.find(({ tmdbId }) => tmdbId === 11)?.title).toBeNull();
+  expect(first.items.find(({ tmdbId }) => tmdbId === 12)?.title).toBeNull();
+  expect(fetchCatalog).not.toHaveBeenCalled();
+  expect(await stored(22)).toMatchObject({ name: "Unused title" });
+  expect(schedule).toHaveBeenCalledOnce();
+
+  await task();
+  expect(fetchCatalog.mock.calls.map(([input]) => idOf(input))).toEqual([11, 23, 10, 12, 14, 15, 13]);
+  expect(await stored(22)).toBeUndefined();
+  expect(await stored(10)).toMatchObject({ name: "Catalog 10", checkedAt: stamp, refreshedAt: stamp });
+  const second = await listLibrary(view, schedule);
+  expect(second.items.find(({ tmdbId }) => tmdbId === 12)?.title?.name).toBe("Catalog 12");
+});
+
+test("AC13 keeps old data after a 429, leases the failure, and retries it behind older checks", async () => {
+  await log([1, 2]);
+  const first = saved(1, "Keep me", 40);
+  await db.insert(titles).values([first, saved(2, "Second", 39)]);
+  fetchCatalog.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "1" } }));
+  const stamp = new Date();
+
+  await listLibrary(view, schedule);
+  await task();
+  expect(await stored(1)).toMatchObject({ ...first, checkedAt: stamp });
+  expect(await listLibrary(view, schedule)).toMatchObject({ items: expect.arrayContaining([
+    expect.objectContaining({ tmdbId: 1, title: expect.objectContaining({ name: "Keep me" }) }),
+  ]) });
+  await vi.advanceTimersByTimeAsync(1500);
+  await task(1);
+  expect(fetchCatalog.mock.calls.map(([input]) => idOf(input))).toEqual([1, 2]);
+
+  await log([3]);
+  await db.insert(titles).values(saved(3, "An older check", 35));
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  await listLibrary(view, schedule);
+  await task(2);
+  expect(fetchCatalog.mock.calls.map(([input]) => idOf(input))).toEqual([1, 2, 3, 1]);
+  expect(await stored(1)).toMatchObject({ name: "Catalog 1" });
+});
+
+test("AC13 overlapping runs claim different batches while the first batch is waiting on TMDB", async () => {
+  const ids = Array.from({ length: 16 }, (_, index) => index + 1);
+  await log(ids);
+  await db.insert(titles).values(ids.map((id) => saved(id, `Old ${id}`, 60 - id)));
+  await listLibrary(view, schedule);
+  await listLibrary(view, schedule);
+  expect(schedule).toHaveBeenCalledTimes(2);
+
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  fetchCatalog.mockImplementation(async (input) => {
+    const id = idOf(input);
+    if (id === 8) {
+      started.resolve();
+      await release.promise;
+    }
+    return reply(id);
+  });
+
+  const first = task();
+  try {
+    await started.promise;
+    await task(1);
+    expect(fetchCatalog.mock.calls.map(([input]) => idOf(input))).toEqual(ids);
+    expect(await stored(8)).toMatchObject({ name: "Old 8" });
+    expect(await stored(16)).toMatchObject({ name: "Catalog 16" });
+  } finally {
+    release.resolve();
+    await first;
+  }
+  expect(await stored(8)).toMatchObject({ name: "Catalog 8" });
+});
+
+test("AC13 fills a lookup left over from the display budget after the reply without a second view", async () => {
+  const ids = Array.from({ length: 9 }, (_, index) => index + 1);
+  await log(ids);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const attempted = new Set<number>();
+  fetchCatalog.mockImplementation(async (input) => {
+    const id = idOf(input);
+    attempted.add(id);
+    started.resolve();
+    await release.promise;
+    return reply(id);
+  });
+
+  const listing = listLibrary(view, schedule);
+  await started.promise;
+  await vi.advanceTimersByTimeAsync(2500);
+  expect((await listing).items.every(({ title }) => title === null)).toBe(true);
+  expect(fetchCatalog).toHaveBeenCalledTimes(8);
+  const untried = ids.find((id) => !attempted.has(id))!;
+  const tried = [...attempted][0];
+  expect(await stored(untried)).toMatchObject({ state: "pending", checkedAt: null });
+  expect(await stored(tried)).toMatchObject({ state: "pending", checkedAt: new Date(Date.now() - 2500) });
+
+  release.resolve();
+  await task();
+  expect(fetchCatalog).toHaveBeenCalledTimes(9);
+  expect(idOf(fetchCatalog.mock.lastCall![0])).toBe(untried);
+  expect(await stored(untried)).toMatchObject({ state: "ok", name: `Catalog ${untried}` });
+});
+
+test("AC13 a TMDB 404 clears the stored copy and the entry becomes unavailable", async () => {
+  const [entry] = await log([1]);
+  await db.insert(titles).values(saved(1, "Old title", 40));
+  fetchCatalog.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const stamp = new Date();
+
+  await listLibrary(view, schedule);
+  await task();
+  expect(await stored(1)).toMatchObject({
+    state: "gone", checkedAt: stamp, refreshedAt: null, name: null, sortName: null,
+    medium: null, year: null, isRomaji: null, posterPath: null,
+  });
+  expect(await getEntry(entry.id)).toMatchObject({ title: null });
+});
+
+test("AC13 an add during refresh wins even when the JS clock gives both writes the same timestamp", async () => {
+  await log([1]);
+  await db.insert(titles).values(saved(1, "Old title", 40));
+  await listLibrary(view, schedule);
+  expect(schedule).toHaveBeenCalledOnce();
+
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  fetchCatalog.mockImplementationOnce(async () => {
+    started.resolve();
+    await release.promise;
+    return reply(1, "Late refresh");
+  });
+  const refreshing = task();
+  try {
+    await started.promise;
+    requestHeaders = new Headers({ cookie: other.cookie });
+    fetchCatalog.mockResolvedValueOnce(reply(1, "Fresh add"));
+    expect(await addEntry({ mediaType: "movie", tmdbId: 1, status: "watchlist" })).toMatchObject({ ok: true });
+  } finally {
+    release.resolve();
+    await refreshing;
+  }
+  expect(await stored(1)).toMatchObject({ name: "Fresh add" });
+  expect(await listLibrary(view, schedule)).toMatchObject({ items: [{ title: { name: "Fresh add" } }] });
+});
+
+test("AC13 hides expired copies from title reads, A–Z order and medium filters at the 150-day cutoff", async () => {
+  const [expired, boundary] = await log([1, 2]);
+  await db.insert(titles).values([
+    { ...saved(1, "A expired", 150), refreshedAt: new Date(Date.now() - 150 * day - 1) },
+    saved(2, "Z still usable", 150),
+  ]);
+
+  expect(await listLibrary(view, schedule)).toMatchObject({
+    items: [{ id: boundary.id, title: { name: "Z still usable" } }, { id: expired.id, title: null }],
+  });
+  expect(await getEntry(expired.id)).toMatchObject({ title: null });
+  const film = { ...view, medium: "film" } as const;
+  expect(await listLibrary(film, schedule)).toMatchObject({ total: 1, items: [{ id: boundary.id }] });
+  expect(await entryPage(film, expired.id)).toEqual({ hidden: true, page: 1 });
+  expect(await entryPage(film, boundary.id)).toEqual({ hidden: false, page: 1 });
+  expect(fetchCatalog).not.toHaveBeenCalled();
+  expect(await stored(1)).toMatchObject({ name: "A expired" });
+});
+
+test("AC13 logs a fixed message when the scheduled refresh fails unexpectedly", async () => {
+  const logError = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await listLibrary(view, schedule);
+    getDb.mockImplementationOnce(() => { throw new Error("private database fixture"); });
+    await task();
+    expect(logError.mock.calls).toEqual([["Could not refresh library titles"]]);
+    expect(fetchCatalog).not.toHaveBeenCalled();
+  } finally {
+    logError.mockRestore();
+  }
+});

@@ -109,13 +109,16 @@ function displayName(mediaType: MediaType, row: Record<string, unknown>) {
   return { name: "", isRomaji: false };
 }
 
-async function fetchTitle(mediaType: MediaType, id: number, priority: "library" | "interactive", lookup?: LibraryLookup) {
+async function fetchTitle(
+  mediaType: MediaType, id: number, priority: "library" | "interactive",
+  lookup?: LibraryLookup, refreshSignal?: AbortSignal,
+) {
   if ((mediaType !== "movie" && mediaType !== "tv") || !positiveId(id)) throw new TmdbError("not-found");
   const row = object(await requestTmdb({
     path: `/3/${mediaType}/${id}`,
     params: { append_to_response: "translations,alternative_titles" },
     title: true,
-  }, priority, lookup));
+  }, priority, lookup, refreshSignal));
   const fields = titleFields(mediaType, row);
   if (fields.id !== id) throw new TmdbError("unavailable");
   const genreIds = list(row.genres).map(genre => object(genre).id);
@@ -153,6 +156,10 @@ export function getTitleDetails(mediaType: MediaType, id: number) {
 export async function checkTitle(mediaType: MediaType, id: number, lookup?: LibraryLookup) {
   const { title, posterPath } = await fetchTitle(mediaType, id, lookup ? "library" : "interactive", lookup);
   return { ...title, posterPath };
+}
+
+export function fetchTitleForRefresh(mediaType: MediaType, id: number, signal: AbortSignal) {
+  return fetchTitle(mediaType, id, "library", undefined, signal);
 }
 
 export async function searchTitles(query: string): Promise<CatalogTitle[]> {

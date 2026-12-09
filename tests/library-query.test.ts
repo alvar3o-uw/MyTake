@@ -54,6 +54,7 @@ type Seed = Partial<Pick<typeof entries.$inferInsert, "id" | "createdAt" | "rati
   & { name?: string; sortName?: string; medium?: NonNullable<typeof titles.$inferInsert.medium> };
 
 async function seed(userId: string, rows: Seed[]) {
+  const checkedAt = new Date();
   const fixture = rows.map(({
     name = "Paper Door", sortName = name.toLowerCase(), year = 2024, medium = "Film", state = "ok", ...entry
   }) => {
@@ -61,8 +62,8 @@ async function seed(userId: string, rows: Seed[]) {
     return {
       entry: { ...key, userId, status: "watched", createdAt: day, ...entry } satisfies typeof entries.$inferInsert,
       title: state === "ok"
-        ? { ...key, name, sortName, year, medium, state, isRomaji: false, refreshedAt: day, checkedAt: day }
-        : { ...key, state, checkedAt: day },
+        ? { ...key, name, sortName, year, medium, state, isRomaji: false, refreshedAt: checkedAt, checkedAt }
+        : { ...key, state, checkedAt },
     };
   });
   await db.insert(titles).values(fixture.map(({ title }) => title));

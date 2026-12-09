@@ -57,6 +57,7 @@ beforeEach(() => {
     DEPLOY_TEST_STAGE: join(temp, "stage"),
     DEPLOY_TEST_GMAIL_USER_TARGET: "Preview, Production",
     DEPLOY_TEST_GMAIL_APP_PASSWORD_TARGET: "Production",
+    DEPLOY_TEST_CRON_SECRET_TARGET: "Production",
   };
 
   writeFileSync(join(bin, "npm"), `#!/usr/bin/env bash
@@ -78,6 +79,9 @@ if [[ $1 == env ]]; then
     GMAIL_APP_PASSWORD fixture-mail-value Config "$DEPLOY_TEST_GMAIL_APP_PASSWORD_TARGET" '1d ago' \\
     GMAIL_USER_EXTRA Hidden Secret Production '1d ago' \\
     GMAIL_APP_PASSWORD_EXTRA Hidden Secret Production '1d ago'
+  if [[ -n "$DEPLOY_TEST_CRON_SECRET_TARGET" ]]; then
+    printf ' %-32s %-24s %-10s %-24s %s\\n' CRON_SECRET Hidden Secret "$DEPLOY_TEST_CRON_SECRET_TARGET" '1d ago'
+  fi
   if [[ "$DEPLOY_TEST_ENV_FAIL" == 1 ]]; then
     printf '%s\\n' 'fixture Vercel diagnostic' >&2
     exit 38
@@ -152,7 +156,17 @@ test.each([
   expect(calls()).toEqual(["vercel env ls production"]);
 });
 
-test("AC14 checks both Production names before migrating and deploying without printing values", () => {
+test("AC13 blocks migration and deployment when CRON_SECRET is missing", () => {
+  delete env.DEPLOY_TEST_CRON_SECRET_TARGET;
+
+  const result = runDeploy();
+
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain("CRON_SECRET");
+  expect(calls()).toEqual(["vercel env ls production"]);
+});
+
+test("checks the required Production names before migrating and deploying without printing values", () => {
   const result = runDeploy();
 
   expect(result.status, result.output).toBe(0);

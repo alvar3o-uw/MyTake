@@ -1,8 +1,9 @@
 import "server-only";
 
-import { and, asc, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { cache } from "react";
 import sampleLibrary from "../fixtures/sample-library.json";
 import { getAuth } from "./auth";
@@ -11,7 +12,7 @@ import { entries, titles } from "./db/schema";
 import { addEntryInput, entryKey, searchQuery, updateEntryInput } from "./entry-input";
 import type { LibraryQuery } from "./library-query";
 import { countAccountOperation } from "./rate-limit";
-import { checkTitle, getTitleDetails, posterUrl, searchTitles, TmdbError, type CatalogTitle } from "./tmdb";
+import { checkTitle, fetchTitleForRefresh, getTitleDetails, posterUrl, searchTitles, TmdbError, type CatalogTitle } from "./tmdb";
 
 const getSession = cache(async () => {
   const requestHeaders = await headers();
@@ -71,6 +72,7 @@ export type LibraryListing<Item = LibraryEntry> = { items: Item[]; total: number
 type StoredTitle = typeof titles.$inferSelect;
 type SampleEntry = Pick<Entry, "mediaType" | "tmdbId" | "status" | "rating" | "take">;
 type TitleReference = Pick<Entry, "mediaType" | "tmdbId">;
+type Scheduler = (task: () => Promise<void>) => void;
 export type SearchResult = CatalogTitle & { logged: boolean; entryId: string | null };
 export type EntryResult =
   | { ok: true; entry: Entry }
@@ -103,12 +105,21 @@ export async function getEntry(id: string): Promise<LibraryEntry | null> {
     await fillMissingTitles([{ mediaType: row.entry.mediaType, tmdbId: row.entry.tmdbId }]);
     [row] = await read();
   }
-  return row ? libraryEntry(row) : null;
+  return row ? libraryEntry(row, titleExpiryCutoff()) : null;
 }
 
 const byName = new Intl.Collator("en", { sensitivity: "base" });
 const unknownYear = Number.MAX_SAFE_INTEGER;
 const LIBRARY_DISPLAY_BUDGET_MS = 2500;
+const DAY_MS = 86_400_000;
+const TITLE_REFRESH_AGE_MS = 30 * DAY_MS;
+const TITLE_EXPIRY_MS = 150 * DAY_MS;
+const TITLE_CLAIM_LEASE_MS = 120_000;
+const TITLE_REFRESH_BUDGET_MS = 45_000;
+
+function titleExpiryCutoff() {
+  return new Date(Date.now() - TITLE_EXPIRY_MS);
+}
 
 async function withinLibraryBudget<T, R>(
   rows: T[],
@@ -175,8 +186,108 @@ async function fillMissingTitles(keys: TitleReference[]) {
   }
 }
 
-function readTitle(row: StoredTitle | null): CatalogTitle | null {
-  if (row?.state !== "ok" || row.name === null || row.isRomaji === null || row.medium === null) return null;
+async function refreshTitleBatch(signal: AbortSignal) {
+  const db = getDb();
+  const stamp = new Date();
+  const leaseCutoff = new Date(stamp.getTime() - TITLE_CLAIM_LEASE_MS);
+  const dueCutoff = new Date(stamp.getTime() - TITLE_REFRESH_AGE_MS);
+  // Keep the claim and orphan deletion in one statement. The two writes target disjoint keys.
+  const { rows } = await db.execute<TitleReference & { deleted: boolean }>(sql`
+    WITH due AS (
+      SELECT t.media_type, t.tmdb_id, t.checked_at, EXISTS (
+        SELECT 1 FROM entries e WHERE (e.media_type, e.tmdb_id) = (t.media_type, t.tmdb_id)
+      ) AS in_use
+      FROM titles t
+      WHERE (t.checked_at IS NULL OR t.checked_at < ${sql.param(leaseCutoff, titles.checkedAt)})
+        AND (t.state = 'pending'
+          OR (t.state = 'ok' AND t.refreshed_at < ${sql.param(dueCutoff, titles.refreshedAt)})
+          OR (t.state = 'gone' AND t.checked_at < ${sql.param(dueCutoff, titles.checkedAt)}))
+      ORDER BY t.checked_at ASC NULLS FIRST, t.media_type, t.tmdb_id
+      LIMIT 8
+      FOR UPDATE OF t SKIP LOCKED
+    ), claimed AS (
+      UPDATE titles t SET checked_at = ${sql.param(stamp, titles.checkedAt)}
+      FROM due
+      WHERE (t.media_type, t.tmdb_id) = (due.media_type, due.tmdb_id) AND due.in_use
+      RETURNING t.media_type, t.tmdb_id, due.checked_at, false AS deleted
+    ), removed AS (
+      DELETE FROM titles t USING due
+      WHERE (t.media_type, t.tmdb_id) = (due.media_type, due.tmdb_id) AND NOT due.in_use
+      RETURNING t.media_type, t.tmdb_id, due.checked_at, true AS deleted
+    )
+    SELECT media_type AS "mediaType", tmdb_id AS "tmdbId", deleted
+    FROM (SELECT * FROM claimed UNION ALL SELECT * FROM removed) batch
+    ORDER BY checked_at ASC NULLS FIRST, media_type, tmdb_id
+  `);
+
+  const counts = { refreshed: 0, gone: 0, failed: 0, deleted: 0 };
+  await Promise.all(rows.map(async ({ mediaType, tmdbId, deleted }) => {
+    if (deleted) {
+      counts.deleted++;
+      return;
+    }
+    let copy;
+    try {
+      const { title, posterPath } = await fetchTitleForRefresh(mediaType, tmdbId, signal);
+      copy = { ...titleCopy({ ...title, posterPath }), checkedAt: stamp };
+    } catch (error) {
+      if (!(error instanceof TmdbError)) throw error;
+      if (error.code === "unavailable") {
+        counts.failed++;
+        return;
+      }
+      copy = {
+        state: "gone" as const, name: null, sortName: null, isRomaji: null,
+        year: null, medium: null, posterPath: null, refreshedAt: null,
+      };
+    }
+    const [written] = await db.update(titles).set(copy).where(and(
+      eq(titles.mediaType, mediaType), eq(titles.tmdbId, tmdbId), eq(titles.checkedAt, stamp),
+    )).returning({ state: titles.state });
+    if (written) counts[written.state === "ok" ? "refreshed" : "gone"]++;
+  }));
+  return { count: rows.length, counts };
+}
+
+export function refreshTitles(schedule: Scheduler = after) {
+  schedule(async () => {
+    try {
+      await refreshTitleBatch(AbortSignal.timeout(TITLE_REFRESH_BUDGET_MS));
+    } catch {
+      console.error("Could not refresh library titles");
+    }
+  });
+}
+
+export async function sweepTitles() {
+  const deadline = Date.now() + TITLE_REFRESH_BUDGET_MS;
+  const signal = AbortSignal.timeout(TITLE_REFRESH_BUDGET_MS);
+  const counts = { refreshed: 0, gone: 0, failed: 0, deleted: 0 };
+  try {
+    while (!signal.aborted && Date.now() < deadline) {
+      const batch = await refreshTitleBatch(signal);
+      if (!batch.count) break;
+      counts.refreshed += batch.counts.refreshed;
+      counts.gone += batch.counts.gone;
+      counts.failed += batch.counts.failed;
+      counts.deleted += batch.counts.deleted;
+    }
+  } finally {
+    const { rows: [expired] } = await getDb().execute<{ deleted: number }>(sql`
+      WITH removed AS (
+        DELETE FROM titles WHERE refreshed_at < ${sql.param(titleExpiryCutoff(), titles.refreshedAt)}
+        RETURNING 1
+      )
+      SELECT count(*)::int AS deleted FROM removed
+    `);
+    counts.deleted += expired.deleted;
+  }
+  return counts;
+}
+
+function readTitle(row: StoredTitle | null, cutoff: Date): CatalogTitle | null {
+  if (row?.state !== "ok" || !row.refreshedAt || row.refreshedAt < cutoff
+    || row.name === null || row.isRomaji === null || row.medium === null) return null;
   return {
     mediaType: row.mediaType, id: row.tmdbId, name: row.name, isRomaji: row.isRomaji,
     year: row.year, medium: row.medium, posterUrl: posterUrl(row.posterPath), stillUrl: null,
@@ -188,26 +299,36 @@ const titleJoin = and(eq(entries.mediaType, titles.mediaType), eq(entries.tmdbId
 const pageSize = 24;
 const storedMedium = { film: "Film", tv: "TV", anime: "Anime" } as const;
 
-function libraryEntry({ entry, title }: { entry: Entry; title: StoredTitle | null }): LibraryEntry {
-  return { ...entry, title: readTitle(title) };
+function libraryEntry({ entry, title }: { entry: Entry; title: StoredTitle | null }, cutoff: Date): LibraryEntry {
+  return { ...entry, title: readTitle(title, cutoff) };
 }
 
-function libraryFilters({ medium, status, unrated }: LibraryQuery) {
+function usableTitle(cutoff: Date) {
+  return and(eq(titles.state, "ok"), gte(titles.refreshedAt, cutoff));
+}
+
+function libraryFilters({ medium, status, unrated }: LibraryQuery, cutoff: Date) {
   return and(
-    medium ? and(eq(titles.state, "ok"), eq(titles.medium, storedMedium[medium])) : undefined,
+    medium ? and(usableTitle(cutoff), eq(titles.medium, storedMedium[medium])) : undefined,
     status ? eq(entries.status, status) : undefined,
     unrated ? and(inArray(entries.status, ["watching", "watched"]), isNull(entries.rating)) : undefined,
   );
 }
 
-function libraryOrder(sort: LibraryQuery["sort"]) {
-  // The title payload constraint leaves both sort_name and year null for unavailable titles.
-  if (sort === "title") return [sql`${titles.sortName} collate "C" asc nulls last`, asc(titles.year), asc(entries.id)];
+function libraryOrder(sort: LibraryQuery["sort"], cutoff: Date) {
+  if (sort === "title") {
+    const usable = usableTitle(cutoff);
+    return [
+      sql`(case when ${usable} then ${titles.sortName} end) collate "C" asc nulls last`,
+      asc(sql`case when ${usable} then ${titles.year} end`),
+      asc(entries.id),
+    ];
+  }
   const recent = [desc(entries.createdAt), desc(entries.id)];
   return sort === "recent" ? recent : [sql`${entries.rating} desc nulls last`, ...recent];
 }
 
-export async function listLibrary(query: LibraryQuery): Promise<LibraryListing> {
+export async function listLibrary(query: LibraryQuery, schedule: Scheduler = after): Promise<LibraryListing> {
   const userId = await requireUserId();
   const db = getDb();
   const owner = eq(entries.userId, userId);
@@ -215,15 +336,18 @@ export async function listLibrary(query: LibraryQuery): Promise<LibraryListing> 
     .from(entries).leftJoin(titles, titleJoin).where(and(owner, isNull(titles.tmdbId)));
   if (missing.length) await fillMissingTitles(missing);
 
-  const where = and(owner, libraryFilters(query));
-  return db.transaction(async (tx) => {
+  const cutoff = titleExpiryCutoff();
+  const where = and(owner, libraryFilters(query, cutoff));
+  const listing = await db.transaction(async (tx) => {
     const [{ total }] = await tx.select({ total: count() }).from(entries).leftJoin(titles, titleJoin).where(where);
     const pageCount = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(query.page, pageCount);
     const rows = await tx.select(libraryColumns).from(entries).leftJoin(titles, titleJoin).where(where)
-      .orderBy(...libraryOrder(query.sort)).limit(pageSize).offset((page - 1) * pageSize);
-    return { items: rows.map(libraryEntry), total, page, pageCount };
+      .orderBy(...libraryOrder(query.sort, cutoff)).limit(pageSize).offset((page - 1) * pageSize);
+    return { items: rows.map((row) => libraryEntry(row, cutoff)), total, page, pageCount };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
+  refreshTitles(schedule);
+  return listing;
 }
 
 export async function entryPage(query: LibraryQuery, entryId: string) {
@@ -231,8 +355,9 @@ export async function entryPage(query: LibraryQuery, entryId: string) {
   if (!entryKey.safeParse({ id: entryId }).success) return null;
 
   const db = getDb();
-  const matches = sql<boolean>`coalesce(${libraryFilters(query) ?? sql`true`}, false)`;
-  const order = sql.join(libraryOrder(query.sort), sql`, `);
+  const cutoff = titleExpiryCutoff();
+  const matches = sql<boolean>`coalesce(${libraryFilters(query, cutoff) ?? sql`true`}, false)`;
+  const order = sql.join(libraryOrder(query.sort, cutoff), sql`, `);
   // Count through each row in the same order as listLibrary, then select the requested entry's rank.
   const ranked = db.select({
     id: entries.id,
@@ -279,7 +404,11 @@ export async function addEntry(input: unknown): Promise<EntryResult> {
   return db.transaction(async (tx) => {
     const copy = titleCopy(checkedTitle);
     await tx.insert(titles).values({ mediaType, tmdbId, ...copy })
-      .onConflictDoUpdate({ target: [titles.mediaType, titles.tmdbId], set: copy });
+      .onConflictDoUpdate({
+        target: [titles.mediaType, titles.tmdbId],
+        // An add in the claim's millisecond still needs to invalidate the compare-and-set.
+        set: { ...copy, checkedAt: sql`greatest(excluded.checked_at, ${titles.checkedAt} + interval '1 millisecond')` },
+      });
 
     for (let attempt = 0; attempt < 3; attempt++) {
       const [inserted] = await tx.insert(entries).values({ ...parsed.data, userId })
