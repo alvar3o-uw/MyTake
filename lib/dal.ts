@@ -158,7 +158,7 @@ function titleCopy({ name, isRomaji, year, medium, posterPath }: Awaited<ReturnT
   return { state: "ok" as const, name, sortName, isRomaji, year, medium, posterPath, refreshedAt: now, checkedAt: now };
 }
 
-async function fillMissingTitles(keys: TitleReference[]) {
+async function fillMissingTitles(keys: TitleReference[], db: Pick<ReturnType<typeof getDb>, "insert"> = getDb()) {
   const lookups = keys.map((key) => ({ key, startedAt: null as Date | null }));
   const copies = await withinLibraryBudget<typeof lookups[number], typeof titles.$inferInsert>(
     lookups,
@@ -182,19 +182,23 @@ async function fillMissingTitles(keys: TitleReference[]) {
   const batchSize = 1000;
   for (let start = 0; start < copies.length; start += batchSize) {
     // A concurrent fill or add may already have written this title.
-    await getDb().insert(titles).values(copies.slice(start, start + batchSize)).onConflictDoNothing();
+    await db.insert(titles).values(copies.slice(start, start + batchSize)).onConflictDoNothing();
   }
 }
 
-async function refreshTitleBatch(signal: AbortSignal) {
+async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
   const db = getDb();
   const stamp = new Date();
   const leaseCutoff = new Date(stamp.getTime() - TITLE_CLAIM_LEASE_MS);
   const dueCutoff = new Date(stamp.getTime() - TITLE_REFRESH_AGE_MS);
+  const ownerPending = userId === undefined ? sql`false` : sql`t.state = 'pending' AND EXISTS (
+    SELECT 1 FROM entries e WHERE e.user_id = ${userId}
+      AND (e.media_type, e.tmdb_id) = (t.media_type, t.tmdb_id)
+  )`;
   // Keep the claim and orphan deletion in one statement. The two writes target disjoint keys.
-  const { rows } = await db.execute<TitleReference & { deleted: boolean }>(sql`
+  const { rows } = await db.execute<TitleReference & { deleted: boolean; ownerPending: boolean }>(sql`
     WITH due AS (
-      SELECT t.media_type, t.tmdb_id, t.checked_at, EXISTS (
+      SELECT t.media_type, t.tmdb_id, t.checked_at, ${ownerPending} AS owner_pending, EXISTS (
         SELECT 1 FROM entries e WHERE (e.media_type, e.tmdb_id) = (t.media_type, t.tmdb_id)
       ) AS in_use
       FROM titles t
@@ -202,22 +206,22 @@ async function refreshTitleBatch(signal: AbortSignal) {
         AND (t.state = 'pending'
           OR (t.state = 'ok' AND t.refreshed_at < ${sql.param(dueCutoff, titles.refreshedAt)})
           OR (t.state = 'gone' AND t.checked_at < ${sql.param(dueCutoff, titles.checkedAt)}))
-      ORDER BY t.checked_at ASC NULLS FIRST, t.media_type, t.tmdb_id
+      ORDER BY owner_pending DESC, t.checked_at ASC NULLS FIRST, t.media_type, t.tmdb_id
       LIMIT 8
       FOR UPDATE OF t SKIP LOCKED
     ), claimed AS (
       UPDATE titles t SET checked_at = ${sql.param(stamp, titles.checkedAt)}
       FROM due
       WHERE (t.media_type, t.tmdb_id) = (due.media_type, due.tmdb_id) AND due.in_use
-      RETURNING t.media_type, t.tmdb_id, due.checked_at, false AS deleted
+      RETURNING t.media_type, t.tmdb_id, due.checked_at, due.owner_pending, false AS deleted
     ), removed AS (
       DELETE FROM titles t USING due
       WHERE (t.media_type, t.tmdb_id) = (due.media_type, due.tmdb_id) AND NOT due.in_use
-      RETURNING t.media_type, t.tmdb_id, due.checked_at, true AS deleted
+      RETURNING t.media_type, t.tmdb_id, due.checked_at, due.owner_pending, true AS deleted
     )
-    SELECT media_type AS "mediaType", tmdb_id AS "tmdbId", deleted
+    SELECT media_type AS "mediaType", tmdb_id AS "tmdbId", deleted, owner_pending AS "ownerPending"
     FROM (SELECT * FROM claimed UNION ALL SELECT * FROM removed) batch
-    ORDER BY checked_at ASC NULLS FIRST, media_type, tmdb_id
+    ORDER BY owner_pending DESC, checked_at ASC NULLS FIRST, media_type, tmdb_id
   `);
 
   const counts = { refreshed: 0, gone: 0, failed: 0, deleted: 0 };
@@ -246,33 +250,38 @@ async function refreshTitleBatch(signal: AbortSignal) {
     )).returning({ state: titles.state });
     if (written) counts[written.state === "ok" ? "refreshed" : "gone"]++;
   }));
-  return { count: rows.length, counts };
+  return { count: rows.length, ownerPending: rows.some((row) => row.ownerPending), counts };
 }
 
-export function refreshTitles(schedule: Scheduler = after) {
+function refreshTitles(userId: string, schedule: Scheduler) {
   schedule(async () => {
     try {
-      await refreshTitleBatch(AbortSignal.timeout(TITLE_REFRESH_BUDGET_MS));
+      await refreshDueTitles(userId);
     } catch {
       console.error("Could not refresh library titles");
     }
   });
 }
 
-export async function sweepTitles() {
+async function refreshDueTitles(userId?: string) {
   const deadline = Date.now() + TITLE_REFRESH_BUDGET_MS;
   const signal = AbortSignal.timeout(TITLE_REFRESH_BUDGET_MS);
   const counts = { refreshed: 0, gone: 0, failed: 0, deleted: 0 };
-  try {
-    while (!signal.aborted && Date.now() < deadline) {
-      const batch = await refreshTitleBatch(signal);
-      if (!batch.count) break;
-      counts.refreshed += batch.counts.refreshed;
-      counts.gone += batch.counts.gone;
-      counts.failed += batch.counts.failed;
-      counts.deleted += batch.counts.deleted;
-    }
-  } finally {
+  while (!signal.aborted && Date.now() < deadline) {
+    const batch = await refreshTitleBatch(signal, userId);
+    if (!batch.count) break;
+    counts.refreshed += batch.counts.refreshed;
+    counts.gone += batch.counts.gone;
+    counts.failed += batch.counts.failed;
+    counts.deleted += batch.counts.deleted;
+    if (userId !== undefined && !batch.ownerPending) break;
+  }
+  return counts;
+}
+
+export async function sweepTitles() {
+  let expiredCount = 0;
+  const counts = await refreshDueTitles().finally(async () => {
     const { rows: [expired] } = await getDb().execute<{ deleted: number }>(sql`
       WITH removed AS (
         DELETE FROM titles WHERE refreshed_at < ${sql.param(titleExpiryCutoff(), titles.refreshedAt)}
@@ -280,9 +289,9 @@ export async function sweepTitles() {
       )
       SELECT count(*)::int AS deleted FROM removed
     `);
-    counts.deleted += expired.deleted;
-  }
-  return counts;
+    expiredCount = expired.deleted;
+  });
+  return { ...counts, deleted: counts.deleted + expiredCount };
 }
 
 function readTitle(row: StoredTitle | null, cutoff: Date): CatalogTitle | null {
@@ -332,9 +341,17 @@ export async function listLibrary(query: LibraryQuery, schedule: Scheduler = aft
   const userId = await requireUserId();
   const db = getDb();
   const owner = eq(entries.userId, userId);
-  const missing = await db.select({ mediaType: entries.mediaType, tmdbId: entries.tmdbId })
+  const missing = (reader: Pick<typeof db, "select">) =>
+    reader.select({ mediaType: entries.mediaType, tmdbId: entries.tmdbId })
     .from(entries).leftJoin(titles, titleJoin).where(and(owner, isNull(titles.tmdbId)));
-  if (missing.length) await fillMissingTitles(missing);
+  if ((await missing(db)).length) {
+    await db.transaction(async (tx) => {
+      // An overlapping cold view must recheck for missing titles after the first fill commits.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`library-fill:${userId}`}, 0))`);
+      const keys = await missing(tx);
+      if (keys.length) await fillMissingTitles(keys, tx);
+    });
+  }
 
   const cutoff = titleExpiryCutoff();
   const where = and(owner, libraryFilters(query, cutoff));
@@ -346,7 +363,7 @@ export async function listLibrary(query: LibraryQuery, schedule: Scheduler = aft
       .orderBy(...libraryOrder(query.sort, cutoff)).limit(pageSize).offset((page - 1) * pageSize);
     return { items: rows.map((row) => libraryEntry(row, cutoff)), total, page, pageCount };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
-  refreshTitles(schedule);
+  refreshTitles(userId, schedule);
   return listing;
 }
 

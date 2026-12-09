@@ -63,6 +63,15 @@ async function task(index = 0) {
 
 const stored = async (id: number) => (await db.select().from(titles).where(eq(titles.tmdbId, id)))[0];
 
+async function seedPending(ids: number[], userId = owner.id, checkedAt: Date | null = null) {
+  await log(ids, userId);
+  await db.insert(titles).values(ids.map((tmdbId): typeof titles.$inferInsert => ({
+    mediaType: "movie", tmdbId, state: "pending", checkedAt,
+  })));
+}
+
+const fetchedIds = () => fetchCatalog.mock.calls.map(([input]) => idOf(input));
+
 beforeAll(async () => {
   getDb.mockReturnValue(db);
   vi.stubEnv("BETTER_AUTH_URL", origin);
@@ -117,7 +126,7 @@ test("AC13 schedules one batch after the reply, in oldest-check order, across ow
   expect(schedule).toHaveBeenCalledOnce();
 
   await task();
-  expect(fetchCatalog.mock.calls.map(([input]) => idOf(input))).toEqual([11, 23, 10, 12, 14, 15, 13]);
+  expect(fetchCatalog.mock.calls.map(([input]) => idOf(input))).toEqual([11, 13, 23, 10, 12, 14, 15, 16, 17]);
   expect(await stored(22)).toBeUndefined();
   expect(await stored(10)).toMatchObject({ name: "Catalog 10", checkedAt: stamp, refreshedAt: stamp });
   const second = await listLibrary(view, schedule);
@@ -212,6 +221,156 @@ test("AC13 fills a lookup left over from the display budget after the reply with
   expect(fetchCatalog).toHaveBeenCalledTimes(9);
   expect(idOf(fetchCatalog.mock.lastCall![0])).toBe(untried);
   expect(await stored(untried)).toMatchObject({ state: "ok", name: `Catalog ${untried}` });
+});
+
+test("AC13 fills all 30 pending titles after one view", async () => {
+  const ids = Array.from({ length: 30 }, (_, i) => i + 1);
+  await seedPending(ids);
+
+  const listing = await listLibrary(view, schedule);
+  expect(listing.items.every(({ title }) => title === null)).toBe(true);
+  expect(schedule).toHaveBeenCalledOnce();
+  expect(fetchCatalog).not.toHaveBeenCalled();
+
+  const complete = vi.fn();
+  const refreshing = task().then(complete);
+  await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce(), { timeout: 3000 });
+  await refreshing;
+  expect(fetchedIds()).toEqual(ids);
+  expect(await db.select().from(titles).orderBy(titles.tmdbId)).toMatchObject(
+    ids.map((tmdbId) => ({ tmdbId, state: "ok" })),
+  );
+});
+
+test("AC13 claims the viewer's pending titles before older pending titles of another owner", async () => {
+  const others = Array.from({ length: 8 }, (_, i) => i + 1);
+  await seedPending(others, other.id);
+  await seedPending([9, 10], owner.id, dates(1));
+
+  await listLibrary(view, schedule);
+  await task();
+  expect(fetchedIds()).toEqual([9, 10, ...others]);
+});
+
+test("AC13 aborts the refresh at 45 seconds and leaves the remaining titles pending", async () => {
+  const ids = Array.from({ length: 24 }, (_, i) => i + 1);
+  await seedPending(ids);
+  await listLibrary(view, schedule);
+
+  const controller = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+  const started = Date.now();
+  const signals: AbortSignal[] = [];
+  fetchCatalog.mockImplementation(async (input, init) => {
+    const id = idOf(input);
+    if (id === 9) vi.setSystemTime(started + 44_999);
+    if (id === 10) {
+      vi.setSystemTime(started + 45_000);
+      controller.abort();
+    }
+    if (id > 8) signals.push(init!.signal!);
+    return id <= 8 ? reply(id) : new Response(null, { status: 503 });
+  });
+
+  try {
+    await task();
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(45_000);
+    expect(fetchedIds()).toEqual(ids.slice(0, 10));
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
+    expect(await db.select().from(titles).orderBy(titles.tmdbId)).toMatchObject([
+      ...ids.slice(0, 8).map((tmdbId) => ({ tmdbId, state: "ok" })),
+      ...ids.slice(8, 16).map((tmdbId) => ({ tmdbId, state: "pending", checkedAt: expect.any(Date) })),
+      ...ids.slice(16).map((tmdbId) => ({ tmdbId, state: "pending", checkedAt: null })),
+    ]);
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
+test("AC13 refreshes exactly one batch when the viewer has no pending titles", async () => {
+  const others = Array.from({ length: 16 }, (_, i) => i + 1);
+  await seedPending(others, other.id);
+  await log([17]);
+  await db.insert(titles).values(saved(17, "Already usable", 0));
+
+  const listing = await listLibrary(view, schedule);
+  expect(listing.items).toMatchObject([{ title: { name: "Already usable" } }]);
+  expect(fetchCatalog).not.toHaveBeenCalled();
+  expect(schedule).toHaveBeenCalledOnce();
+  await task();
+  expect(fetchedIds()).toEqual(others.slice(0, 8));
+  expect(await stored(9)).toMatchObject({ state: "pending", checkedAt: null });
+});
+
+test("AC13 tries each pending row once when TMDB is unavailable", async () => {
+  const ids = Array.from({ length: 17 }, (_, i) => i + 1);
+  await seedPending(ids);
+  fetchCatalog.mockImplementation(async () => new Response(null, { status: 503 }));
+  await listLibrary(view, schedule);
+
+  await task();
+  expect(fetchedIds()).toEqual(ids);
+  expect(await db.select().from(titles).orderBy(titles.tmdbId)).toMatchObject(
+    ids.map((tmdbId) => ({ tmdbId, state: "pending", checkedAt: expect.any(Date) })),
+  );
+});
+
+test("AC13 overlapping library refreshes fill all the viewer's pending titles once", async () => {
+  const ids = Array.from({ length: 20 }, (_, i) => i + 1);
+  await seedPending(ids);
+  await listLibrary(view, schedule);
+  await listLibrary(view, schedule);
+
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  fetchCatalog.mockImplementation(async (input) => {
+    const id = idOf(input);
+    if (id === 8) {
+      started.resolve();
+      await release.promise;
+    }
+    return reply(id);
+  });
+
+  const first = task();
+  try {
+    await started.promise;
+    await task(1);
+  } finally {
+    release.resolve();
+    await first;
+  }
+  expect(fetchedIds()).toEqual(ids);
+  expect(await db.select().from(titles).orderBy(titles.tmdbId)).toMatchObject(
+    ids.map((tmdbId) => ({ tmdbId, state: "ok" })),
+  );
+});
+
+test("AC2 overlapping cold views share the first fill and both see its titles", async () => {
+  const ids = [1, 2, 3];
+  await log(ids);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  fetchCatalog.mockImplementation(async (input) => {
+    started.resolve();
+    await release.promise;
+    return reply(idOf(input));
+  });
+
+  const first = listLibrary(view, schedule);
+  await started.promise;
+  const select = vi.spyOn(db, "select");
+  const second = listLibrary(view, schedule);
+  try {
+    await vi.waitFor(() => expect(select).toHaveBeenCalled());
+  } finally {
+    release.resolve();
+    select.mockRestore();
+  }
+  const [firstView, secondView] = await Promise.all([first, second]);
+  expect(fetchedIds().sort((a, b) => a - b)).toEqual(ids);
+  expect(secondView).toEqual(firstView);
+  expect(firstView.items.map(({ title }) => title?.name)).toEqual(ids.map((id) => `Catalog ${id}`));
 });
 
 test("AC13 a TMDB 404 clears the stored copy and the entry becomes unavailable", async () => {
