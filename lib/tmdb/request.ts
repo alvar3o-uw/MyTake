@@ -16,9 +16,16 @@ type RequestOptions = {
   title?: boolean;
 };
 
+export type LibraryLookup = { signal: AbortSignal; onStart: () => void };
+
 type RequestState = {
   starts: number[];
-  queue: { start: () => Promise<unknown>; resolve: (body: unknown) => void; reject: (error: TmdbError) => void }[];
+  queue: {
+    start: () => Promise<unknown>;
+    resolve: (body: unknown) => void;
+    reject: (error: TmdbError) => void;
+    lookup?: LibraryLookup;
+  }[];
   active: number;
   wakeup?: ReturnType<typeof setTimeout>;
   pausedUntil: number;
@@ -43,6 +50,11 @@ function drainLibraryQueue(state: RequestState) {
   while (starts.length && starts[0] <= now - 1000) starts.shift();
   while (queue.length && state.active < 8 && starts.length < 20) {
     const task = queue.shift()!;
+    if (task.lookup?.signal.aborted) {
+      task.reject(new TmdbError("unavailable"));
+      continue;
+    }
+    task.lookup?.onStart();
     state.active++;
     starts.push(performance.now());
     void task.start().then(task.resolve, task.reject).finally(() => {
@@ -91,7 +103,11 @@ async function fetchTmdb({ path, params, title }: RequestOptions, state: Request
   }
 }
 
-export function requestTmdb(options: RequestOptions, priority: "library" | "interactive" = "interactive") {
+export function requestTmdb(
+  options: RequestOptions,
+  priority: "library" | "interactive" = "interactive",
+  lookup?: LibraryLookup,
+) {
   let state = requestStates.get(performance);
   if (!state) {
     state = { starts: [], queue: [], active: 0, pausedUntil: 0 };
@@ -100,7 +116,7 @@ export function requestTmdb(options: RequestOptions, priority: "library" | "inte
   if (priority === "interactive") return fetchTmdb(options, state);
   const requestState = state;
   return new Promise<unknown>((resolve, reject) => {
-    requestState.queue.push({ start: () => fetchTmdb(options, requestState), resolve, reject });
+    requestState.queue.push({ start: () => fetchTmdb(options, requestState), resolve, reject, lookup });
     drainLibraryQueue(requestState);
   });
 }

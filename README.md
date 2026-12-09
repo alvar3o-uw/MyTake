@@ -17,7 +17,7 @@ A public web tracker for films, TV shows, and anime with **0.0–10.0 (0.1 step)
 - **Defense-in-depth data access:** Every read and write checks the session in a server-side data access layer (`lib/dal`) backed by a least-privilege Neon Postgres runtime role, separate from the direct migration role.
 - **Hardened email auth:** Better Auth runs inside the app behind an explicit route allow-list. Verification and reset links carry one-time tokens in the URL fragment (`#token=…`) so tokens stay out of server logs and `Referer` headers; email confirmation requires an explicit button submit (`POST`) to defeat mail-scanner prefetching, and deferred `after()` mail sends keep replies uniform to prevent account enumeration.
 - **Postgres-backed abuse controls:** Auth rate limits and per-user `/api/search` limits (30/min, `429` + `Retry-After`, fail-closed `503`) persist in Postgres, alongside a rolling 24-hour global SMTP cap serialized with a Postgres advisory lock.
-- **No stored catalog copies:** The database stores only user entries and TMDB IDs. Title metadata is fetched through a server-only adapter wrapped in Next.js `'use cache: remote'` (1-day revalidate, 30-day expire) with a 2.5 s library display budget and graceful fallback when TMDB is unavailable.
+- **Shared title metadata:** The library reads a display copy keyed by TMDB media type and ID. Adding a title saves its metadata with the entry, and older entries fill missing copies on read within a 2.5 s lookup budget. Posters are served by TMDB.
 - **Exact ratings & DB invariants:** Ratings are stored as integer tenths (`0`–`100`) to avoid floating-point drift, with Postgres constraints enforcing rating bounds, take length, no rating on Watchlist, and one entry per title per user.
 
 ## Tech stack

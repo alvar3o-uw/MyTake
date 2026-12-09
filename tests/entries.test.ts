@@ -7,6 +7,7 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { POST } from "../app/api/auth/[...all]/route";
 import * as dal from "../lib/dal";
+import { entries } from "../lib/db/schema";
 
 const { revalidatePath } = vi.hoisted(() => ({ revalidatePath: vi.fn() }));
 
@@ -121,10 +122,10 @@ test("01 adds then lists a persisted entry", async () => {
 });
 
 test("02 sorts A–Z ignoring case and accents, then by year, with unavailable titles last", async () => {
-  await signUp();
+  const { userId } = await signUp();
   const latest = await added(amber);
   const birch = await added(green);
-  const unavailable = await added(copper);
+  const [unavailable] = await db.insert(entries).values({ ...copper, userId }).returning();
   const earliest = await added(olderAmber);
   fetchCatalog.mockImplementation(async (input) => String(input).includes(`/movie/${copper.tmdbId}?`)
     ? new Response(null, { status: 502 }) : tmdbReply(input));
@@ -339,14 +340,13 @@ test("17 returns a safe 503 when TMDB search fails", async () => {
   expect(await response.json()).toEqual({ error: "Search is down, try again" });
 });
 
-test("18 keeps unavailable titles in the library with their saved fields", async () => {
+test("18 keeps a stored title and saved fields when TMDB is unavailable", async () => {
   await signUp();
   const entry = await added({ ...copper, status: "watched", rating: "7.8", take: "Worth watching" });
-  for (const status of [404, 502]) {
-    fetchCatalog.mockResolvedValueOnce(new Response(null, { status }));
-    expect(await dal.listEntries()).toMatchObject([{ ...entry, title: null }]);
-  }
+  fetchCatalog.mockClear().mockResolvedValue(new Response(null, { status: 502 }));
   expect(await dal.listEntries()).toMatchObject([{ ...entry, title: { name: "Copper Kite" } }]);
+  expect(await dal.getEntry(entry.id)).toMatchObject({ ...entry, title: { name: "Copper Kite" } });
+  expect(fetchCatalog).not.toHaveBeenCalled();
 });
 
 test("19 signs up through Better Auth, searches, adds to Watchlist and lists again", async () => {

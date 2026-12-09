@@ -87,10 +87,10 @@ test("listEntries returns the two ready titles by 2500 ms and lets the late look
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const started = Promise.withResolvers<void>();
   const delayed = vi.fn(() => catalog[0]);
-  vi.mocked(getTitleDetails).mockImplementation(async (_mediaType, id) => {
+  vi.mocked(checkTitle).mockImplementation(async (_mediaType, id) => {
     started.resolve();
-    if (id === slowId) return new Promise((resolve) => setTimeout(() => resolve(delayed()), 3500));
-    return catalog.find((title) => title.id === id)!;
+    if (id === slowId) return new Promise((resolve) => setTimeout(() => resolve({ ...delayed(), posterPath: null }), 3500));
+    return { ...catalog.find((title) => title.id === id)!, posterPath: null };
   });
 
   const result = vi.fn();
@@ -98,6 +98,7 @@ test("listEntries returns the two ready titles by 2500 ms and lets the late look
   await started.promise;
   await vi.advanceTimersByTimeAsync(2500);
   try {
+    await listing;
     expect(result).toHaveBeenCalledWith([
       expect.objectContaining({ tmdbId: catalog[2].id, title: catalog[2] }),
       expect.objectContaining({ tmdbId: catalog[1].id, title: catalog[1] }),
@@ -106,7 +107,6 @@ test("listEntries returns the two ready titles by 2500 ms and lets the late look
     expect(delayed).not.toHaveBeenCalled();
   } finally {
     await vi.advanceTimersByTimeAsync(1000);
-    await listing;
   }
   expect(delayed).toHaveBeenCalledOnce();
   expect(result.mock.calls[0][0][2].title).toBeNull();
@@ -160,7 +160,7 @@ test("listSampleEntries handles a lookup rejecting after the display budget", as
 
 test("addEntry stops at three insert attempts if none yields a row or winner", async () => {
   await signUp();
-  vi.mocked(checkTitle).mockResolvedValue(catalog[0]);
+  vi.mocked(checkTitle).mockResolvedValue({ ...catalog[0], posterPath: null });
   await pg.exec(`
     CREATE SEQUENCE fixture_insert_attempts;
     CREATE FUNCTION suppress_fixture_insert() RETURNS trigger LANGUAGE plpgsql AS $$
