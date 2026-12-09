@@ -1,21 +1,26 @@
 "use client";
 
 import { Plus } from "lucide-react";
-import { use, type MouseEvent } from "react";
+import { use, type MouseEvent, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { serializeLibraryQuery, type LibraryQuery } from "@/lib/library-query";
 import { cn } from "@/lib/utils";
 import { EntryBody, Poster } from "./badges";
+import { LibraryPager, plainClick } from "./controls";
 import type { LibraryItem, LibraryView } from "./types";
 
 /** `byKeyboard`: opened with Enter (a click with no pointer presses), so the panel opens without motion. */
 export type OpenEntry = (item: LibraryItem, byKeyboard: boolean, card: HTMLElement) => void;
 
-function EntryCard({ item, onOpen }: { item: LibraryItem; onOpen: OpenEntry }) {
+/** Filters that narrow the list (the sort and the page don't). */
+export const filtered = ({ medium, status, unrated }: LibraryQuery) => medium !== null || status !== null || unrated;
+
+function EntryCard({ item, href, onOpen }: { item: LibraryItem; href: string; onOpen: OpenEntry }) {
   const { title } = item;
 
   function open(event: MouseEvent<HTMLAnchorElement>) {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!plainClick(event)) return;
     event.preventDefault();
     onOpen(item, event.detail === 0, event.currentTarget);
   }
@@ -23,7 +28,7 @@ function EntryCard({ item, onOpen }: { item: LibraryItem; onOpen: OpenEntry }) {
   return (
     <a
       className="lib-entry"
-      href={`/library?entry=${item.id}`}
+      href={href}
       onClick={open}
       data-slot="entry-card"
     >
@@ -33,15 +38,30 @@ function EntryCard({ item, onOpen }: { item: LibraryItem; onOpen: OpenEntry }) {
   );
 }
 
-/** The current page: poster cards from 768px, a poster wall below. */
-export function EntryList({ library, onOpen, onAdd }: {
+/** The current page: poster cards from 768px, a poster wall below, then the pager. `query` is the view `library`
+ *  answers; `belongs` drops a card this tab's save or delete took off the page until the refreshed page arrives. */
+export function EntryList({ library, query, belongs, listRef, onOpen, onAdd, onClear, onJump }: {
   library: Promise<LibraryView>;
+  query: LibraryQuery;
+  belongs: (item: LibraryItem, pageCount: number) => boolean;
+  listRef: RefObject<HTMLOListElement | null>;
   onOpen: OpenEntry;
   onAdd: () => void;
+  onClear: () => void;
+  onJump: (href: string) => void;
 }) {
-  const { items } = use(library);
+  const { items, total, page, pageCount } = use(library);
 
-  if (items.length === 0) {
+  if (total === 0 && filtered(query)) {
+    return (
+      <div className="lib-empty">
+        <p className="lib-empty-title">No titles match these filters</p>
+        <Button onClick={onClear}>Clear filters</Button>
+      </div>
+    );
+  }
+
+  if (total === 0) {
     return (
       <div className="lib-empty">
         <p className="lib-empty-title">Your library is empty</p>
@@ -56,14 +76,27 @@ export function EntryList({ library, onOpen, onAdd }: {
     );
   }
 
+  // The list takes focus after a page jump (the screen moves it), so it's focusable but not a Tab stop.
   return (
-    <ol className="lib-library" aria-label="Your library">
-      {items.map((item) => (
-        <li key={item.id}>
-          <EntryCard item={item} onOpen={onOpen} />
-        </li>
-      ))}
-    </ol>
+    <>
+      <ol ref={listRef} tabIndex={-1} className="lib-library" aria-label="Your library">
+        {items.filter((item) => belongs(item, pageCount)).map((item) => (
+          <li key={item.id}>
+            <EntryCard
+              item={item}
+              href={serializeLibraryQuery(query, new URLSearchParams({ entry: item.id }))}
+              onOpen={onOpen}
+            />
+          </li>
+        ))}
+      </ol>
+      <LibraryPager
+        page={page}
+        pageCount={pageCount}
+        href={(target) => serializeLibraryQuery({ ...query, page: target })}
+        onJump={onJump}
+      />
+    </>
   );
 }
 

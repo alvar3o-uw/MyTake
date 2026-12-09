@@ -283,7 +283,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   column-gap: var(--mt-space-3);
-  margin-bottom: var(--mt-space-6);
+  margin-bottom: var(--mt-space-5);
 }
 
 .lib-h1 {
@@ -297,6 +297,178 @@
   color: var(--mt-text-3);
   font-size: var(--mt-size-meta);
   font-weight: 700;
+}
+
+/* "page N" in the after-add notice: the inline link keeps its 44px hit area inside the notice's padding. */
+.lib-notice .site-link {
+  margin: -11px -2px;
+}
+
+/* ---------- Controls row: medium, status, Unrated and Sort, one row that wraps on phones ---------- */
+.lib-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mt-space-3);
+  margin-bottom: var(--mt-space-7);
+}
+
+/* Held in place, unseen, until the first page is in, so the list doesn't move when the row shows. */
+.lib-controls-held {
+  visibility: hidden;
+}
+
+/* A group: a surface well holding 36px segments; each segment's hit area reaches the well's 44px edges. Selected is
+   quiet (surface-2, a light ring, the text colour), like the panel's Watchlist segment: the rings stay the signal. */
+.lib-filter {
+  padding: var(--mt-space-1);
+  border-radius: var(--mt-radius-pill);
+  background: var(--mt-surface);
+}
+
+.lib-filter-item,
+.lib-filter-toggle {
+  position: relative;
+  min-width: var(--mt-target);
+  height: 36px;
+  padding: 0 var(--mt-space-3);
+  border-radius: var(--mt-radius-pill);
+  color: var(--mt-text-2);
+  font: 700 var(--mt-size-meta) / 1 var(--mt-body);
+}
+
+.lib-filter-item::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--mt-space-1)) 0;
+}
+
+.lib-filter-toggle {
+  height: var(--mt-target);
+  gap: 6px;
+  padding: 0 var(--mt-space-4) 0 var(--mt-space-3);
+  background: var(--mt-surface);
+}
+
+.lib-filter-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+
+.lib-filter-item[data-pressed],
+.lib-filter-toggle[data-pressed] {
+  background: var(--mt-surface-2);
+  color: var(--mt-text);
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.14);
+}
+
+.lib-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mt-space-2);
+}
+
+.lib-sort-label {
+  color: var(--mt-text-2);
+  font: 700 var(--mt-size-meta) / 1 var(--mt-body);
+}
+
+.lib-select {
+  position: relative;
+  display: inline-flex;
+}
+
+/* A native select (16px, like every input, so phones don't zoom), in the segments' pill; the chevron sits over it. */
+.lib-select select {
+  appearance: none;
+  height: var(--mt-target);
+  padding: 0 40px 0 var(--mt-space-4);
+  border: 0;
+  border-radius: var(--mt-radius-pill);
+  background: var(--mt-surface);
+  color: var(--mt-text);
+  font: 700 var(--mt-size-body) / 1 var(--mt-body);
+  cursor: pointer;
+  transition: background-color var(--mt-hover) var(--mt-ease);
+}
+
+.lib-select option {
+  background: var(--mt-surface);
+  color: var(--mt-text);
+}
+
+.lib-select svg {
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  width: 18px;
+  height: 18px;
+  translate: 0 -50%;
+  color: var(--mt-text-2);
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lib-select select:hover {
+    background: var(--mt-surface-2);
+  }
+}
+
+/* ---------- Pager: Previous, the numbered pages and Next, under the list on the page's left edge ---------- */
+.lib-pager {
+  justify-content: flex-start;
+  margin-top: var(--mt-space-8);
+}
+
+.lib-pager-list {
+  flex-wrap: wrap;
+  gap: var(--mt-space-1);
+}
+
+.lib-page {
+  min-width: var(--mt-target);
+  height: var(--mt-target);
+  padding: 0 var(--mt-space-3);
+  border-color: transparent;
+  color: var(--mt-text-2);
+  font-size: var(--mt-size-meta);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-page[aria-current="page"] {
+  border-color: rgb(255 255 255 / 0.14);
+  background: var(--mt-surface-2);
+  color: var(--mt-text);
+}
+
+.lib-page-step {
+  gap: var(--mt-space-1);
+  padding: 0 var(--mt-space-4);
+}
+
+.lib-page-gap {
+  width: var(--mt-target);
+  height: var(--mt-target);
+  color: var(--mt-text-3);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lib-page:hover {
+    background: var(--mt-surface);
+    color: var(--mt-text);
+  }
+
+  .lib-page[aria-current="page"]:hover {
+    background: var(--mt-surface-2);
+  }
+}
+
+/* Below 768px Previous and Next show only their chevrons. */
+@media (max-width: 767px) {
+  .lib-page-step {
+    padding: 0;
+  }
 }
 
 .lib-empty {
@@ -394,6 +566,7 @@
 }
 
 /* ---------- Library: poster wall (phones, below 768px) ---------- */
+/* After a page jump the list takes focus (not a control, so no ring) and scrolls its top in under the sticky bar. */
 .lib-library {
   list-style: none;
   margin: 0;
@@ -401,6 +574,8 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   gap: var(--mt-space-7) var(--mt-space-4);
+  scroll-margin-top: calc(72px + var(--mt-space-6));
+  outline: none;
 }
 
 .lib-library > li {
@@ -887,6 +1062,18 @@ a.lib-entry:active:not(:focus-visible) {
 
   .lib-head {
     margin-bottom: var(--mt-space-4);
+  }
+
+  .lib-controls {
+    margin-bottom: var(--mt-space-5);
+  }
+
+  .lib-pager {
+    margin-top: var(--mt-space-7);
+  }
+
+  .lib-library {
+    scroll-margin-top: calc(122px + var(--mt-space-4));
   }
 
   .lib-notice {

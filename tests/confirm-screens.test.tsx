@@ -175,7 +175,8 @@ test("the library with ?verified=1 says the email is confirmed, under the top ba
     render(<LibraryScreen library={libraryView()} search={{ verified: "1" }} />);
   });
 
-  const notice = await screen.findByRole("status");
+  // The page head's announcer is a status too (F4, empty until a filter or sort changes).
+  const notice = (await screen.findAllByRole("status")).find((status) => status.textContent)!;
   expect(notice.textContent).toBe("Email confirmed.");
   expect(screen.getByRole("banner").contains(notice)).toBe(false);
   const head = screen.getByRole("heading", { level: 1, name: "Library" });
@@ -189,7 +190,7 @@ test("the library without ?verified=1 shows no notice, nor while its list loads"
   });
 
   expect(screen.queryByText("Email confirmed.")).toBeNull();
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryAllByRole("status").filter((status) => status.textContent)).toEqual([]);
 });
 
 // ---- AC6: a used link signs no one in ----

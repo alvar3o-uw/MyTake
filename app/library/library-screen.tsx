@@ -1,18 +1,23 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  Suspense, useEffect, useMemo, useOptimistic, useRef, useState, useSyncExternalStore, useTransition, type MouseEvent,
+} from "react";
 import { Notice, SiteFooter, SitePage } from "@/app/_site/chrome";
 import type { Entry } from "@/lib/dal";
-import { parseLibraryQuery, serializeLibraryQuery, type LibrarySearchParams } from "@/lib/library-query";
+import {
+  parseLibraryQuery, serializeLibraryQuery, type LibraryQuery, type LibrarySearchParams,
+} from "@/lib/library-query";
 import { AddSearch, type Lookup } from "./add-search";
-import { EntryList, LibrarySkeleton, type OpenEntry } from "./entry-list";
-import { contentKey, EntryPanel, type PanelContent } from "./entry-panel";
+import { headText, LibraryControls, plainClick } from "./controls";
+import { EntryList, filtered, LibrarySkeleton, type OpenEntry } from "./entry-list";
+import { contentKey, EntryPanel, type PanelContent, type Placement } from "./entry-panel";
 import { SignedInTop } from "./signed-in-top";
 import type { LibraryItem, LibraryView, SearchResult } from "./types";
 import "./library.css";
 
-// The open entry lives in the URL (?entry=<id>), so a reload or a new tab opens it again.
+// The open entry lives in the URL (?entry=<id>, beside the list's keys), so a reload or a new tab opens it again.
 const urlListeners = new Set<() => void>();
 
 function subscribeUrl(onChange: () => void) {
@@ -24,27 +29,34 @@ function subscribeUrl(onChange: () => void) {
   };
 }
 
+const urlParams = () => new URLSearchParams(window.location.search);
+
 function entryInUrl() {
-  return new URLSearchParams(window.location.search).get("entry");
+  return urlParams().get("entry");
 }
 
 function setEntryInUrl(id: string | null) {
-  window.history.replaceState(null, "", id ? `/library?entry=${encodeURIComponent(id)}` : "/library");
+  const params = urlParams();
+  if (id) params.set("entry", id);
+  else params.delete("entry");
+  window.history.replaceState(null, "", params.size ? `/library?${params}` : "/library");
   for (const onChange of urlListeners) onChange();
 }
 
-/** The current page, kept while a refreshed page loads. */
-function useResolved(library: Promise<LibraryView> | null) {
-  const [resolved, setResolved] = useState<LibraryView | null>(null);
+type Resolved = { view: LibraryView; query: LibraryQuery };
+
+/** The current page and the view it answers, kept while a refreshed page loads. */
+function useResolved(library: Promise<LibraryView> | null, query: LibraryQuery) {
+  const [resolved, setResolved] = useState<Resolved | null>(null);
   useEffect(() => {
     let live = true;
-    library?.then((list) => {
-      if (live) setResolved(list);
+    library?.then((view) => {
+      if (live) setResolved({ view, query });
     });
     return () => {
       live = false;
     };
-  }, [library]);
+  }, [library, query]);
   return resolved;
 }
 
@@ -55,6 +67,14 @@ const sameTitle = (a: { mediaType: string; tmdbId: number }, mediaType: string, 
 const caughtUp = (row: LibraryItem, saved: LibraryItem) =>
   row.id === saved.id && row.status === saved.status && row.rating === saved.rating && row.take === saved.take;
 
+/** Whether an entry's status and rating pass a view's status and Unrated filters (its medium can't change). */
+const inFilters = (item: LibraryItem, { status, unrated }: LibraryQuery) =>
+  (!status || item.status === status) && (!unrated || (item.status !== "watchlist" && item.rating === null));
+
+/** The view's filters and sort, without its page: a change of these is announced. */
+const listKey = (query: LibraryQuery) => serializeLibraryQuery({ ...query, page: 1 });
+const unfiltered = (query: LibraryQuery): LibraryQuery => ({ ...query, medium: null, status: null, unrated: false });
+
 /** The item or title a panel shows. */
 const source = (content: PanelContent | null) => content && (content.kind === "edit" ? content.item : content.title);
 
@@ -62,32 +82,49 @@ const source = (content: PanelContent | null) => content && (content.kind === "e
 // a double click can't open it (craft.md's Ban on controls left under the pointer).
 const CARD_GUARD_MS = 400;
 
+/** "Added <title> · page N" after an add, for the view it was added from (`at`); a list change ends it. */
+type AddNotice = { name: string; placement: Placement | null; at: string };
+
 /** The signed-in library. The static shell renders while the server checks the session. */
 export function LibraryScreen({ library, search }: {
   library: Promise<LibraryView> | null;
   search?: LibrarySearchParams;
 }) {
   const router = useRouter();
-  const resolved = useResolved(library);
-  const list = resolved?.items;
-  const linked = resolved?.linkedEntry;
+  const query = useMemo(() => parseLibraryQuery(search ?? {}), [search]);
+  const [controlsQuery, showControlsQuery] = useOptimistic(query); // the controls show a pick while it loads
+  const [, startNavigation] = useTransition();
+  const resolved = useResolved(library, query);
+  const list = resolved?.view.items;
+  const linked = resolved?.view.linkedEntry;
   const [added, setAdded] = useState<LibraryItem[]>([]); // saved here, before the refreshed list has them
   const [removed, setRemoved] = useState<string[]>([]); // deleted here: wins over a list or a reply from before
   const [adding, setAdding] = useState<SearchResult | null>(null);
+  const [announcement, setAnnouncement] = useState(""); // the head, once a new filter or sort's page is in
+  const [notice, setNotice] = useState<AddNotice | null>(null);
   const entryId = useSyncExternalStore(subscribeUrl, entryInUrl, () => null);
   const addInput = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  const jumped = useRef(false); // a page jump: focus goes to the list once its page is in
   const opener = useRef<HTMLElement | null>(null); // where focus returns when the panel closes
   const openKey = useRef<string | null>(null); // what the open panel shows, for saves and deletes that end later
   const cardsIgnoredUntil = useRef(0);
   const [instant, setInstant] = useState(true); // a panel opened by the URL or the keyboard appears without motion
 
-  // What was saved here wins until a refreshed list has it; from then on the list wins.
+  // What was saved here wins until a refreshed list has it; from then on the list wins. A new filter or sort's page
+  // announces the head once.
   const [viewSeen, setViewSeen] = useState(resolved);
   if (resolved !== viewSeen) {
     setViewSeen(resolved);
     setAdded((items) => items.filter((item) =>
       !list?.some((row) => caughtUp(row, item)) && !(linked && caughtUp(linked, item))));
+    if (resolved && viewSeen && listKey(resolved.query) !== listKey(viewSeen.query)) {
+      setAnnouncement(headText(resolved.view.total, resolved.query.sort));
+    }
   }
+  // The after-add notice lasts until the view changes (a filter, the sort, a page) or the next add replaces it.
+  if (notice && notice.at !== serializeLibraryQuery(query)) setNotice(null);
+
   const known = (match: (item: LibraryItem) => boolean) =>
     added.find(match) ?? list?.find(match) ?? (linked && match(linked) ? linked : undefined);
 
@@ -104,6 +141,34 @@ export function LibraryScreen({ library, search }: {
     openKey.current = current && contentKey(current);
   });
 
+  // The server answers a page past the end with the last page (after deleting the last page's only entry, say):
+  // bring the URL's page in line, so the URL, the pager and the list agree.
+  useEffect(() => {
+    if (!resolved || resolved.view.page === resolved.query.page) return;
+    router.replace(serializeLibraryQuery({ ...resolved.query, page: resolved.view.page }, urlParams()), { scroll: false });
+  }, [resolved, router]);
+
+  // After a page jump, focus goes to the start of the new page's list, with its top in view.
+  useEffect(() => {
+    if (!resolved || !jumped.current) return;
+    jumped.current = false;
+    listRef.current?.focus({ preventScroll: true });
+    listRef.current?.scrollIntoView({ block: "start" });
+  }, [resolved]);
+
+  /** Shows another view: a filter or the sort (`next`, keeping the URL's other keys), or a page link (`href`). */
+  function navigate(href: string, next: LibraryQuery, jump: boolean) {
+    jumped.current = jump;
+    if (listKey(next) !== listKey(query)) setAnnouncement(""); // so the same text after a change is said again
+    startNavigation(() => {
+      showControlsQuery(next);
+      router.push(href, { scroll: false });
+    });
+  }
+
+  const change = (next: LibraryQuery, jump = false) => navigate(serializeLibraryQuery(next, urlParams()), next, jump);
+  const jump = (href: string) => navigate(href, parseLibraryQuery(new URL(href, window.location.origin).searchParams), true);
+
   const lookup: Lookup = (result) => {
     const entry = known((item) => sameTitle(item, result.mediaType, result.id) && !removed.includes(item.id)) ?? null;
     // The search also knows entries this tab hasn't seen (added in another tab), unless this tab deleted it since.
@@ -118,7 +183,7 @@ export function LibraryScreen({ library, search }: {
     const id = entry?.id ?? result.entryId;
     if (logged && id) {
       if (list?.some((item) => item.id === id)) return setEntryInUrl(id);
-      const params = new URLSearchParams(window.location.search);
+      const params = urlParams();
       params.set("entry", id);
       return router.replace(serializeLibraryQuery(parseLibraryQuery(search ?? params), params), { scroll: false });
     }
@@ -139,11 +204,12 @@ export function LibraryScreen({ library, search }: {
   }
 
   // A save or delete that ends after its panel moved on (closed, or showing another entry) leaves that panel be.
-  function saved(entry: Entry, content: PanelContent) {
+  function saved(entry: Entry, content: PanelContent, placement: Placement | null) {
     const { id, mediaType, tmdbId, status, rating, take } = entry;
     const title = content.kind === "add" ? content.title : content.item.title;
     const item: LibraryItem = { id, mediaType, tmdbId, status, rating, take, title };
     setAdded((items) => [...items.filter((other) => other.id !== id), item]);
+    if (content.kind === "add") setNotice({ name: content.title.name, placement, at: serializeLibraryQuery(query) });
     if (openKey.current === contentKey(content)) close();
   }
 
@@ -155,8 +221,17 @@ export function LibraryScreen({ library, search }: {
     close();
   }
 
-  const count = list?.length;
+  /** A card stays until a refreshed page says otherwise, unless this tab deleted its entry or saved it out of this
+   *  view's filters, or changed its rating on a sort by rating that spans pages (it may belong on another page). */
+  function belongs(row: LibraryItem, pageCount: number) {
+    if (removed.includes(row.id)) return false;
+    const mine = added.find((item) => item.id === row.id);
+    if (!mine || caughtUp(row, mine)) return true;
+    return inFilters(mine, query) && !(query.sort === "rating" && pageCount > 1 && mine.rating !== row.rating);
+  }
+
   const panelOpen = current !== null;
+  const emptyLibrary = resolved?.view.total === 0 && !filtered(resolved.query);
 
   return (
     <SitePage>
@@ -165,17 +240,29 @@ export function LibraryScreen({ library, search }: {
       </SignedInTop>
 
       <main className="lib-main" inert={panelOpen}>
-        {search?.verified === "1" && <Notice className="lib-notice">Email confirmed.</Notice>}
+        {notice ? (
+          <AddedNotice notice={notice} query={query} onFollow={jump} />
+        ) : (
+          search?.verified === "1" && <Notice className="lib-notice">Email confirmed.</Notice>
+        )}
         <div className="lib-head">
           <h1 className="lib-h1">Library</h1>
-          {count !== undefined && <p className="lib-count">{count} {count === 1 ? "title" : "titles"} · A–Z</p>}
+          {resolved && <p className="lib-count">{headText(resolved.view.total, resolved.query.sort)}</p>}
         </div>
+        <p role="status" className="sr-only">{announcement}</p>
+        {/* Held (in place, unseen) until the first page is in, so the list doesn't move when it shows. */}
+        {!emptyLibrary && <LibraryControls query={controlsQuery} onChange={(next) => change(next)} held={!resolved} />}
         <Suspense fallback={<LibrarySkeleton />}>
           {library ? (
             <EntryList
               library={library}
+              query={query}
+              belongs={belongs}
+              listRef={listRef}
               onOpen={openCard}
               onAdd={() => addInput.current?.focus()}
+              onClear={() => change(unfiltered(query), true)}
+              onJump={jump}
             />
           ) : (
             <LibrarySkeleton />
@@ -196,5 +283,27 @@ export function LibraryScreen({ library, search }: {
         onDeleted={deleted}
       />
     </SitePage>
+  );
+}
+
+/** "Added <title> · page N", linking to that page of this view; when the filters hide the title, its page among all
+ *  titles under the same sort. */
+function AddedNotice({ notice: { name, placement }, query, onFollow }: {
+  notice: AddNotice;
+  query: LibraryQuery;
+  onFollow: (href: string) => void;
+}) {
+  if (!placement) return <Notice className="lib-notice">Added {name}</Notice>;
+  const href = serializeLibraryQuery({ ...(placement.hidden ? unfiltered(query) : query), page: placement.page });
+  function follow(event: MouseEvent<HTMLAnchorElement>) {
+    if (!plainClick(event)) return;
+    event.preventDefault();
+    onFollow(href);
+  }
+  return (
+    <Notice className="lib-notice">
+      Added {name} · <a className="site-link" href={href} onClick={follow}>page {placement.page}</a>
+      {placement.hidden && " of all titles"}
+    </Notice>
   );
 }
