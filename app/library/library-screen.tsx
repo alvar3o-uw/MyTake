@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import {
-  Suspense, useEffect, useMemo, useOptimistic, useRef, useState, useSyncExternalStore, useTransition, type MouseEvent,
+  Suspense, useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useSyncExternalStore, useTransition,
+  type MouseEvent,
 } from "react";
 import { Notice, SiteFooter, SitePage } from "@/app/_site/chrome";
 import type { Entry } from "@/lib/dal";
@@ -44,29 +45,43 @@ function setEntryInUrl(id: string | null) {
 }
 
 type Resolved = { view: LibraryView; query: LibraryQuery };
+/** `readKey` and `shownKey`: the filters and sort of the last page read, and of the last view shown (read or failed). */
+type Settled = { resolved: Resolved | null; failed: boolean; changed: boolean; readKey: string | null; shownKey: string | null };
+
+/** The view's filters and sort, without its page: a change of these is announced. */
+const listKey = (query: LibraryQuery) => serializeLibraryQuery({ ...query, page: 1 });
 
 /** The current page and the view it answers, kept while a refreshed page loads. `failed`: the last page asked for
- *  couldn't be read, and none has been read since (the list area shows the failure; see `ListBoundary`). */
+ *  couldn't be read, and none has been read since (the list area shows the failure; see `ListBoundary`). `changed`:
+ *  this page's filters or sort differ from the last page read's, or from a view that failed since (so Back to the
+ *  last good view counts, and a retry of the same view doesn't); never on the first page read. */
 function useResolved(library: Promise<LibraryView> | null, query: LibraryQuery) {
-  const [resolved, setResolved] = useState<Resolved | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [settled, setSettled] = useState<Settled>({
+    resolved: null, failed: false, changed: false, readKey: null, shownKey: null,
+  });
   useEffect(() => {
     let live = true;
+    const key = listKey(query);
     library?.then(
       (view) => {
         if (!live) return;
-        setResolved({ view, query });
-        setFailed(false);
+        setSettled(({ readKey, shownKey }) => ({
+          resolved: { view, query },
+          failed: false,
+          changed: readKey !== null && (key !== readKey || key !== shownKey),
+          readKey: key,
+          shownKey: key,
+        }));
       },
       () => {
-        if (live) setFailed(true);
+        if (live) setSettled((last) => ({ ...last, failed: true, shownKey: key }));
       },
     );
     return () => {
       live = false;
     };
   }, [library, query]);
-  return { resolved, failed };
+  return settled;
 }
 
 const sameTitle = (a: { mediaType: string; tmdbId: number }, mediaType: string, tmdbId: number) =>
@@ -80,8 +95,6 @@ const caughtUp = (row: LibraryItem, saved: LibraryItem) =>
 const inFilters = (item: LibraryItem, { status, unrated }: LibraryQuery) =>
   (!status || item.status === status) && (!unrated || (item.status !== "watchlist" && item.rating === null));
 
-/** The view's filters and sort, without its page: a change of these is announced. */
-const listKey = (query: LibraryQuery) => serializeLibraryQuery({ ...query, page: 1 });
 const unfiltered = (query: LibraryQuery): LibraryQuery => ({ ...query, medium: null, status: null, unrated: false });
 
 /** The item or title a panel shows. */
@@ -103,7 +116,7 @@ export function LibraryScreen({ library, search }: {
   const query = useMemo(() => parseLibraryQuery(search ?? {}), [search]);
   const [controlsQuery, showControlsQuery] = useOptimistic(query); // the controls show a pick while it loads
   const [, startNavigation] = useTransition();
-  const { resolved, failed } = useResolved(library, query);
+  const { resolved, failed, changed } = useResolved(library, query);
   const list = resolved?.view.items;
   const linked = resolved?.view.linkedEntry;
   const [added, setAdded] = useState<LibraryItem[]>([]); // saved here, before the refreshed list has them
@@ -114,7 +127,11 @@ export function LibraryScreen({ library, search }: {
   const [adds, setAdds] = useState(0); // adds saved here: each one clears the Add field
   const entryId = useSyncExternalStore(subscribeUrl, entryInUrl, () => null);
   const addInput = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLOListElement>(null);
+  // The list, or the empty message in its place: focus goes there after a page jump or a retry.
+  const listStart = useRef<HTMLElement | null>(null);
+  const markListStart = useCallback((node: HTMLElement | null) => {
+    listStart.current = node;
+  }, []);
   const jumped = useRef(false); // a page jump: focus goes to the list once its page is in
   const opener = useRef<HTMLElement | null>(null); // where focus returns when the panel closes
   const openKey = useRef<string | null>(null); // what the open panel shows, for saves and deletes that end later
@@ -136,9 +153,7 @@ export function LibraryScreen({ library, search }: {
     setViewSeen(resolved);
     setAdded((items) => items.filter((item) =>
       !list?.some((row) => caughtUp(row, item)) && !(linked && caughtUp(linked, item))));
-    if (resolved && viewSeen && listKey(resolved.query) !== listKey(viewSeen.query)) {
-      setAnnouncement(headText(resolved.view.total, resolved.query.sort));
-    }
+    if (resolved && changed) setAnnouncement(headText(resolved.view.total, resolved.query.sort));
   }
   // The after-add notice lasts until the view changes (a filter, the sort, a page) or the next add replaces it.
   if (notice && notice.at !== serializeLibraryQuery(query)) setNotice(null);
@@ -166,12 +181,13 @@ export function LibraryScreen({ library, search }: {
     router.replace(serializeLibraryQuery({ ...resolved.query, page: resolved.view.page }, urlParams()), { scroll: false });
   }, [resolved, router]);
 
-  // After a page jump, focus goes to the start of the new page's list, with its top in view.
+  // After a page jump or a retry, focus goes to the start of the new page's list (or the empty message in its place),
+  // with its top in view.
   useEffect(() => {
     if (!resolved || !jumped.current) return;
     jumped.current = false;
-    listRef.current?.focus({ preventScroll: true });
-    listRef.current?.scrollIntoView({ block: "start" });
+    listStart.current?.focus({ preventScroll: true });
+    listStart.current?.scrollIntoView({ block: "start" });
   }, [resolved]);
 
   /** Shows another view: a filter or the sort (`next`, keeping the URL's other keys), or a page link (`href`). */
@@ -252,7 +268,7 @@ export function LibraryScreen({ library, search }: {
     return moved ? null : mine;
   }
 
-  // Try again re-reads the requested view; focus then goes to its list, as after a page jump.
+  // Try again re-reads the requested view; focus then goes to its list (or the empty message), as after a page jump.
   function retry() {
     jumped.current = true;
     router.refresh();
@@ -290,7 +306,7 @@ export function LibraryScreen({ library, search }: {
                 library={library}
                 query={query}
                 present={present}
-                listRef={listRef}
+                listStart={markListStart}
                 onOpen={openCard}
                 onAdd={() => addInput.current?.focus()}
                 onClear={() => change(unfiltered(query), true)}

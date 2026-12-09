@@ -112,6 +112,63 @@ test("3 a filter change that can't be read hides the previous view's count and p
   expect(card("Paper Maze")).toBeTruthy();
 });
 
+// ---- The final verify (Dec 9): focus after a retry into an empty view, and Back from a view that failed ----
+
+for (const [search, message] of [[{ medium: "tv" }, "No titles match these filters"], [{}, "Your library is empty"]] as const) {
+  test(`3 when Try again reads an empty view, focus goes to its message in the list's place ("${message}")`, async () => {
+    quiet();
+    const { user, next } = await show(search, failing());
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await next(search, view([]));
+    expect(document.activeElement).toBe(screen.getByText(message));
+  });
+}
+
+test("3 when Try again reads a nonempty view, focus still goes to its list", async () => {
+  quiet();
+  const { user, next } = await show({}, failing());
+
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await next({}, view([copperKite]));
+  expect(document.activeElement).toBe(screen.getByRole("list", { name: "Your library" }));
+});
+
+test("6 Back from a view that couldn't be read to the last good view announces its head once", async () => {
+  quiet();
+  const { next } = await show({}, view([paperMaze]));
+  const region = screen.getAllByRole("status").find((status) => status.classList.contains("sr-only"))!;
+  const said: string[] = [];
+  const observer = new MutationObserver(() => said.push(region.textContent ?? ""));
+  observer.observe(region, { childList: true, characterData: true, subtree: true });
+
+  await next({ medium: "film" }, failing());
+  expect(screen.getByRole("alert").textContent).toBe(FAILED);
+  await next({}, view([paperMaze])); // Back
+  await next({}, view([paperMaze])); // the same view refreshed
+  observer.disconnect();
+
+  expect(count()).toBe("1 title · Your rating");
+  expect(said.filter(Boolean)).toEqual(["1 title · Your rating"]);
+});
+
+test("6 a retry that reads the view whose read failed announces its head once", async () => {
+  quiet();
+  const { user, next } = await show({}, view([paperMaze]));
+  const region = screen.getAllByRole("status").find((status) => status.classList.contains("sr-only"))!;
+  const said: string[] = [];
+  const observer = new MutationObserver(() => said.push(region.textContent ?? ""));
+  observer.observe(region, { childList: true, characterData: true, subtree: true });
+
+  await next({ medium: "film" }, failing());
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await next({ medium: "film" }, view([copperKite])); // the retry's page
+  await next({ medium: "film" }, view([copperKite])); // the same view refreshed
+  observer.disconnect();
+
+  expect(said.filter(Boolean)).toEqual(["1 title · Your rating"]);
+});
+
 // ---- 4: the Add field after an add ----
 
 async function pickKite(user: ReturnType<typeof userEvent.setup>) {

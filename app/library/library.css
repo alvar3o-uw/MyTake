@@ -485,9 +485,12 @@
   background: var(--mt-surface);
 }
 
+/* After a retry or a jump into an empty view, its message takes focus in the list's place (no ring, as the list). */
 .lib-empty-title {
   margin: 0;
   font: 500 var(--mt-size-title) / 1.2 var(--mt-display);
+  scroll-margin-top: calc(72px + var(--mt-space-6));
+  outline: none;
 }
 
 .lib-empty-text {
@@ -1080,7 +1083,8 @@ a.lib-entry:active:not(:focus-visible) {
     margin-top: var(--mt-space-7);
   }
 
-  .lib-library {
+  .lib-library,
+  .lib-empty-title {
     scroll-margin-top: calc(122px + var(--mt-space-4));
   }
 

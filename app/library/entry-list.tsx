@@ -2,7 +2,7 @@
 
 import { Plus } from "lucide-react";
 import { unstable_rethrow } from "next/navigation";
-import { Component, use, useTransition, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { Component, use, useTransition, type MouseEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -44,11 +44,12 @@ function EntryCard({ item, href, onOpen }: { item: LibraryItem; href: string; on
 /** The current page: poster cards from 768px, a poster wall below, then the pager. `query` is the view `library`
  *  answers; `present` gives each row's card as this tab last saved it, or none if a save or delete here took it off
  *  the page, until the refreshed page arrives. */
-export function EntryList({ library, query, present, listRef, onOpen, onAdd, onClear, onJump }: {
+export function EntryList({ library, query, present, listStart, onOpen, onAdd, onClear, onJump }: {
   library: Promise<LibraryView>;
   query: LibraryQuery;
   present: (row: LibraryItem, pageCount: number) => LibraryItem | null;
-  listRef: RefObject<HTMLOListElement | null>;
+  /** Marks what stands at the list's start (the list, or an empty message), where focus goes after a jump. */
+  listStart: (node: HTMLElement | null) => void;
   onOpen: OpenEntry;
   onAdd: () => void;
   onClear: () => void;
@@ -59,7 +60,7 @@ export function EntryList({ library, query, present, listRef, onOpen, onAdd, onC
   if (total === 0 && filtered(query)) {
     return (
       <div className="lib-empty">
-        <p className="lib-empty-title">No titles match these filters</p>
+        <p ref={listStart} tabIndex={-1} className="lib-empty-title">No titles match these filters</p>
         <Button onClick={onClear}>Clear filters</Button>
       </div>
     );
@@ -68,7 +69,7 @@ export function EntryList({ library, query, present, listRef, onOpen, onAdd, onC
   if (total === 0) {
     return (
       <div className="lib-empty">
-        <p className="lib-empty-title">Your library is empty</p>
+        <p ref={listStart} tabIndex={-1} className="lib-empty-title">Your library is empty</p>
         <p className="lib-empty-text">
           Search for a film, show or anime, then log it with a status, a 0.0–10.0 rating and your take.
         </p>
@@ -80,10 +81,10 @@ export function EntryList({ library, query, present, listRef, onOpen, onAdd, onC
     );
   }
 
-  // The list takes focus after a page jump (the screen moves it), so it's focusable but not a Tab stop.
+  // The list (or an empty message) takes focus after a page jump or a retry, so it's focusable but not a Tab stop.
   return (
     <>
-      <ol ref={listRef} tabIndex={-1} className="lib-library" aria-label="Your library">
+      <ol ref={listStart} tabIndex={-1} className="lib-library" aria-label="Your library">
         {items.flatMap((row) => present(row, pageCount) ?? []).map((item) => (
           <li key={item.id}>
             <EntryCard
