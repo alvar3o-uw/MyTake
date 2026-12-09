@@ -11,6 +11,7 @@ import { LibraryScreen } from "@/app/library/library-screen";
 import SignInPage from "@/app/sign-in/page";
 import { confirmEmail, getLiveSession } from "@/lib/auth-client";
 import { getSignedInEmail } from "@/lib/dal";
+import { libraryView } from "./library-fixtures";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }));
 
@@ -171,7 +172,7 @@ test("the click posts the token, and confirmed loads /library?verified=1 in full
 
 test("the library with ?verified=1 says the email is confirmed, under the top bar and above the page head", async () => {
   await act(async () => {
-    render(<LibraryScreen entries={Promise.resolve([])} searchParams={Promise.resolve({ verified: "1" })} />);
+    render(<LibraryScreen library={libraryView()} search={{ verified: "1" }} />);
   });
 
   const notice = await screen.findByRole("status");
@@ -184,7 +185,7 @@ test("the library with ?verified=1 says the email is confirmed, under the top ba
 
 test("the library without ?verified=1 shows no notice, nor while its list loads", async () => {
   await act(async () => {
-    render(<LibraryScreen entries={null} searchParams={Promise.resolve({ verified: "0" })} />);
+    render(<LibraryScreen library={null} search={{ verified: "0" }} />);
   });
 
   expect(screen.queryByText("Email confirmed.")).toBeNull();

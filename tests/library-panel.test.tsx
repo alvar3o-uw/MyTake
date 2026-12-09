@@ -154,7 +154,7 @@ test("a deleted entry's save says so", async () => {
 });
 
 test("a saved add closes the panel and its search result then reads In library", async () => {
-  add.mockResolvedValue({ ok: true, entry: { ...copperKite, ...saved, take: null } });
+  add.mockResolvedValue({ ok: true, entry: { ...copperKite, ...saved, take: null }, placement: { hidden: false, page: 1 } });
   const { user, dialog } = await openAdd();
 
   await user.click(within(dialog).getByRole("button", { name: "Add to library" }));

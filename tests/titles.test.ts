@@ -6,8 +6,9 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { POST } from "../app/api/auth/[...all]/route";
-import { addEntry, getEntry, listEntries } from "../lib/dal";
+import { addEntry, getEntry, listLibrary } from "../lib/dal";
 import { entries } from "../lib/db/schema";
+import { parseLibraryQuery } from "../lib/library-query";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ cacheLife: vi.fn() }));
@@ -48,6 +49,10 @@ async function signIn() {
   return id;
 }
 
+async function listed() {
+  return (await listLibrary(parseLibraryQuery({ sort: "title" }))).items;
+}
+
 beforeAll(async () => {
   vi.stubEnv("BETTER_AUTH_URL", origin);
   vi.stubEnv("BETTER_AUTH_SECRET", randomBytes(32).toString("hex"));
@@ -81,7 +86,7 @@ test("AC2 fills missing titles and shares them across owners and read paths", as
   await db.insert(entries).values([{ ...film, userId: owner }, { ...show, userId: owner }]);
   fetchCatalog.mockImplementation(async (input) => String(input).includes("/movie/") ? filmReply() : showReply());
 
-  expect(await listEntries()).toMatchObject([
+  expect(await listed()).toMatchObject([
     { ...show, userId: owner, title: { name: romaji, isRomaji: true, year: 2025, medium: "Anime" } },
     { ...film, userId: owner, title: { name: "Paper Beacon", posterUrl: "https://image.tmdb.org/t/p/w500/paper-beacon.jpg" } },
   ]);
@@ -93,7 +98,7 @@ test("AC2 fills missing titles and shares them across owners and read paths", as
 
   fetchCatalog.mockResolvedValueOnce(filmReply(otherUntried.tmdbId));
   expect(await getEntry(otherUntried.id)).toMatchObject({ ...otherUntried, title: { name: "Paper Beacon" } });
-  await listEntries();
+  await listed();
   expect(fetchCatalog).toHaveBeenCalledTimes(3);
 });
 
@@ -107,11 +112,11 @@ test("AC2 makes one attempt per key and sorts unavailable titles last", async ()
     return new Response(null, { status: path.endsWith(`/${gone.tmdbId}`) ? 404 : 502 });
   });
 
-  const first = await listEntries();
+  const first = await listed();
   expect(first[0]).toMatchObject({ ...seeded[2], title: { name: "Paper Beacon" } });
   expect(first.slice(1)).toEqual(expect.arrayContaining(seeded.slice(0, 2).map((entry) => ({ ...entry, title: null }))));
   expect(fetchCatalog).toHaveBeenCalledTimes(3);
-  expect(await listEntries()).toEqual(first);
+  expect(await listed()).toEqual(first);
   expect(await getEntry(seeded[0].id)).toMatchObject({ title: null });
   expect(await getEntry(seeded[1].id)).toMatchObject({ title: null });
   expect(fetchCatalog).toHaveBeenCalledTimes(3);
@@ -141,7 +146,7 @@ test("AC2 budget leaves the rest as pending rows", async () => {
     return filmReply(id);
   });
 
-  const listing = listEntries();
+  const listing = listed();
   await started.promise;
   await vi.advanceTimersByTimeAsync(2500);
   expect(await listing).toMatchObject(tmdbIds.map(() => ({ title: null })));
@@ -156,7 +161,7 @@ test("AC2 budget leaves the rest as pending rows", async () => {
   })));
   const count = fetchCatalog.mock.calls.length;
   await vi.advanceTimersByTimeAsync(2000);
-  expect(await listEntries()).toMatchObject(tmdbIds.map(() => ({ title: null })));
+  expect(await listed()).toMatchObject(tmdbIds.map(() => ({ title: null })));
   expect(fetchCatalog).toHaveBeenCalledTimes(count);
 });
 
@@ -178,7 +183,7 @@ test("AC3 add stores the title from its single check and updates the shared copy
   await signIn();
   fetchCatalog.mockResolvedValueOnce(showReply("Paper Lantern", input.tmdbId));
   expect(await addEntry(input)).toMatchObject({ ok: true, entry: input });
-  expect(await listEntries()).toMatchObject([{ title: { name: "Paper Lantern" } }]);
+  expect(await listed()).toMatchObject([{ title: { name: "Paper Lantern" } }]);
   expect(fetchCatalog).toHaveBeenCalledTimes(2);
 });
 

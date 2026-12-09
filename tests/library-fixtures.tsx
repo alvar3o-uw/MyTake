@@ -3,7 +3,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { LibraryScreen } from "@/app/library/library-screen";
-import type { LibraryItem, SearchResult } from "@/app/library/types";
+import type { LibraryItem, LibraryView, SearchResult } from "@/app/library/types";
 
 const poster = (name: string) => `https://image.tmdb.org/t/p/w500/${name}.jpg`;
 
@@ -79,13 +79,17 @@ export function advance(ms: number) {
   return act(() => vi.advanceTimersByTimeAsync(ms));
 }
 
+export function libraryView(items: LibraryItem[] = []): Promise<LibraryView> {
+  return Promise.resolve({ items, total: items.length, page: 1, pageCount: 1, linkedEntry: null });
+}
+
 export async function renderLibrary(items: LibraryItem[] | null = [copperKite, paperMaze, quietHarbor]) {
   const user = userEvent.setup({
     advanceTimers: (ms) => (vi.isFakeTimers() ? vi.advanceTimersByTime(ms) : undefined),
   });
-  const entries = items === null ? new Promise<LibraryItem[]>(() => {}) : Promise.resolve(items);
+  const library = items === null ? new Promise<LibraryView>(() => {}) : libraryView(items);
   await act(async () => {
-    render(<LibraryScreen entries={entries} />);
+    render(<LibraryScreen library={library} />);
   });
   return user;
 }

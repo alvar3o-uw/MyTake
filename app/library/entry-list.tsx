@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { EntryBody, Poster } from "./badges";
-import type { LibraryItem } from "./types";
+import type { LibraryItem, LibraryView } from "./types";
 
 /** `byKeyboard`: opened with Enter (a click with no pointer presses), so the panel opens without motion. */
 export type OpenEntry = (item: LibraryItem, byKeyboard: boolean, card: HTMLElement) => void;
@@ -33,13 +33,13 @@ function EntryCard({ item, onOpen }: { item: LibraryItem; onOpen: OpenEntry }) {
   );
 }
 
-/** The A–Z list: poster cards from 768px, a poster wall below. */
-export function EntryList({ entries, onOpen, onAdd }: {
-  entries: Promise<LibraryItem[]>;
+/** The current page: poster cards from 768px, a poster wall below. */
+export function EntryList({ library, onOpen, onAdd }: {
+  library: Promise<LibraryView>;
   onOpen: OpenEntry;
   onAdd: () => void;
 }) {
-  const items = use(entries);
+  const { items } = use(library);
 
   if (items.length === 0) {
     return (

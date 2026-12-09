@@ -8,6 +8,7 @@ import { LibraryScreen } from "@/app/library/library-screen";
 import type { LibraryItem } from "@/app/library/types";
 import SignInPage from "@/app/sign-in/page";
 import SignUpPage from "@/app/sign-up/page";
+import { libraryView } from "./library-fixtures";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }) }));
 vi.mock("@/lib/auth-client", () => ({ signUp: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }));
@@ -67,7 +68,7 @@ test("sign-in without ?reset=done shows no notice", async () => {
 // ---- AC10: Account in the library's top bar ----
 
 test("the library's top bar has Account beside Sign out, opening /account", async () => {
-  await show(<LibraryScreen entries={Promise.resolve([])} />);
+  await show(<LibraryScreen library={libraryView()} />);
 
   const bar = screen.getByRole("banner");
   const account = within(bar).getByRole("link", { name: "Account" });

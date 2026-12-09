@@ -6,8 +6,9 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { getAuth } from "../lib/auth";
-import { addEntry, listEntries, listSampleEntries, verifySession } from "../lib/dal";
+import { addEntry, listLibrary, listSampleEntries, verifySession } from "../lib/dal";
 import { entries } from "../lib/db/schema";
+import { parseLibraryQuery } from "../lib/library-query";
 import { checkTitle, getTitleDetails, type CatalogTitle } from "../lib/tmdb";
 
 const { headers } = vi.hoisted(() => ({ headers: vi.fn<() => Promise<Headers>>() }));
@@ -79,7 +80,7 @@ test("prerender waits for request headers before initializing auth without env",
   expect(headers).toHaveBeenCalledOnce();
 });
 
-test("listEntries returns the two ready titles by 2500 ms and lets the late lookup finish", async () => {
+test("listLibrary returns the two ready titles by 2500 ms and lets the late lookup finish", async () => {
   const userId = await signUp();
   await db.insert(entries).values(catalog.map(({ id, mediaType }): typeof entries.$inferInsert => ({
     userId, tmdbId: id, mediaType, status: "watchlist",
@@ -94,7 +95,7 @@ test("listEntries returns the two ready titles by 2500 ms and lets the late look
   });
 
   const result = vi.fn();
-  const listing = listEntries().then(result);
+  const listing = listLibrary(parseLibraryQuery({ sort: "title" })).then(({ items }) => result(items));
   await started.promise;
   await vi.advanceTimersByTimeAsync(2500);
   try {

@@ -1,14 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Suspense, use, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Notice, SiteFooter, SitePage } from "@/app/_site/chrome";
 import type { Entry } from "@/lib/dal";
+import { parseLibraryQuery, serializeLibraryQuery, type LibrarySearchParams } from "@/lib/library-query";
 import { AddSearch, type Lookup } from "./add-search";
 import { EntryList, LibrarySkeleton, type OpenEntry } from "./entry-list";
 import { contentKey, EntryPanel, type PanelContent } from "./entry-panel";
 import { SignedInTop } from "./signed-in-top";
-import type { LibraryItem, SearchResult } from "./types";
+import type { LibraryItem, LibraryView, SearchResult } from "./types";
 import "./library.css";
 
 // The open entry lives in the URL (?entry=<id>), so a reload or a new tab opens it again.
@@ -32,18 +33,18 @@ function setEntryInUrl(id: string | null) {
   for (const onChange of urlListeners) onChange();
 }
 
-/** The list once it's in, kept while a refreshed list loads; null until then. */
-function useResolved(entries: Promise<LibraryItem[]> | null) {
-  const [resolved, setResolved] = useState<LibraryItem[] | null>(null);
+/** The current page, kept while a refreshed page loads. */
+function useResolved(library: Promise<LibraryView> | null) {
+  const [resolved, setResolved] = useState<LibraryView | null>(null);
   useEffect(() => {
     let live = true;
-    entries?.then((list) => {
+    library?.then((list) => {
       if (live) setResolved(list);
     });
     return () => {
       live = false;
     };
-  }, [entries]);
+  }, [library]);
   return resolved;
 }
 
@@ -57,27 +58,19 @@ const caughtUp = (row: LibraryItem, saved: LibraryItem) =>
 /** The item or title a panel shows. */
 const source = (content: PanelContent | null) => content && (content.kind === "edit" ? content.item : content.title);
 
-/** The library's search params, read where they're shown (inside Suspense). */
-export type LibrarySearch = Promise<{ verified?: string | string[] }>;
-
-/** After a confirm link signs in (/library?verified=1, F3b AC5): under the top bar, above the page head. */
-function VerifiedNotice({ searchParams }: { searchParams: LibrarySearch }) {
-  const { verified } = use(searchParams);
-  return verified === "1" ? <Notice className="lib-notice">Email confirmed.</Notice> : null;
-}
-
 // After the panel closes, a card may sit where Save, Add or Close was: ignore pointer clicks on cards this long, so
 // a double click can't open it (craft.md's Ban on controls left under the pointer).
 const CARD_GUARD_MS = 400;
 
-/** The signed-in library: top bar with the Add field, the A–Z list, and the entry panel. `entries` is null while
- *  the session check runs (the static shell), then a promise that resolves once TMDB titles are in. */
-export function LibraryScreen({ entries, searchParams }: {
-  entries: Promise<LibraryItem[]> | null;
-  searchParams?: LibrarySearch;
+/** The signed-in library. The static shell renders while the server checks the session. */
+export function LibraryScreen({ library, search }: {
+  library: Promise<LibraryView> | null;
+  search?: LibrarySearchParams;
 }) {
   const router = useRouter();
-  const list = useResolved(entries);
+  const resolved = useResolved(library);
+  const list = resolved?.items;
+  const linked = resolved?.linkedEntry;
   const [added, setAdded] = useState<LibraryItem[]>([]); // saved here, before the refreshed list has them
   const [removed, setRemoved] = useState<string[]>([]); // deleted here: wins over a list or a reply from before
   const [adding, setAdding] = useState<SearchResult | null>(null);
@@ -89,14 +82,16 @@ export function LibraryScreen({ entries, searchParams }: {
   const [instant, setInstant] = useState(true); // a panel opened by the URL or the keyboard appears without motion
 
   // What was saved here wins until a refreshed list has it; from then on the list wins.
-  const [listSeen, setListSeen] = useState(list);
-  if (list !== listSeen) {
-    setListSeen(list);
-    setAdded((items) => items.filter((item) => !list?.some((row) => caughtUp(row, item))));
+  const [viewSeen, setViewSeen] = useState(resolved);
+  if (resolved !== viewSeen) {
+    setViewSeen(resolved);
+    setAdded((items) => items.filter((item) =>
+      !list?.some((row) => caughtUp(row, item)) && !(linked && caughtUp(linked, item))));
   }
-  const known = (match: (item: LibraryItem) => boolean) => added.find(match) ?? list?.find(match);
+  const known = (match: (item: LibraryItem) => boolean) =>
+    added.find(match) ?? list?.find(match) ?? (linked && match(linked) ? linked : undefined);
 
-  const editing = entryId ? known((item) => item.id === entryId) : undefined;
+  const editing = entryId && !removed.includes(entryId) ? known((item) => item.id === entryId) : undefined;
   const current: PanelContent | null = editing
     ? { kind: "edit", item: editing }
     : adding ? { kind: "add", title: adding } : null;
@@ -120,10 +115,12 @@ export function LibraryScreen({ entries, searchParams }: {
     opener.current = addInput.current;
     setInstant(byKeyboard);
     const { logged, entry } = lookup(result);
-    if (entry) return setEntryInUrl(entry.id);
-    if (logged && result.entryId) {
-      if (list) router.refresh(); // the list here doesn't have it yet: fetch one that does
-      return setEntryInUrl(result.entryId); // opens once the list has it
+    const id = entry?.id ?? result.entryId;
+    if (logged && id) {
+      if (list?.some((item) => item.id === id)) return setEntryInUrl(id);
+      const params = new URLSearchParams(window.location.search);
+      params.set("entry", id);
+      return router.replace(serializeLibraryQuery(parseLibraryQuery(search ?? params), params), { scroll: false });
     }
     setAdding(result);
   }
@@ -164,23 +161,19 @@ export function LibraryScreen({ entries, searchParams }: {
   return (
     <SitePage>
       <SignedInTop here="/library" inert={panelOpen}>
-        <AddSearch inputRef={addInput} lookup={lookup} onPick={pick} shell={entries === null} />
+        <AddSearch inputRef={addInput} lookup={lookup} onPick={pick} shell={library === null} />
       </SignedInTop>
 
       <main className="lib-main" inert={panelOpen}>
-        {searchParams && (
-          <Suspense fallback={null}>
-            <VerifiedNotice searchParams={searchParams} />
-          </Suspense>
-        )}
+        {search?.verified === "1" && <Notice className="lib-notice">Email confirmed.</Notice>}
         <div className="lib-head">
           <h1 className="lib-h1">Library</h1>
           {count !== undefined && <p className="lib-count">{count} {count === 1 ? "title" : "titles"} · A–Z</p>}
         </div>
         <Suspense fallback={<LibrarySkeleton />}>
-          {entries ? (
+          {library ? (
             <EntryList
-              entries={entries}
+              library={library}
               onOpen={openCard}
               onAdd={() => addInput.current?.focus()}
             />
@@ -193,6 +186,7 @@ export function LibraryScreen({ entries, searchParams }: {
       <SiteFooter signedIn inert={panelOpen} />
 
       <EntryPanel
+        search={search}
         open={panelOpen}
         content={shown}
         instant={instant}

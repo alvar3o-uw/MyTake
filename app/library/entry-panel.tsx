@@ -3,6 +3,7 @@
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, useState, useTransition, type FormEvent, type KeyboardEvent } from "react";
 import { addEntryAction, deleteEntryAction, updateEntryAction } from "@/app/actions/entries";
+import type { LibrarySearchParams } from "@/lib/library-query";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerClose, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
 import { Input } from "@/components/ui/input";
@@ -64,7 +65,7 @@ export function contentKey(content: PanelContent) {
 /** One panel for adding and editing an entry (Q52): a drawer from the right, or a bottom sheet on phones.
  *  `instant`: opened from the keyboard (or the URL), so it appears without motion. `returnFocus`: where focus goes
  *  on close (the card that opened it, or the Add field). */
-export function EntryPanel({ open, content, instant, returnFocus, onClose, onSaved, onDeleted }: {
+export function EntryPanel({ open, content, instant, returnFocus, onClose, onSaved, onDeleted, search }: {
   open: boolean;
   content: PanelContent | null;
   instant: boolean;
@@ -72,6 +73,7 @@ export function EntryPanel({ open, content, instant, returnFocus, onClose, onSav
   onClose: () => void;
   onSaved: (entry: Entry, content: PanelContent) => void;
   onDeleted: (id: string) => void;
+  search?: LibrarySearchParams;
 }) {
   const wide = useWide();
   return (
@@ -83,17 +85,18 @@ export function EntryPanel({ open, content, instant, returnFocus, onClose, onSav
         finalFocus={() => returnFocus() ?? true}
       >
         {content && (
-          <EntryForm key={contentKey(content)} content={content} onSaved={onSaved} onDeleted={onDeleted} />
+          <EntryForm key={contentKey(content)} content={content} onSaved={onSaved} onDeleted={onDeleted} search={search} />
         )}
       </DrawerContent>
     </Drawer>
   );
 }
 
-function EntryForm({ content, onSaved, onDeleted }: {
+function EntryForm({ content, onSaved, onDeleted, search }: {
   content: PanelContent;
   onSaved: (entry: Entry, content: PanelContent) => void;
   onDeleted: (id: string) => void;
+  search?: LibrarySearchParams;
 }) {
   const id = useId();
   const editing = content.kind === "edit" ? content.item : null;
@@ -140,7 +143,7 @@ function EntryForm({ content, onSaved, onDeleted }: {
     startSave(async () => {
       let result: EntryResult | { ok: false; error: "save-failed" };
       try {
-        result = await (content.kind === "add" ? addEntryAction(form) : updateEntryAction(form));
+        result = await (content.kind === "add" ? addEntryAction(form, search) : updateEntryAction(form));
       } catch {
         result = { ok: false, error: "save-failed" };
       }

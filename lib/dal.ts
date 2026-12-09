@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, or, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
@@ -9,6 +9,7 @@ import { getAuth } from "./auth";
 import { getDb } from "./db";
 import { entries, titles } from "./db/schema";
 import { addEntryInput, entryKey, searchQuery, updateEntryInput } from "./entry-input";
+import type { LibraryQuery } from "./library-query";
 import { countAccountOperation } from "./rate-limit";
 import { checkTitle, getTitleDetails, posterUrl, searchTitles, TmdbError, type CatalogTitle } from "./tmdb";
 
@@ -66,6 +67,7 @@ async function requireUserId() {
 
 export type Entry = typeof entries.$inferSelect;
 export type LibraryEntry = Entry & { title: CatalogTitle | null };
+export type LibraryListing<Item = LibraryEntry> = { items: Item[]; total: number; page: number; pageCount: number };
 type StoredTitle = typeof titles.$inferSelect;
 type SampleEntry = Pick<Entry, "mediaType" | "tmdbId" | "status" | "rating" | "take">;
 type TitleReference = Pick<Entry, "mediaType" | "tmdbId">;
@@ -94,8 +96,14 @@ async function resolveTitle<T extends TitleReference>(entry: T) {
 export async function getEntry(id: string): Promise<LibraryEntry | null> {
   const userId = await requireUserId();
   if (!entryKey.safeParse({ id }).success) return null;
-  const [entry] = await readEntries(ownedEntry(userId, id));
-  return entry ?? null;
+  const read = () => getDb().select(libraryColumns).from(entries).leftJoin(titles, titleJoin)
+    .where(ownedEntry(userId, id));
+  let [row] = await read();
+  if (row && !row.title) {
+    await fillMissingTitles([{ mediaType: row.entry.mediaType, tmdbId: row.entry.tmdbId }]);
+    [row] = await read();
+  }
+  return row ? libraryEntry(row) : null;
 }
 
 const byName = new Intl.Collator("en", { sensitivity: "base" });
@@ -175,19 +183,67 @@ function readTitle(row: StoredTitle | null): CatalogTitle | null {
   };
 }
 
-async function readEntries(where: SQL | undefined): Promise<LibraryEntry[]> {
-  const read = () => getDb().select({ entry: entries, title: titles }).from(entries)
-    .leftJoin(titles, and(eq(entries.mediaType, titles.mediaType), eq(entries.tmdbId, titles.tmdbId)))
-    .where(where);
-  const rows = await read();
-  const missing = rows.flatMap(({ entry: { mediaType, tmdbId }, title }) => title ? [] : [{ mediaType, tmdbId }]);
-  if (missing.length) await fillMissingTitles(missing);
-  return (missing.length ? await read() : rows).map(({ entry, title }) => ({ ...entry, title: readTitle(title) }));
+const libraryColumns = { entry: entries, title: titles };
+const titleJoin = and(eq(entries.mediaType, titles.mediaType), eq(entries.tmdbId, titles.tmdbId));
+const pageSize = 24;
+const storedMedium = { film: "Film", tv: "TV", anime: "Anime" } as const;
+
+function libraryEntry({ entry, title }: { entry: Entry; title: StoredTitle | null }): LibraryEntry {
+  return { ...entry, title: readTitle(title) };
 }
 
-export async function listEntries(): Promise<LibraryEntry[]> {
+function libraryFilters({ medium, status, unrated }: LibraryQuery) {
+  return and(
+    medium ? and(eq(titles.state, "ok"), eq(titles.medium, storedMedium[medium])) : undefined,
+    status ? eq(entries.status, status) : undefined,
+    unrated ? and(inArray(entries.status, ["watching", "watched"]), isNull(entries.rating)) : undefined,
+  );
+}
+
+function libraryOrder(sort: LibraryQuery["sort"]) {
+  // The title payload constraint leaves both sort_name and year null for unavailable titles.
+  if (sort === "title") return [sql`${titles.sortName} collate "C" asc nulls last`, asc(titles.year), asc(entries.id)];
+  const recent = [desc(entries.createdAt), desc(entries.id)];
+  return sort === "recent" ? recent : [sql`${entries.rating} desc nulls last`, ...recent];
+}
+
+export async function listLibrary(query: LibraryQuery): Promise<LibraryListing> {
   const userId = await requireUserId();
-  return (await readEntries(eq(entries.userId, userId))).sort(compareTitles);
+  const db = getDb();
+  const owner = eq(entries.userId, userId);
+  const missing = await db.select({ mediaType: entries.mediaType, tmdbId: entries.tmdbId })
+    .from(entries).leftJoin(titles, titleJoin).where(and(owner, isNull(titles.tmdbId)));
+  if (missing.length) await fillMissingTitles(missing);
+
+  const where = and(owner, libraryFilters(query));
+  return db.transaction(async (tx) => {
+    const [{ total }] = await tx.select({ total: count() }).from(entries).leftJoin(titles, titleJoin).where(where);
+    const pageCount = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(query.page, pageCount);
+    const rows = await tx.select(libraryColumns).from(entries).leftJoin(titles, titleJoin).where(where)
+      .orderBy(...libraryOrder(query.sort)).limit(pageSize).offset((page - 1) * pageSize);
+    return { items: rows.map(libraryEntry), total, page, pageCount };
+  }, { isolationLevel: "repeatable read", accessMode: "read only" });
+}
+
+export async function entryPage(query: LibraryQuery, entryId: string) {
+  const userId = await requireUserId();
+  if (!entryKey.safeParse({ id: entryId }).success) return null;
+
+  const db = getDb();
+  const matches = sql<boolean>`coalesce(${libraryFilters(query) ?? sql`true`}, false)`;
+  const order = sql.join(libraryOrder(query.sort), sql`, `);
+  // Count through each row in the same order as listLibrary, then select the requested entry's rank.
+  const ranked = db.select({
+    id: entries.id,
+    matches: matches.as("matches"),
+    rank: sql`row_number() over (order by ${order})`.mapWith(Number).as("rank"),
+    filteredRank: sql`count(*) filter (where ${matches}) over (order by ${order} rows unbounded preceding)`
+      .mapWith(Number).as("filtered_rank"),
+  }).from(entries).leftJoin(titles, titleJoin).where(eq(entries.userId, userId)).as("ranked");
+  const [row] = await db.select().from(ranked).where(eq(ranked.id, entryId));
+  if (!row) return null;
+  return { hidden: !row.matches, page: Math.ceil((row.matches ? row.filteredRank : row.rank) / pageSize) };
 }
 
 export async function listSampleEntries() {

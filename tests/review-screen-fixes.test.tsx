@@ -11,7 +11,7 @@ import SignInPage from "@/app/sign-in/page";
 import SignUpPage from "@/app/sign-up/page";
 import { signOut } from "@/lib/auth-client";
 import {
-  addField, advance, copperKite, frostGarden, kiteResult, paperMaze, renderLibrary, reply, settle, stubPendingSearch,
+  addField, advance, copperKite, frostGarden, kiteResult, libraryView, paperMaze, renderLibrary, reply, settle, stubPendingSearch,
   stubSearch,
 } from "./library-fixtures";
 
@@ -40,15 +40,15 @@ beforeEach(() => {
   stubSearch(() => reply([kiteResult]));
 });
 
-/** Renders the library; `refresh` hands it a new list, as the server does after a save or router.refresh(). */
+/** Renders the library; `refresh` hands it a new page, as the server does after a save or navigation. */
 async function renderScreen(items: LibraryItem[]) {
   const user = userEvent.setup();
   let view!: ReturnType<typeof render>;
   await act(async () => {
-    view = render(<LibraryScreen entries={Promise.resolve(items)} />);
+    view = render(<LibraryScreen library={libraryView(items)} />);
   });
   const refresh = (next: LibraryItem[]) => act(async () => {
-    view.rerender(<LibraryScreen entries={Promise.resolve(next)} />);
+    view.rerender(<LibraryScreen library={libraryView(next)} />);
   });
   return { user, refresh };
 }
@@ -142,7 +142,7 @@ test("a refreshed list never resets the fields while the panel is open", async (
 
 // ---- F3: the search's "logged" counts once the list is in (AC4, AC6) ----
 
-test("a title logged in another tab reads In library, and picking it refreshes the list and opens that entry", async () => {
+test("a title logged in another tab reads In library, and picking it navigates to that entry", async () => {
   stubSearch(() => reply([{ ...kiteResult, logged: true, entryId: copperKite.id }]));
   const { user, refresh } = await renderScreen([paperMaze]);
 
@@ -150,9 +150,10 @@ test("a title logged in another tab reads In library, and picking it refreshes t
   const option = await screen.findByRole("option", { name: /Copper Kite/ });
   expect(within(option).getByText("In library")).toBeTruthy();
   await user.click(option);
-  expect(router.refresh).toHaveBeenCalledTimes(1);
+  expect(router.replace).toHaveBeenCalledWith(`/library?entry=${copperKite.id}`, { scroll: false });
   expect(screen.queryByRole("dialog")).toBeNull(); // not the add form
 
+  window.history.replaceState(null, "", `/library?entry=${copperKite.id}`);
   await refresh([copperKite, paperMaze]);
   const dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
   expect(inPanel(dialog, "Save changes")).toBeTruthy();
@@ -180,7 +181,7 @@ test("after this tab deletes an entry, a reply that still says logged opens the 
   await user.click(option);
   const add = await screen.findByRole("dialog", { name: "Copper Kite" });
   expect(inPanel(add, "Add to library")).toBeTruthy();
-  expect(router.refresh).not.toHaveBeenCalled();
+  expect(router.replace).not.toHaveBeenCalled();
 });
 
 // ---- F4: Try again retries the text in the field ----
