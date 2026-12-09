@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { getEntry, listLibrary, verifySession, type LibraryEntry } from "@/lib/dal";
 import { parseLibraryQuery, type LibrarySearchParams } from "@/lib/library-query";
@@ -17,6 +18,8 @@ function toItem({ id, mediaType, tmdbId, status, rating, take, title }: LibraryE
 
 // The list streams after the top bar so search and add work while missing titles load.
 async function SignedInLibrary({ searchParams }: { searchParams: LibrarySearch }) {
+  // A runtime prefetch must not fill missing titles or schedule a refresh.
+  await connection();
   await verifySession();
   const search = await searchParams;
   const library = listLibrary(parseLibraryQuery(search)).then(async (view) => {

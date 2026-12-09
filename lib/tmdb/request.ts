@@ -64,7 +64,7 @@ function drainLibraryQueue(state: RequestState) {
   }
 
   if (queue.length && state.active < 8) {
-    state.wakeup = setTimeout(drainLibraryQueue, starts[0] + 1000 - performance.now(), state);
+    state.wakeup = setTimeout(drainLibraryQueue, Math.max(0, starts[0] + 1000 - performance.now()), state);
   }
 }
 

@@ -365,6 +365,22 @@ test("library details start at most twenty requests in any rolling second", asyn
   }
 });
 
+test("the library queue wakes immediately if the rolling window elapsed while scheduling", async () => {
+  vi.useFakeTimers();
+  fetchStub.mockImplementation(async () => Response.json(filmDetail));
+  await Promise.all(
+    Array.from({ length: 20 }, () => catalog.getTitleDetails("movie", film.id)),
+  );
+  vi.spyOn(performance, "now").mockReturnValueOnce(999).mockReturnValue(1001);
+  const timer = vi.spyOn(globalThis, "setTimeout");
+
+  const next = catalog.getTitleDetails("movie", film.id);
+  await vi.runAllTimersAsync();
+  await next;
+
+  expect(timer).toHaveBeenCalledWith(expect.any(Function), 0, expect.anything());
+});
+
 test("library details run eight at a time while search, its details, and add start immediately", async () => {
   vi.useFakeTimers();
   let active = 0;
