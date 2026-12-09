@@ -1,7 +1,8 @@
 // F4's screen review (Dec 9), the behaviour fixes: a list that can't be read (3), the Add field after an add (4),
 // a card this tab saved (5) and Back and Forward's announcement (6).
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { addEntryAction, updateEntryAction } from "@/app/actions/entries";
 import { LibraryScreen } from "@/app/library/library-screen";
@@ -167,6 +168,43 @@ test("6 a retry that reads the view whose read failed announces its head once", 
   observer.disconnect();
 
   expect(said.filter(Boolean)).toEqual(["1 title · Your rating"]);
+});
+
+test("3 Try again stays busy with its label while the re-read is pending, and is enabled again when it fails again", async () => {
+  quiet();
+  const search = { medium: "film" };
+  window.history.replaceState(null, "", urlFor(search));
+  const first = failing();
+  let failAgain!: (error: Error) => void;
+  const rereading = new Promise<LibraryView>((_, reject) => { failAgain = reject; });
+  // As Next's router.refresh(): the new page arrives inside Try again's transition, still being read.
+  function Refreshing() {
+    const [library, setLibrary] = useState(first);
+    router.refresh.mockImplementation(() => setLibrary(rereading));
+    return <LibraryScreen library={library} search={search} />;
+  }
+  await act(async () => {
+    render(<Refreshing />);
+  });
+
+  // fireEvent inside act, not user-event: user-event clicks outside React's act scope, and in jsdom React then never
+  // retries a transition that suspended, even in a few lines with no MyTake code (verify fix, Dec 9).
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  });
+  const busy = screen.getByRole<HTMLButtonElement>("button", { name: "Try again" });
+  expect(busy.disabled).toBe(true);
+  expect(busy.getAttribute("aria-busy")).toBe("true");
+  expect(count()).toBeNull();
+
+  await act(async () => failAgain(new Error("Still unavailable")));
+  await waitFor(() => {
+    expect(screen.getByRole("alert").textContent).toBe(FAILED);
+    const ready = screen.getByRole<HTMLButtonElement>("button", { name: "Try again" });
+    expect(ready.disabled).toBe(false);
+    expect(ready.hasAttribute("aria-busy")).toBe(false);
+  });
+  expect(count()).toBeNull();
 });
 
 // ---- 4: the Add field after an add ----
