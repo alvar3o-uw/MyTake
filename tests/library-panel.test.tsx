@@ -159,7 +159,7 @@ test("a saved add closes the panel and its search result then reads In library",
 
   await user.click(within(dialog).getByRole("button", { name: "Add to library" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await user.click(addField());
+  await user.type(addField(), "kite"); // the add cleared the field (F4 review, Alvaro's pick)
   const kite = await screen.findByRole("option", { name: /Copper Kite/ });
   expect(within(kite).getByText("In library")).toBeTruthy();
   expect(within(kite).getByText("Watched")).toBeTruthy();

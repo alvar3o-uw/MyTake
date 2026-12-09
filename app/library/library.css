@@ -319,7 +319,8 @@
 }
 
 /* A group: a surface well holding 36px segments; each segment's hit area reaches the well's 44px edges. Selected is
-   quiet (surface-2, a light ring, the text colour), like the panel's Watchlist segment: the rings stay the signal. */
+   neutral (surface-2, the text colour and a field-edge ring: 3.5:1 on the well and the page, 3.2:1 on its fill, so it
+   reads at 3:1, WCAG 1.4.11); orange stays for focus, and the score rings stay the signal. */
 .lib-filter {
   padding: var(--mt-space-1);
   border-radius: var(--mt-radius-pill);
@@ -359,7 +360,7 @@
 .lib-filter-toggle[data-pressed] {
   background: var(--mt-surface-2);
   color: var(--mt-text);
-  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.14);
+  box-shadow: inset 0 0 0 1.5px var(--mt-line-field);
 }
 
 .lib-sort {
@@ -420,9 +421,10 @@
   margin-top: var(--mt-space-8);
 }
 
+/* 8px between the links; the gaps (not targets) are narrower, so a phone's longest row fits 375px. */
 .lib-pager-list {
   flex-wrap: wrap;
-  gap: var(--mt-space-1);
+  gap: var(--mt-space-2);
 }
 
 .lib-page {
@@ -436,8 +438,9 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* This page: the selected filters' look, its field-edge ring at 3:1 or more on the page and on its fill. */
 .lib-page[aria-current="page"] {
-  border-color: rgb(255 255 255 / 0.14);
+  border-color: var(--mt-line-field);
   background: var(--mt-surface-2);
   color: var(--mt-text);
 }
@@ -448,7 +451,7 @@
 }
 
 .lib-page-gap {
-  width: var(--mt-target);
+  width: var(--mt-space-6);
   height: var(--mt-target);
   color: var(--mt-text-3);
 }
@@ -493,6 +496,11 @@
   font-size: var(--mt-size-body);
   line-height: 1.5;
   text-wrap: pretty;
+}
+
+/* "Couldn't load your library…" (a page that can't be read): what broke, in the text colour. */
+.lib-load-failed {
+  color: var(--mt-text);
 }
 
 /* ---------- Status chip ---------- */
@@ -956,10 +964,11 @@ a.lib-entry:active:not(:focus-visible) {
   font-weight: 700;
 }
 
+/* A field's error says how to fix it, so it's body text (16px, as the site's forms); hints stay 14px meta. */
 .lib-field-error {
   margin: 0;
   color: var(--mt-destructive);
-  font-size: var(--mt-size-meta);
+  font-size: var(--mt-size-body);
   font-weight: 700;
 }
 
@@ -979,8 +988,7 @@ a.lib-entry:active:not(:focus-visible) {
   min-height: 132px;
   padding-left: 40px;
   border-radius: var(--mt-radius-bubble);
-  background: var(--mt-accent-2-tint);
-  border-color: transparent;
+  background: var(--mt-accent-2-tint); /* the field edge (3.5:1 on the panel) and orange focus come from Textarea */
   line-height: 1.5;
 }
 

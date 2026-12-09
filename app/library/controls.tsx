@@ -120,8 +120,18 @@ export function pageItems(page: number, count: number, siblings: number): (numbe
   ];
 }
 
+/** Phones: no pages beside this one, and if that still lists all five pages between Previous and Next (seven 44px
+ *  links, too wide), the first, this one and the last with gaps between, so the row stays one line at 375px. */
+export function phonePageItems(page: number, count: number): (number | "gap")[] {
+  const items = pageItems(page, count, 0);
+  const links = items.filter((item) => item !== "gap").length + Number(page > 1) + Number(page < count);
+  if (links <= 6) return items;
+  const pages = [...new Set([1, page, count])];
+  return pages.flatMap((n, i) => (i > 0 && n - pages[i - 1] > 1 ? ["gap" as const, n] : [n]));
+}
+
 /** Previous, the numbered pages and Next, as real links; the screen follows a plain click itself (`onJump`). One
- *  page shows nothing. Phones get one number fewer on each side, so the row fits at 375px. */
+ *  page shows nothing. */
 export function LibraryPager({ page, pageCount, href, onJump }: {
   page: number;
   pageCount: number;
@@ -151,7 +161,7 @@ export function LibraryPager({ page, pageCount, href, onJump }: {
             <PaginationPrevious className="lib-page lib-page-step" {...to(page - 1)} />
           </PaginationItem>
         )}
-        {pageItems(page, pageCount, wide ? 1 : 0).map((item, index) => (
+        {(wide ? pageItems(page, pageCount, 1) : phonePageItems(page, pageCount)).map((item, index) => (
           <PaginationItem key={item === "gap" ? `gap-${index}` : item}>
             {item === "gap" ? (
               <PaginationEllipsis className="lib-page-gap" />

@@ -62,11 +62,11 @@ const confirmPost = "**/api/auth/confirm-email";
 const holdConfirm = { url: confirmPost, hold: true };
 
 // F4 slice 4's helper: search, pick and add a title (Enter in the rating field submits; at 375 next dev's badge sits
-// over the sheet's "Add to library"), wait out the save and the panel's exit, then close the dropdown the Add field
-// shows again when focus returns to it (below 1024px it covers the notice).
+// over the sheet's "Add to library"), then wait out the save and the panel's exit. The add clears the Add field, so
+// its results stay closed when focus returns to it.
 const addAndWait = (name) => [
   settle, { fill: [addField, name.toLowerCase()] }, { click: `[role=option]:has-text("${name}")` }, settle,
-  { click: 'role=textbox[name="Rating"]' }, { press: "Enter" }, { wait: 3000 }, { press: "Escape" },
+  { click: 'role=textbox[name="Rating"]' }, { press: "Enter" }, { wait: 3000 },
 ];
 
 const states = [

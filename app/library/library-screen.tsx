@@ -11,7 +11,7 @@ import {
 } from "@/lib/library-query";
 import { AddSearch, type Lookup } from "./add-search";
 import { headText, LibraryControls, plainClick } from "./controls";
-import { EntryList, filtered, LibrarySkeleton, type OpenEntry } from "./entry-list";
+import { EntryList, filtered, LibrarySkeleton, ListBoundary, type OpenEntry } from "./entry-list";
 import { contentKey, EntryPanel, type PanelContent, type Placement } from "./entry-panel";
 import { SignedInTop } from "./signed-in-top";
 import type { LibraryItem, LibraryView, SearchResult } from "./types";
@@ -45,19 +45,28 @@ function setEntryInUrl(id: string | null) {
 
 type Resolved = { view: LibraryView; query: LibraryQuery };
 
-/** The current page and the view it answers, kept while a refreshed page loads. */
+/** The current page and the view it answers, kept while a refreshed page loads. `failed`: the last page asked for
+ *  couldn't be read, and none has been read since (the list area shows the failure; see `ListBoundary`). */
 function useResolved(library: Promise<LibraryView> | null, query: LibraryQuery) {
   const [resolved, setResolved] = useState<Resolved | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
-    library?.then((view) => {
-      if (live) setResolved({ view, query });
-    });
+    library?.then(
+      (view) => {
+        if (!live) return;
+        setResolved({ view, query });
+        setFailed(false);
+      },
+      () => {
+        if (live) setFailed(true);
+      },
+    );
     return () => {
       live = false;
     };
   }, [library, query]);
-  return resolved;
+  return { resolved, failed };
 }
 
 const sameTitle = (a: { mediaType: string; tmdbId: number }, mediaType: string, tmdbId: number) =>
@@ -94,7 +103,7 @@ export function LibraryScreen({ library, search }: {
   const query = useMemo(() => parseLibraryQuery(search ?? {}), [search]);
   const [controlsQuery, showControlsQuery] = useOptimistic(query); // the controls show a pick while it loads
   const [, startNavigation] = useTransition();
-  const resolved = useResolved(library, query);
+  const { resolved, failed } = useResolved(library, query);
   const list = resolved?.view.items;
   const linked = resolved?.view.linkedEntry;
   const [added, setAdded] = useState<LibraryItem[]>([]); // saved here, before the refreshed list has them
@@ -102,6 +111,7 @@ export function LibraryScreen({ library, search }: {
   const [adding, setAdding] = useState<SearchResult | null>(null);
   const [announcement, setAnnouncement] = useState(""); // the head, once a new filter or sort's page is in
   const [notice, setNotice] = useState<AddNotice | null>(null);
+  const [adds, setAdds] = useState(0); // adds saved here: each one clears the Add field
   const entryId = useSyncExternalStore(subscribeUrl, entryInUrl, () => null);
   const addInput = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
@@ -110,6 +120,14 @@ export function LibraryScreen({ library, search }: {
   const openKey = useRef<string | null>(null); // what the open panel shows, for saves and deletes that end later
   const cardsIgnoredUntil = useRef(0);
   const [instant, setInstant] = useState(true); // a panel opened by the URL or the keyboard appears without motion
+
+  // A new filter or sort (from the controls, a link, Back or Forward) clears the status line, so its head is said
+  // once its page is in, even when it reads the same as the last.
+  const [listSeen, setListSeen] = useState(() => listKey(query));
+  if (listKey(query) !== listSeen) {
+    setListSeen(listKey(query));
+    setAnnouncement("");
+  }
 
   // What was saved here wins until a refreshed list has it; from then on the list wins. A new filter or sort's page
   // announces the head once.
@@ -159,7 +177,6 @@ export function LibraryScreen({ library, search }: {
   /** Shows another view: a filter or the sort (`next`, keeping the URL's other keys), or a page link (`href`). */
   function navigate(href: string, next: LibraryQuery, jump: boolean) {
     jumped.current = jump;
-    if (listKey(next) !== listKey(query)) setAnnouncement(""); // so the same text after a change is said again
     startNavigation(() => {
       showControlsQuery(next);
       router.push(href, { scroll: false });
@@ -209,7 +226,10 @@ export function LibraryScreen({ library, search }: {
     const title = content.kind === "add" ? content.title : content.item.title;
     const item: LibraryItem = { id, mediaType, tmdbId, status, rating, take, title };
     setAdded((items) => [...items.filter((other) => other.id !== id), item]);
-    if (content.kind === "add") setNotice({ name: content.title.name, placement, at: serializeLibraryQuery(query) });
+    if (content.kind === "add") {
+      setNotice({ name: content.title.name, placement, at: serializeLibraryQuery(query) });
+      setAdds((count) => count + 1);
+    }
     if (openKey.current === contentKey(content)) close();
   }
 
@@ -221,22 +241,30 @@ export function LibraryScreen({ library, search }: {
     close();
   }
 
-  /** A card stays until a refreshed page says otherwise, unless this tab deleted its entry or saved it out of this
-   *  view's filters, or changed its rating on a sort by rating that spans pages (it may belong on another page). */
-  function belongs(row: LibraryItem, pageCount: number) {
-    if (removed.includes(row.id)) return false;
+  /** The card for a row of this page: with the values saved here until a refreshed page has them, or none when this
+   *  tab deleted its entry, saved it out of this view's filters, or changed its rating on a sort by rating that spans
+   *  pages (it may belong on another page). */
+  function present(row: LibraryItem, pageCount: number) {
+    if (removed.includes(row.id)) return null;
     const mine = added.find((item) => item.id === row.id);
-    if (!mine || caughtUp(row, mine)) return true;
-    return inFilters(mine, query) && !(query.sort === "rating" && pageCount > 1 && mine.rating !== row.rating);
+    if (!mine || caughtUp(row, mine)) return row;
+    const moved = !inFilters(mine, query) || (query.sort === "rating" && pageCount > 1 && mine.rating !== row.rating);
+    return moved ? null : mine;
+  }
+
+  // Try again re-reads the requested view; focus then goes to its list, as after a page jump.
+  function retry() {
+    jumped.current = true;
+    router.refresh();
   }
 
   const panelOpen = current !== null;
-  const emptyLibrary = resolved?.view.total === 0 && !filtered(resolved.query);
+  const emptyLibrary = !failed && resolved?.view.total === 0 && !filtered(resolved.query);
 
   return (
     <SitePage>
       <SignedInTop here="/library" inert={panelOpen}>
-        <AddSearch inputRef={addInput} lookup={lookup} onPick={pick} shell={library === null} />
+        <AddSearch inputRef={addInput} lookup={lookup} onPick={pick} shell={library === null} cleared={adds} />
       </SignedInTop>
 
       <main className="lib-main" inert={panelOpen}>
@@ -247,23 +275,28 @@ export function LibraryScreen({ library, search }: {
         )}
         <div className="lib-head">
           <h1 className="lib-h1">Library</h1>
-          {resolved && <p className="lib-count">{headText(resolved.view.total, resolved.query.sort)}</p>}
+          {/* Never the last view's count beside a page that couldn't be read. */}
+          {resolved && !failed && <p className="lib-count">{headText(resolved.view.total, resolved.query.sort)}</p>}
         </div>
         <p role="status" className="sr-only">{announcement}</p>
         {/* Held (in place, unseen) until the first page is in, so the list doesn't move when it shows. */}
-        {!emptyLibrary && <LibraryControls query={controlsQuery} onChange={(next) => change(next)} held={!resolved} />}
+        {!emptyLibrary && (
+          <LibraryControls query={controlsQuery} onChange={(next) => change(next)} held={!resolved && !failed} />
+        )}
         <Suspense fallback={<LibrarySkeleton />}>
           {library ? (
-            <EntryList
-              library={library}
-              query={query}
-              belongs={belongs}
-              listRef={listRef}
-              onOpen={openCard}
-              onAdd={() => addInput.current?.focus()}
-              onClear={() => change(unfiltered(query), true)}
-              onJump={jump}
-            />
+            <ListBoundary library={library} onRetry={retry}>
+              <EntryList
+                library={library}
+                query={query}
+                present={present}
+                listRef={listRef}
+                onOpen={openCard}
+                onAdd={() => addInput.current?.focus()}
+                onClear={() => change(unfiltered(query), true)}
+                onJump={jump}
+              />
+            </ListBoundary>
           ) : (
             <LibrarySkeleton />
           )}

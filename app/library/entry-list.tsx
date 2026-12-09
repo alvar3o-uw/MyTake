@@ -1,13 +1,16 @@
 "use client";
 
 import { Plus } from "lucide-react";
-import { use, type MouseEvent, type RefObject } from "react";
+import { unstable_rethrow } from "next/navigation";
+import { Component, use, useTransition, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { serializeLibraryQuery, type LibraryQuery } from "@/lib/library-query";
 import { cn } from "@/lib/utils";
 import { EntryBody, Poster } from "./badges";
 import { LibraryPager, plainClick } from "./controls";
+import { useDelayedFlag } from "./hooks";
 import type { LibraryItem, LibraryView } from "./types";
 
 /** `byKeyboard`: opened with Enter (a click with no pointer presses), so the panel opens without motion. */
@@ -39,11 +42,12 @@ function EntryCard({ item, href, onOpen }: { item: LibraryItem; href: string; on
 }
 
 /** The current page: poster cards from 768px, a poster wall below, then the pager. `query` is the view `library`
- *  answers; `belongs` drops a card this tab's save or delete took off the page until the refreshed page arrives. */
-export function EntryList({ library, query, belongs, listRef, onOpen, onAdd, onClear, onJump }: {
+ *  answers; `present` gives each row's card as this tab last saved it, or none if a save or delete here took it off
+ *  the page, until the refreshed page arrives. */
+export function EntryList({ library, query, present, listRef, onOpen, onAdd, onClear, onJump }: {
   library: Promise<LibraryView>;
   query: LibraryQuery;
-  belongs: (item: LibraryItem, pageCount: number) => boolean;
+  present: (row: LibraryItem, pageCount: number) => LibraryItem | null;
   listRef: RefObject<HTMLOListElement | null>;
   onOpen: OpenEntry;
   onAdd: () => void;
@@ -80,7 +84,7 @@ export function EntryList({ library, query, belongs, listRef, onOpen, onAdd, onC
   return (
     <>
       <ol ref={listRef} tabIndex={-1} className="lib-library" aria-label="Your library">
-        {items.filter((item) => belongs(item, pageCount)).map((item) => (
+        {items.flatMap((row) => present(row, pageCount) ?? []).map((item) => (
           <li key={item.id}>
             <EntryCard
               item={item}
@@ -97,6 +101,46 @@ export function EntryList({ library, query, belongs, listRef, onOpen, onAdd, onC
         onJump={onJump}
       />
     </>
+  );
+}
+
+type BoundaryProps = { library: Promise<LibraryView>; onRetry: () => void; children: ReactNode };
+
+/** The list area's error boundary: a page that can't be read shows "Couldn't load your library…" and Try again in
+ *  the list's place, while the top bar, the head and the controls stay. Like Next's `catchError`, but that one clears
+ *  only on a new pathname and every view here is /library, so this one clears when a new page is handed in (a retry,
+ *  or another filter, sort or page). Next's own redirect and not-found errors pass through. */
+export class ListBoundary extends Component<BoundaryProps, { failed: boolean; library: Promise<LibraryView> }> {
+  state = { failed: false, library: this.props.library };
+
+  static getDerivedStateFromError(error: unknown) {
+    unstable_rethrow(error);
+    return { failed: true };
+  }
+
+  static getDerivedStateFromProps(props: BoundaryProps, state: { library: Promise<LibraryView> }) {
+    return props.library === state.library ? null : { failed: false, library: props.library };
+  }
+
+  render() {
+    return this.state.failed ? <LoadFailed onRetry={this.props.onRetry} /> : this.props.children;
+  }
+}
+
+/** Try again re-reads the requested view: busy (its label kept) until that page is in or fails again. */
+function LoadFailed({ onRetry }: { onRetry: () => void }) {
+  const [retrying, startRetry] = useTransition();
+  const showSpinner = useDelayedFlag(retrying);
+  return (
+    <div className="lib-empty">
+      <p role="alert" className={cn("lib-empty-text", "lib-load-failed")}>
+        Couldn&apos;t load your library. Check your connection and try again.
+      </p>
+      <Button onClick={() => startRetry(onRetry)} disabled={retrying} aria-busy={retrying || undefined}>
+        {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
+        Try again
+      </Button>
+    </div>
   );
 }
 
