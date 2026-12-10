@@ -163,30 +163,41 @@ function titleCopy({ name, isRomaji, year, medium, posterPath }: Awaited<ReturnT
 }
 
 async function fillMissingTitles(keys: TitleReference[], db: Pick<ReturnType<typeof getDb>, "insert"> = getDb()) {
-  const lookups = keys.map((key) => ({ key, startedAt: null as Date | null }));
-  const copies = await withinLibraryBudget<typeof lookups[number], typeof titles.$inferInsert>(
-    lookups,
-    async (lookup, signal) => {
-      const { key } = lookup;
+  const pending = (key: TitleReference) => ({ ...key, state: "pending" as const });
+  const copies = await withinLibraryBudget<TitleReference, typeof titles.$inferInsert>(
+    keys,
+    async (key, signal) => {
       try {
-        const title = await checkTitle(key.mediaType, key.tmdbId, {
-          signal, onStart: () => { lookup.startedAt = new Date(); },
-        });
-        return { ...key, ...titleCopy(title) };
+        return { ...key, ...titleCopy(await checkTitle(key.mediaType, key.tmdbId, signal)) };
       } catch (error) {
         if (!(error instanceof TmdbError)) throw error;
+        if (signal.aborted) return pending(key);
         return { ...key, state: error.code === "not-found" ? "gone" : "pending", checkedAt: new Date() };
       }
     },
-    ({ key, startedAt }) => ({ ...key, state: "pending", checkedAt: startedAt }),
+    pending,
   );
 
   // Use the same write order across owners and stay below PostgreSQL's bind parameter limit.
   copies.sort((a, b) => a.mediaType.localeCompare(b.mediaType) || a.tmdbId - b.tmdbId);
   const batchSize = 1000;
   for (let start = 0; start < copies.length; start += batchSize) {
-    // A concurrent fill or add may already have written this title.
-    await db.insert(titles).values(copies.slice(start, start + batchSize)).onConflictDoNothing();
+    await db.insert(titles).values(copies.slice(start, start + batchSize)).onConflictDoUpdate({
+      target: [titles.mediaType, titles.tmdbId],
+      set: {
+        state: "ok",
+        name: sql`excluded.name`,
+        sortName: sql`excluded.sort_name`,
+        isRomaji: sql`excluded.is_romaji`,
+        year: sql`excluded.year`,
+        medium: sql`excluded.medium`,
+        posterPath: sql`excluded.poster_path`,
+        refreshedAt: sql`excluded.refreshed_at`,
+        // Invalidate even a claim made in the same millisecond.
+        checkedAt: sql`greatest(excluded.checked_at, ${titles.checkedAt} + interval '1 millisecond')`,
+      },
+      setWhere: sql`excluded.state = 'ok' AND ${titles.state} <> 'ok'`,
+    });
   }
 }
 

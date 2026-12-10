@@ -1,7 +1,7 @@
 import "server-only";
 
 import { cacheLife } from "next/cache";
-import { requestTmdb, TmdbError, type LibraryLookup } from "./request";
+import { requestTmdb, TmdbError } from "./request";
 
 export { TmdbError } from "./request";
 export type MediaType = "movie" | "tv";
@@ -111,14 +111,14 @@ function displayName(mediaType: MediaType, row: Record<string, unknown>) {
 
 async function fetchTitle(
   mediaType: MediaType, id: number, priority: "library" | "interactive",
-  lookup?: LibraryLookup, refreshSignal?: AbortSignal,
+  signal?: AbortSignal,
 ) {
   if ((mediaType !== "movie" && mediaType !== "tv") || !positiveId(id)) throw new TmdbError("not-found");
   const row = object(await requestTmdb({
     path: `/3/${mediaType}/${id}`,
     params: { append_to_response: "translations,alternative_titles" },
     title: true,
-  }, priority, lookup, refreshSignal));
+  }, priority, signal));
   const fields = titleFields(mediaType, row);
   if (fields.id !== id) throw new TmdbError("unavailable");
   const genreIds = list(row.genres).map(genre => object(genre).id);
@@ -153,13 +153,13 @@ export function getTitleDetails(mediaType: MediaType, id: number) {
   return getCachedTitle(mediaType, id, "library");
 }
 
-export async function checkTitle(mediaType: MediaType, id: number, lookup?: LibraryLookup) {
-  const { title, posterPath } = await fetchTitle(mediaType, id, lookup ? "library" : "interactive", lookup);
+export async function checkTitle(mediaType: MediaType, id: number, signal?: AbortSignal) {
+  const { title, posterPath } = await fetchTitle(mediaType, id, signal ? "library" : "interactive", signal);
   return { ...title, posterPath };
 }
 
 export function fetchTitleForRefresh(mediaType: MediaType, id: number, signal: AbortSignal) {
-  return fetchTitle(mediaType, id, "library", undefined, signal);
+  return fetchTitle(mediaType, id, "library", signal);
 }
 
 export async function searchTitles(query: string): Promise<CatalogTitle[]> {

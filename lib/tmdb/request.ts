@@ -16,15 +16,12 @@ type RequestOptions = {
   title?: boolean;
 };
 
-export type LibraryLookup = { signal: AbortSignal; onStart: () => void };
-
 type RequestState = {
   starts: number[];
   queue: {
     start: () => Promise<unknown>;
     resolve: (body: unknown) => void;
     reject: (error: TmdbError) => void;
-    lookup?: LibraryLookup;
   }[];
   active: number;
   wakeup?: ReturnType<typeof setTimeout>;
@@ -50,11 +47,6 @@ function drainLibraryQueue(state: RequestState) {
   while (starts.length && starts[0] <= now - 1000) starts.shift();
   while (queue.length && state.active < 8 && starts.length < 20) {
     const task = queue.shift()!;
-    if (task.lookup?.signal.aborted) {
-      task.reject(new TmdbError("unavailable"));
-      continue;
-    }
-    task.lookup?.onStart();
     state.active++;
     starts.push(performance.now());
     void task.start().then(task.resolve, task.reject).finally(() => {
@@ -76,7 +68,7 @@ function pauseRequests(state: RequestState, retryAfter: string | null) {
 }
 
 async function fetchTmdb(
-  { path, params, title }: RequestOptions, state: RequestState, refreshSignal?: AbortSignal,
+  { path, params, title }: RequestOptions, state: RequestState, signal?: AbortSignal,
 ): Promise<unknown> {
   const token = process.env.TMDB_READ_ACCESS_TOKEN;
   if (!token || performance.now() < state.pausedUntil) throw new TmdbError("unavailable");
@@ -87,7 +79,7 @@ async function fetchTmdb(
     console.info(`TMDB GET ${path}`);
     const response = await fetch(`https://api.themoviedb.org${path}?${new URLSearchParams(params)}`, {
       headers: { Authorization: `Bearer ${token}` },
-      signal: refreshSignal ? AbortSignal.any([controller.signal, refreshSignal]) : controller.signal,
+      signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
       redirect: "error",
       cache: "no-store",
     });
@@ -108,31 +100,30 @@ async function fetchTmdb(
 export async function requestTmdb(
   options: RequestOptions,
   priority: "library" | "interactive" = "interactive",
-  lookup?: LibraryLookup,
-  refreshSignal?: AbortSignal,
+  signal?: AbortSignal,
 ) {
   let state = requestStates.get(performance);
   if (!state) {
     state = { starts: [], queue: [], active: 0, pausedUntil: 0 };
     requestStates.set(performance, state);
   }
-  if (priority === "interactive") return fetchTmdb(options, state);
-  if (refreshSignal?.aborted) throw new TmdbError("unavailable");
+  if (signal?.aborted) throw new TmdbError("unavailable");
+  if (priority === "interactive") return fetchTmdb(options, state, signal);
   const requestState = state;
   const { promise, resolve, reject } = Promise.withResolvers<unknown>();
-  const task = { start: () => fetchTmdb(options, requestState, refreshSignal), resolve, reject, lookup };
-  function abortQueuedRefresh() {
+  const task = { start: () => fetchTmdb(options, requestState, signal), resolve, reject };
+  function abortQueuedRequest() {
     const index = requestState.queue.indexOf(task);
     if (index < 0) return;
     requestState.queue.splice(index, 1);
     reject(new TmdbError("unavailable"));
   }
-  refreshSignal?.addEventListener("abort", abortQueuedRefresh, { once: true });
+  signal?.addEventListener("abort", abortQueuedRequest, { once: true });
   try {
     requestState.queue.push(task);
     drainLibraryQueue(requestState);
     return await promise;
   } finally {
-    refreshSignal?.removeEventListener("abort", abortQueuedRefresh);
+    signal?.removeEventListener("abort", abortQueuedRequest);
   }
 }

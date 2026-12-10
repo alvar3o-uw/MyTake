@@ -214,13 +214,14 @@ test("AC13 fills a lookup left over from the display budget after the reply with
   const untried = ids.find((id) => !attempted.has(id))!;
   const tried = [...attempted][0];
   expect(await stored(untried)).toMatchObject({ state: "pending", checkedAt: null });
-  expect(await stored(tried)).toMatchObject({ state: "pending", checkedAt: new Date(Date.now() - 2500) });
+  expect(await stored(tried)).toMatchObject({ state: "pending", checkedAt: null });
 
   release.resolve();
   await task();
-  expect(fetchCatalog).toHaveBeenCalledTimes(9);
-  expect(idOf(fetchCatalog.mock.lastCall![0])).toBe(untried);
+  expect(fetchCatalog).toHaveBeenCalledTimes(17);
+  expect(fetchedIds().slice(8).sort((a, b) => a - b)).toEqual(ids);
   expect(await stored(untried)).toMatchObject({ state: "ok", name: `Catalog ${untried}` });
+  expect(await stored(tried)).toMatchObject({ state: "ok", name: `Catalog ${tried}` });
 });
 
 test("AC13 fills all 30 pending titles after one view", async () => {

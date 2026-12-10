@@ -157,7 +157,7 @@ test("AC2 budget leaves the rest as pending rows", async () => {
     FROM titles WHERE tmdb_id BETWEEN $1 AND $2 ORDER BY tmdb_id
   `, [tmdbIds[0], tmdbIds.at(-1)]);
   expect(rows).toEqual(tmdbIds.map((tmdb_id) => ({
-    tmdb_id, state: "pending", checked: attempted.has(tmdb_id), refreshed_at: null,
+    tmdb_id, state: "pending", checked: false, refreshed_at: null,
   })));
   const count = fetchCatalog.mock.calls.length;
   await vi.advanceTimersByTimeAsync(2000);
