@@ -1,6 +1,6 @@
 import { getSessionCookie } from "better-auth/cookies";
 import { NextResponse, type NextRequest } from "next/server";
-import { getAuth } from "./lib/auth";
+import { readSession } from "./lib/session";
 
 export async function proxy(request: NextRequest) {
   const sessionCookie = getSessionCookie(request);
@@ -11,7 +11,7 @@ export async function proxy(request: NextRequest) {
   }
 
   if (sessionCookie) {
-    const session = await getAuth().api.getSession({
+    const session = await readSession({
       headers: request.headers,
       query: { disableCookieCache: true, disableRefresh: true },
     });
