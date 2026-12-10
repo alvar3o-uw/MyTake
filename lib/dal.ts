@@ -8,7 +8,9 @@ import { cache } from "react";
 import sampleLibrary from "../fixtures/sample-library.json";
 import { getAuth } from "./auth";
 import { getDb } from "./db";
+import { databaseErrorCode } from "./db/errors";
 import { entries, titles } from "./db/schema";
+import { inTransaction } from "./db/transaction";
 import { addEntryInput, entryKey, searchQuery, updateEntryInput } from "./entry-input";
 import type { LibraryQuery } from "./library-query";
 import { countAccountOperation } from "./rate-limit";
@@ -253,9 +255,18 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
   return { count: rows.length, ownerPending: rows.some((row) => row.ownerPending), counts };
 }
 
-function refreshTitles(userId: string, schedule: Scheduler) {
+function refreshTitles(userId: string, schedule: Scheduler, deferMissing: boolean) {
   schedule(async () => {
     try {
+      if (deferMissing) {
+        await getDb().execute(sql`
+          INSERT INTO titles (media_type, tmdb_id, state)
+          SELECT e.media_type, e.tmdb_id, 'pending' FROM entries e
+          WHERE e.user_id = ${userId}
+          ORDER BY e.media_type, e.tmdb_id
+          ON CONFLICT DO NOTHING
+        `);
+      }
       await refreshDueTitles(userId);
     } catch {
       console.error("Could not refresh library titles");
@@ -344,26 +355,35 @@ export async function listLibrary(query: LibraryQuery, schedule: Scheduler = aft
   const missing = (reader: Pick<typeof db, "select">) =>
     reader.select({ mediaType: entries.mediaType, tmdbId: entries.tmdbId })
     .from(entries).leftJoin(titles, titleJoin).where(and(owner, isNull(titles.tmdbId)));
+  let deferMissing = false;
   if ((await missing(db)).length) {
-    await db.transaction(async (tx) => {
-      // An overlapping cold view must recheck for missing titles after the first fill commits.
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`library-fill:${userId}`}, 0))`);
-      const keys = await missing(tx);
-      if (keys.length) await fillMissingTitles(keys, tx);
-    });
+    let waitingForLock = false;
+    try {
+      await inTransaction(db, async (tx) => {
+        // An overlapping cold view must recheck for missing titles after the first fill commits.
+        waitingForLock = true;
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`library-fill:${userId}`}, 0))`);
+        waitingForLock = false;
+        const keys = await missing(tx);
+        if (keys.length) await fillMissingTitles(keys, tx);
+      });
+    } catch (error) {
+      if (!waitingForLock || databaseErrorCode(error) !== "55P03") throw error;
+      deferMissing = true;
+    }
   }
 
   const cutoff = titleExpiryCutoff();
   const where = and(owner, libraryFilters(query, cutoff));
-  const listing = await db.transaction(async (tx) => {
+  const listing = await inTransaction(db, async (tx) => {
     const [{ total }] = await tx.select({ total: count() }).from(entries).leftJoin(titles, titleJoin).where(where);
     const pageCount = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(query.page, pageCount);
     const rows = await tx.select(libraryColumns).from(entries).leftJoin(titles, titleJoin).where(where)
       .orderBy(...libraryOrder(query.sort, cutoff)).limit(pageSize).offset((page - 1) * pageSize);
     return { items: rows.map((row) => libraryEntry(row, cutoff)), total, page, pageCount };
-  }, { isolationLevel: "repeatable read", accessMode: "read only" });
-  refreshTitles(userId, schedule);
+  }, true);
+  refreshTitles(userId, schedule, deferMissing);
   return listing;
 }
 
@@ -418,7 +438,7 @@ export async function addEntry(input: unknown): Promise<EntryResult> {
     throw error;
   }
 
-  return db.transaction(async (tx) => {
+  return inTransaction(db, async (tx) => {
     const copy = titleCopy(checkedTitle);
     await tx.insert(titles).values({ mediaType, tmdbId, ...copy })
       .onConflictDoUpdate({
