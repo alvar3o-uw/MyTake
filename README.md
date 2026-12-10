@@ -6,18 +6,23 @@ A public web tracker for films, TV shows, and anime with **0.0–10.0 (0.1 step)
 
 **Live:** [usemytake.vercel.app](https://usemytake.vercel.app)
 
+![MyTake landing page](docs/screenshots/landing.png)
+
+![A MyTake library sorted by rating, with filters for medium, status and unrated titles](docs/screenshots/library.png)
+
 ## Features
 
 - **Live TMDB search:** Search films, TV shows, and anime (classified from TMDB animation + Japan metadata) from a debounced dropdown.
 - **Personal library:** Log titles with a status, an optional 0.0–10.0 rating, and an optional short take (up to 500 characters); edit or delete entries anytime.
+- **Filter, sort and page:** Filter by medium (film, TV, anime), status and unrated; sort by your rating, title A–Z or recently added; 24 titles per page with numbered pages, with every choice kept in the URL so a view survives reloads and the Back button.
 - **Full account lifecycle:** Email + password sign-up with email verification, password reset by email, and password-confirmed account deletion.
 
 ## Engineering highlights
 
 - **Defense-in-depth data access:** Every read and write checks the session in a server-side data access layer (`lib/dal`) backed by a least-privilege Neon Postgres runtime role, separate from the direct migration role.
-- **Hardened email auth:** Better Auth runs inside the app behind an explicit route allow-list. Verification and reset links carry one-time tokens in the URL fragment (`#token=…`) so tokens stay out of server logs and `Referer` headers; email confirmation requires an explicit button submit (`POST`) to defeat mail-scanner prefetching, and deferred `after()` mail sends keep replies uniform to prevent account enumeration.
+- **Hardened email auth:** Better Auth runs inside the app behind an explicit route allow-list. Verification and reset links carry one-time tokens in the URL fragment (`#token=…`) so tokens stay out of server logs and `Referer` headers; email confirmation requires an explicit button submit (`POST`) to defeat mail-scanner prefetching, and deferred `after()` mail sends keep replies uniform to prevent account enumeration. Failed session lookups are redacted before logging, and a production-mode check in `./check` proves a session token never reaches server output.
 - **Postgres-backed abuse controls:** Auth rate limits and per-user `/api/search` limits (30/min, `429` + `Retry-After`, fail-closed `503`) persist in Postgres, alongside a rolling 24-hour global SMTP cap serialized with a Postgres advisory lock.
-- **Shared title metadata:** The library reads a display copy keyed by TMDB media type and ID. Adding a title saves its metadata with the entry, and older entries fill missing copies on read within a 2.5 s lookup budget. Posters are served by TMDB.
+- **Shared title metadata in Postgres:** The library filters, sorts and pages in SQL over a shared display copy of each TMDB title (one row per title, not per user). Adding a title saves its copy in the same transaction; missing copies fill on read within a 2.5 s budget and the rest after the response (`after()`), with `FOR UPDATE SKIP LOCKED` claims and expiring leases so concurrent background refreshes never claim the same title. A daily Vercel cron refreshes copies and deletes any not refreshed for 150 days, inside TMDB's caching limits. Posters are served by TMDB.
 - **Exact ratings & DB invariants:** Ratings are stored as integer tenths (`0`–`100`) to avoid floating-point drift, with Postgres constraints enforcing rating bounds, take length, no rating on Watchlist, and one entry per title per user.
 
 ## Tech stack
@@ -38,7 +43,7 @@ components/   Shared UI primitives (shadcn/ui on Base UI)
 lib/          DAL, Better Auth config, Drizzle schema/DB, TMDB adapter, mail & rate limits
 drizzle/      Versioned PostgreSQL migrations
 tests/        Vitest unit, integration (PGlite), and screen-component tests
-check         Local/CI quality gate (gitleaks, eslint, next build, vitest)
+check         Local/CI quality gate (gitleaks, eslint, next build, session-log probe, vitest)
 deploy        Migration-gated staged production deploy script for Vercel
 ```
 
@@ -62,6 +67,7 @@ Fill in `.env`:
 | `BETTER_AUTH_URL` | App origin (e.g., `http://127.0.0.1:3000`) |
 | `GMAIL_USER` | Gmail address for verification and password-reset emails |
 | `GMAIL_APP_PASSWORD` | Google App Password for SMTP delivery |
+| `CRON_SECRET` | Random secret Vercel Cron sends to `/api/cron/titles` (production) |
 
 Apply migrations and start the dev server:
 
@@ -74,12 +80,25 @@ Open `http://127.0.0.1:3000`.
 
 ## Checks & deployment
 
-- `./check` — runs the Gitleaks secret scan, ESLint, Next.js production build, and Vitest suite (against in-process PGlite), printing one `PASS` or `FAIL` line per gate.
+- `./check` — runs the Gitleaks secret scan, ESLint, Next.js production build, a `next start` probe that injects a database failure and checks that no session token reaches server output, and the Vitest suite (against in-process PGlite), printing one `PASS` or `FAIL` line per gate.
 - `./deploy` — validates a clean commit, applies Drizzle migrations to production, deploys a staged Vercel production build, and promotes it once verified.
+
+## How it was built
+
+I led MyTake's product, technical and design decisions and directed AI coding agents to build it:
+
+- **Stack and system design:** I chose the stack (one full-stack TypeScript app on Next.js, Neon Postgres with Drizzle, Better Auth running inside the app, hosted on Vercel) and the key system design choices, weighing the options and trade-offs. Examples:
+  - a server-side data access layer that checks the session on every read and write
+  - one shared copy of each TMDB title's details stored in Postgres, so filters and sorts stay exact and fast
+  - a time budget that shows whatever is ready and finishes the rest in the background
+  - request coalescing, so overlapping page loads don't fetch the same titles twice
+- **Planning:** for each feature I set the goal and scope, worked on the plan with the agents in structured planning rounds, and approved it before any code was written.
+- **Building:** Claude Code (Anthropic) and Codex (OpenAI), plus Antigravity (Google) for a short stretch, wrote the tests and code from those plans: Claude the screens, Codex the data and logic, test-first.
+- **Quality and shipping:** an agent from the other provider challenged larger plans, each feature got a fresh review, and every change passes `./check` locally and in CI. I reviewed and merged every pull request and ran every production deploy.
 
 ## Next
 
-Library filtering, sorting, and paging; season and arc ratings; and a mobile app after web v1.
+Web v1 is complete. Next is planning v2's scope: candidates include season and arc ratings, episode tracking, manga and books, and a mobile app.
 
 ## Attribution & license
 
