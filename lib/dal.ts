@@ -118,6 +118,8 @@ const TITLE_REFRESH_AGE_MS = 30 * DAY_MS;
 const TITLE_EXPIRY_MS = 150 * DAY_MS;
 const TITLE_CLAIM_LEASE_MS = 120_000;
 const TITLE_REFRESH_BUDGET_MS = 45_000;
+// Leave time for expiry within the cron's 60-second route duration.
+const TITLE_EXPIRY_BUDGET_MS = 13_000;
 
 function titleExpiryCutoff() {
   return new Date(Date.now() - TITLE_EXPIRY_MS);
@@ -198,7 +200,8 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
       AND (e.media_type, e.tmdb_id) = (t.media_type, t.tmdb_id)
   )`;
   // Keep the claim and orphan deletion in one statement. The two writes target disjoint keys.
-  const { rows } = await db.execute<TitleReference & { deleted: boolean; ownerPending: boolean }>(sql`
+  const { rows } = await inTransaction(db, (tx) =>
+    tx.execute<TitleReference & { deleted: boolean; ownerPending: boolean }>(sql`
     WITH due AS (
       SELECT t.media_type, t.tmdb_id, t.checked_at, ${ownerPending} AS owner_pending, EXISTS (
         SELECT 1 FROM entries e WHERE (e.media_type, e.tmdb_id) = (t.media_type, t.tmdb_id)
@@ -224,10 +227,10 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
     SELECT media_type AS "mediaType", tmdb_id AS "tmdbId", deleted, owner_pending AS "ownerPending"
     FROM (SELECT * FROM claimed UNION ALL SELECT * FROM removed) batch
     ORDER BY owner_pending DESC, checked_at ASC NULLS FIRST, media_type, tmdb_id
-  `);
+  `), { signal });
 
   const counts = { refreshed: 0, gone: 0, failed: 0, deleted: 0 };
-  await Promise.all(rows.map(async ({ mediaType, tmdbId, deleted }) => {
+  const results = await Promise.allSettled(rows.map(async ({ mediaType, tmdbId, deleted }) => {
     if (deleted) {
       counts.deleted++;
       return;
@@ -247,36 +250,43 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
         year: null, medium: null, posterPath: null, refreshedAt: null,
       };
     }
-    const [written] = await db.update(titles).set(copy).where(and(
+    const [written] = await inTransaction(db, async (tx) => tx.update(titles).set(copy).where(and(
       eq(titles.mediaType, mediaType), eq(titles.tmdbId, tmdbId), eq(titles.checkedAt, stamp),
-    )).returning({ state: titles.state });
+    )).returning({ state: titles.state }), { signal });
     if (written) counts[written.state === "ok" ? "refreshed" : "gone"]++;
   }));
+  results.forEach((result, index) => {
+    if (result.status === "rejected") {
+      counts.failed++;
+      const { mediaType, tmdbId } = rows[index];
+      console.error("Could not refresh title", `${mediaType}/${tmdbId}`, databaseErrorCode(result.reason) ?? "Unexpected error");
+    }
+  });
   return { count: rows.length, ownerPending: rows.some((row) => row.ownerPending), counts };
 }
 
 function refreshTitles(userId: string, schedule: Scheduler, deferMissing: boolean) {
   schedule(async () => {
     try {
-      if (deferMissing) {
-        await getDb().execute(sql`
-          INSERT INTO titles (media_type, tmdb_id, state)
-          SELECT e.media_type, e.tmdb_id, 'pending' FROM entries e
-          WHERE e.user_id = ${userId}
-          ORDER BY e.media_type, e.tmdb_id
-          ON CONFLICT DO NOTHING
-        `);
-      }
-      await refreshDueTitles(userId);
+      await refreshDueTitles(userId, deferMissing);
     } catch {
       console.error("Could not refresh library titles");
     }
   });
 }
 
-async function refreshDueTitles(userId?: string) {
+async function refreshDueTitles(userId?: string, deferMissing = false) {
   const deadline = Date.now() + TITLE_REFRESH_BUDGET_MS;
   const signal = AbortSignal.timeout(TITLE_REFRESH_BUDGET_MS);
+  if (deferMissing) {
+    await inTransaction(getDb(), (tx) => tx.execute(sql`
+      INSERT INTO titles (media_type, tmdb_id, state)
+      SELECT e.media_type, e.tmdb_id, 'pending' FROM entries e
+      WHERE e.user_id = ${userId}
+      ORDER BY e.media_type, e.tmdb_id
+      ON CONFLICT DO NOTHING
+    `), { signal });
+  }
   const counts = { refreshed: 0, gone: 0, failed: 0, deleted: 0 };
   while (!signal.aborted && Date.now() < deadline) {
     const batch = await refreshTitleBatch(signal, userId);
@@ -293,13 +303,15 @@ async function refreshDueTitles(userId?: string) {
 export async function sweepTitles() {
   let expiredCount = 0;
   const counts = await refreshDueTitles().finally(async () => {
-    const { rows: [expired] } = await getDb().execute<{ deleted: number }>(sql`
-      WITH removed AS (
-        DELETE FROM titles WHERE refreshed_at < ${sql.param(titleExpiryCutoff(), titles.refreshedAt)}
-        RETURNING 1
-      )
-      SELECT count(*)::int AS deleted FROM removed
-    `);
+    const signal = AbortSignal.timeout(TITLE_EXPIRY_BUDGET_MS);
+    const { rows: [expired] } = await inTransaction(getDb(), (tx) =>
+      tx.execute<{ deleted: number }>(sql`
+        WITH removed AS (
+          DELETE FROM titles WHERE refreshed_at < ${sql.param(titleExpiryCutoff(), titles.refreshedAt)}
+          RETURNING 1
+        )
+        SELECT count(*)::int AS deleted FROM removed
+      `), { signal });
     expiredCount = expired.deleted;
   });
   return { ...counts, deleted: counts.deleted + expiredCount };
@@ -382,7 +394,7 @@ export async function listLibrary(query: LibraryQuery, schedule: Scheduler = aft
     const rows = await tx.select(libraryColumns).from(entries).leftJoin(titles, titleJoin).where(where)
       .orderBy(...libraryOrder(query.sort, cutoff)).limit(pageSize).offset((page - 1) * pageSize);
     return { items: rows.map((row) => libraryEntry(row, cutoff)), total, page, pageCount };
-  }, true);
+  }, { readOnlySnapshot: true });
   refreshTitles(userId, schedule, deferMissing);
   return listing;
 }

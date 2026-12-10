@@ -6,7 +6,7 @@ import { drizzle as neonDrizzle } from "drizzle-orm/neon-serverless";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { listLibrary } from "../lib/dal";
+import { listLibrary, sweepTitles } from "../lib/dal";
 import { entries, titles, user } from "../lib/db/schema";
 import { parseLibraryQuery } from "../lib/library-query";
 import { neonRelay } from "./helpers/neon-relay";
@@ -152,4 +152,29 @@ test("a fill lock timeout gives the view its stored data and lets its after task
   expect(await db.select().from(titles)).toContainEqual(expect.objectContaining({
     tmdbId: 1, state: "ok", name: "New title",
   }));
+});
+
+test("a stalled claim gives way to cron expiry within the real refresh deadline", async () => {
+  const cutoff = new Date(Date.now() - 151 * 86_400_000);
+  await db.insert(titles).values({
+    tmdbId: 120, mediaType: "movie", state: "ok", name: "Expired title", sortName: "expired title",
+    medium: "Film", isRomaji: false, refreshedAt: cutoff, checkedAt: new Date(),
+  });
+  // Run the real abort timer on a shorter clock, with the claim held on the WebSocket.
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const clock = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(ms === 45_000 ? 200 : ms));
+  const hold = relay.holdNext(/^\s*WITH due AS/i);
+  const sweep = sweepTitles().catch((error: unknown) => error);
+  try {
+    await hold.arrived;
+    const stillWaiting = Symbol("still waiting");
+    const outcome = await Promise.race([sweep, delay(1000, stillWaiting)]);
+    expect.soft(outcome).toBeInstanceOf(Error);
+    expect.soft(relay.statements.some((statement) => /DELETE FROM titles WHERE refreshed_at/.test(statement))).toBe(true);
+  } finally {
+    hold.release();
+    await sweep;
+    clock.mockRestore();
+  }
+  expect(await db.select().from(titles)).toEqual([]);
 });

@@ -36,6 +36,7 @@ export async function neonRelay(pg: PGlite) {
   const statements: string[] = [];
   const errors: unknown[] = [];
   let fault: { match: RegExp; code: string } | undefined;
+  let hold: { match: RegExp; arrived: () => void; released: Promise<void> } | undefined;
   let pending = Promise.resolve();
   server.on("connection", (socket: Socket) => {
     let startup = true;
@@ -61,6 +62,16 @@ export async function neonRelay(pg: PGlite) {
             const start = kind === "P" ? packet.indexOf(0, 5) + 1 : 5;
             const statement = packet.toString("utf8", start, packet.indexOf(0, start));
             statements.push(statement);
+            if (hold?.match.test(statement)) {
+              const stalled = hold;
+              hold = undefined;
+              stalled.arrived();
+              await Promise.race([stalled.released, once(socket, "close")]);
+              if (socket.readyState !== 1) {
+                await pg.exec("ROLLBACK");
+                return;
+              }
+            }
             if (fault?.match.test(statement)) {
               socket.send(message("E", Buffer.from(`SERROR\0C${fault.code}\0MInjected database error\0\0`)));
               fault = undefined;
@@ -91,6 +102,12 @@ export async function neonRelay(pg: PGlite) {
     errors,
     rejectNext(match: RegExp, code: string) {
       fault = { match, code };
+    },
+    holdNext(match: RegExp) {
+      const arrived = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
+      hold = { match, arrived: arrived.resolve, released: released.promise };
+      return { arrived: arrived.promise, release: released.resolve };
     },
     disconnect() {
       for (const socket of sockets) socket.terminate();
