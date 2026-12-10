@@ -6,7 +6,6 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { cache } from "react";
 import sampleLibrary from "../fixtures/sample-library.json";
-import { getAuth } from "./auth";
 import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
 import { entries, titles } from "./db/schema";
@@ -14,11 +13,12 @@ import { inTransaction } from "./db/transaction";
 import { addEntryInput, entryKey, searchQuery, updateEntryInput } from "./entry-input";
 import type { LibraryQuery } from "./library-query";
 import { countAccountOperation } from "./rate-limit";
+import { readSession } from "./session";
 import { checkTitle, fetchTitleForRefresh, getTitleDetails, posterUrl, searchTitles, TmdbError, type CatalogTitle } from "./tmdb";
 
 const getSession = cache(async () => {
   const requestHeaders = await headers();
-  return getAuth().api.getSession({ headers: requestHeaders });
+  return readSession({ headers: requestHeaders });
 });
 
 async function requireSession() {
@@ -35,7 +35,7 @@ export const verifySession = cache(async () => {
 /** Read the email for the confirmation page's switch warning without refreshing the session. */
 export async function getSignedInEmail() {
   const requestHeaders = await headers();
-  const session = await getAuth().api.getSession({ headers: requestHeaders, query: { disableRefresh: true } });
+  const session = await readSession({ headers: requestHeaders, query: { disableRefresh: true } });
   return session?.user.email ?? null;
 }
 

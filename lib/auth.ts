@@ -3,10 +3,11 @@ import "server-only";
 import { BASE_ERROR_CODES, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthEndpoint, requestPasswordReset, signUpEmail, verifyEmail } from "better-auth/api";
-import { eq } from "drizzle-orm";
+import { DrizzleQueryError, eq } from "drizzle-orm";
 import { after } from "next/server";
 import { z } from "zod";
 import { getDb } from "./db";
+import { databaseErrorCode } from "./db/errors";
 import * as schema from "./db/schema";
 import { sendAccountExistsEmail, sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail } from "./mail";
 import { countAccountOperation } from "./rate-limit";
@@ -26,7 +27,7 @@ function logAuth(level: "debug" | "info" | "warn" | "error", message: unknown, .
     .replace(/^(Invalid (?:origin|callbackURL|redirectURL|errorCallbackURL|newUserCallbackURL): )[\s\S]+$/, "$1[url]")
     .replace(/(?:\b[a-z][a-z\d+.-]*:|\/\/)\S+/gi, "[url]");
   const errors = [message, ...args].filter((arg) => arg instanceof Error).map((error) => {
-    const code = errorCode(error) ?? errorCode(error.cause);
+    const code = error instanceof DrizzleQueryError ? databaseErrorCode(error) : errorCode(error) ?? errorCode(error.cause);
     return code ? `${error.name} ${code}` : error.name;
   });
   console[level]([`[Better Auth] ${level} ${safeMessage}`, ...errors].join(" "));

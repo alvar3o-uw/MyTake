@@ -18,5 +18,6 @@ gate() {   # gate <name> <command...>
 gate secrets gitleaks git --redact --no-banner .
 gate lint  npm run lint
 gate build npm run build
+gate session-logs node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/session-token-logs.mjs
 gate tests npm test
 exit $FAILED
