@@ -19,13 +19,15 @@ function letters(text: string) {
 }
 
 /** The Add field: a live dropdown of TMDB matches (2+ letters, ~300 ms pause, only the latest reply shown). */
-export function AddSearch({ inputRef, lookup, onPick, shell = false }: {
+export function AddSearch({ inputRef, lookup, onPick, shell = false, cleared = 0 }: {
   inputRef: RefObject<HTMLInputElement | null>;
   lookup: Lookup;
   /** `byKeyboard`: picked with Enter, so the panel opens without motion. */
   onPick: (result: SearchResult, byKeyboard: boolean) => void;
   /** The static shell's copy, shown while the session check runs: no id, so the live field's id stays unique. */
   shell?: boolean;
+  /** Adds saved so far: each new one clears the field, so focus comes back to it with its results closed. */
+  cleared?: number;
 }) {
   const [text, setText] = useState("");
   const [reply, setReply] = useState<Reply | null>(null);
@@ -62,6 +64,19 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false }: {
   }, [inputRef]);
 
   useEffect(() => () => clearTimeout(pause.current), []);
+
+  const [clearedSeen, setClearedSeen] = useState(cleared);
+  if (cleared !== clearedSeen) {
+    setClearedSeen(cleared);
+    setText("");
+    setReply(null);
+    setPending(false);
+  }
+  // A search still waiting for its pause or its reply no longer belongs to the cleared field.
+  useEffect(() => {
+    clearTimeout(pause.current);
+    latest.current++;
+  }, [cleared]);
 
   function search(query: string) {
     const id = ++latest.current;

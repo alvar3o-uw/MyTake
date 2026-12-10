@@ -7,6 +7,8 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { POST } from "../app/api/auth/[...all]/route";
 import * as dal from "../lib/dal";
+import { entries } from "../lib/db/schema";
+import { parseLibraryQuery } from "../lib/library-query";
 
 const { revalidatePath } = vi.hoisted(() => ({ revalidatePath: vi.fn() }));
 
@@ -111,24 +113,28 @@ async function added(input: unknown) {
   return result.entry;
 }
 
+async function listed() {
+  return (await dal.listLibrary(parseLibraryQuery({ sort: "title" }))).items;
+}
+
 test("01 adds then lists a persisted entry", async () => {
   await signUp();
   const entry = await added({ ...copper, status: "watching", rating: "7.5", take: "Good ending." });
   expect(entry).toMatchObject({ ...copper, status: "watching", rating: 75, take: "Good ending." });
   const item = { ...entry, title: { id: copper.tmdbId, name: "Copper Kite", year: 2024, medium: "Film" } };
-  expect(await dal.listEntries()).toMatchObject([item]);
+  expect(await listed()).toMatchObject([item]);
   expect(await dal.getEntry(entry.id)).toMatchObject(item);
 });
 
 test("02 sorts A–Z ignoring case and accents, then by year, with unavailable titles last", async () => {
-  await signUp();
+  const { userId } = await signUp();
   const latest = await added(amber);
   const birch = await added(green);
-  const unavailable = await added(copper);
+  const [unavailable] = await db.insert(entries).values({ ...copper, userId }).returning();
   const earliest = await added(olderAmber);
   fetchCatalog.mockImplementation(async (input) => String(input).includes(`/movie/${copper.tmdbId}?`)
     ? new Response(null, { status: 502 }) : tmdbReply(input));
-  expect((await dal.listEntries()).map(({ id }) => id)).toEqual([
+  expect((await listed()).map(({ id }) => id)).toEqual([
     earliest.id, latest.id, birch.id, unavailable.id,
   ]);
 });
@@ -195,7 +201,7 @@ test("06 rejects forged selections and unavailable title checks without saving",
     .toEqual({ ok: false, error: "title-not-found" });
   fetchCatalog.mockResolvedValueOnce(new Response(null, { status: 502 }));
   expect(await addEntryAction(form(copper))).toEqual({ ok: false, error: "title-unavailable" });
-  expect(await dal.listEntries()).toEqual([]);
+  expect(await listed()).toEqual([]);
 });
 
 test("07 returns the existing row for a duplicate, including when two adds race", async () => {
@@ -217,7 +223,7 @@ test("07 returns the existing row for a duplicate, including when two adds race"
     added(orchard), added({ ...orchard, status: "watching", take: "Second request" }),
   ]);
   expect(a).toEqual(b);
-  expect(await dal.listEntries()).toMatchObject([first, a]);
+  expect(await listed()).toMatchObject([first, a]);
 });
 
 test("08 keeps a movie and show with the same TMDB number as separate entries", async () => {
@@ -225,7 +231,7 @@ test("08 keeps a movie and show with the same TMDB number as separate entries", 
   const movie = await added(copper);
   const show = await added(orchard);
   expect(movie.id).not.toBe(show.id);
-  expect(await dal.listEntries()).toMatchObject([movie, show]);
+  expect(await listed()).toMatchObject([movie, show]);
 });
 
 test("09 updates only the requested entry and preserves its selected title", async () => {
@@ -236,7 +242,7 @@ test("09 updates only the requested entry and preserves its selected title", asy
   const update = { id: first.id, status: "watched", rating: "8", take: "Second viewing" };
   const changed = { ...copper, id: first.id, status: "watched", rating: 80, take: update.take };
   expect(await updateEntryAction(form({ ...orchard, ...update }))).toMatchObject({ ok: true, entry: changed });
-  expect(await dal.listEntries()).toMatchObject([changed, second]);
+  expect(await listed()).toMatchObject([changed, second]);
 });
 
 test("10 deletes only the requested entry", async () => {
@@ -245,7 +251,7 @@ test("10 deletes only the requested entry", async () => {
   const second = await added(orchard);
   const { deleteEntryAction } = await import("../app/actions/entries");
   expect(await deleteEntryAction(form({ id: first.id }))).toMatchObject({ ok: true });
-  expect(await dal.listEntries()).toMatchObject([second]);
+  expect(await listed()).toMatchObject([second]);
   expect(await dal.getEntry(first.id)).toBeNull();
 });
 
@@ -253,13 +259,13 @@ test("11 isolates accounts for DAL reads, updates and deletions by id", async ()
   const owner = await signUp();
   const entry = await added(copper);
   await signUp();
-  expect(await dal.listEntries()).toEqual([]);
+  expect(await listed()).toEqual([]);
   expect(await dal.getEntry(entry.id)).toBeNull();
   expect(await dal.updateEntry({ id: entry.id, status: "watched" }))
     .toEqual({ ok: false, error: "entry-not-found" });
   expect(await dal.deleteEntry({ id: entry.id })).toEqual({ ok: false, error: "entry-not-found" });
   requestHeaders = owner.headers;
-  expect(await dal.listEntries()).toMatchObject([entry]);
+  expect(await listed()).toMatchObject([entry]);
 });
 
 test("12 refuses signed-out DAL and action calls before catalog access", async () => {
@@ -267,7 +273,7 @@ test("12 refuses signed-out DAL and action calls before catalog access", async (
   const id = randomUUID();
   const update = { id, status: "watchlist" };
   const calls = [
-    () => dal.listEntries(), () => dal.getEntry(id), () => dal.searchEntries("kite"), () => dal.addEntry(copper),
+    () => listed(), () => dal.getEntry(id), () => dal.searchEntries("kite"), () => dal.addEntry(copper),
     () => dal.updateEntry(update), () => dal.deleteEntry({ id }),
     () => addEntryAction(form(copper)), () => updateEntryAction(form(update)), () => deleteEntryAction(form({ id })),
   ];
@@ -288,9 +294,9 @@ test("13 server actions use the session's user despite an injected user or entry
   expect(await updateEntryAction(form({ ...forged, status: "watched", rating: "8" })))
     .toEqual({ ok: false, error: "entry-not-found" });
   expect(await deleteEntryAction(form(forged))).toEqual({ ok: false, error: "entry-not-found" });
-  expect(await dal.listEntries()).toMatchObject([result.entry]);
+  expect(await listed()).toMatchObject([result.entry]);
   requestHeaders = owner.headers;
-  expect(await dal.listEntries()).toMatchObject([entry]);
+  expect(await listed()).toMatchObject([entry]);
 });
 
 test("14 marks logged search results with only the current account's entry ids", async () => {
@@ -339,19 +345,18 @@ test("17 returns a safe 503 when TMDB search fails", async () => {
   expect(await response.json()).toEqual({ error: "Search is down, try again" });
 });
 
-test("18 keeps unavailable titles in the library with their saved fields", async () => {
+test("18 keeps a stored title and saved fields when TMDB is unavailable", async () => {
   await signUp();
   const entry = await added({ ...copper, status: "watched", rating: "7.8", take: "Worth watching" });
-  for (const status of [404, 502]) {
-    fetchCatalog.mockResolvedValueOnce(new Response(null, { status }));
-    expect(await dal.listEntries()).toMatchObject([{ ...entry, title: null }]);
-  }
-  expect(await dal.listEntries()).toMatchObject([{ ...entry, title: { name: "Copper Kite" } }]);
+  fetchCatalog.mockClear().mockResolvedValue(new Response(null, { status: 502 }));
+  expect(await listed()).toMatchObject([{ ...entry, title: { name: "Copper Kite" } }]);
+  expect(await dal.getEntry(entry.id)).toMatchObject({ ...entry, title: { name: "Copper Kite" } });
+  expect(fetchCatalog).not.toHaveBeenCalled();
 });
 
 test("19 signs up through Better Auth, searches, adds to Watchlist and lists again", async () => {
   await signUp();
-  expect(await dal.listEntries()).toEqual([]);
+  expect(await listed()).toEqual([]);
   const response = await search("copper");
   expect(response.status).toBe(200);
   const { results } = await response.json();
@@ -361,7 +366,7 @@ test("19 signs up through Better Auth, searches, adds to Watchlist and lists aga
   const result = await addEntryAction(form({ mediaType: title.mediaType, tmdbId: title.id, status: "watchlist" }));
   expect(result).toMatchObject({ ok: true, entry: { status: "watchlist", rating: null, take: null } });
   if (!result.ok) throw new Error("Watchlist add failed");
-  expect(await dal.listEntries()).toMatchObject([{ ...result.entry, title: { name: "Copper Kite" } }]);
+  expect(await listed()).toMatchObject([{ ...result.entry, title: { name: "Copper Kite" } }]);
   const logged = await search("copper");
   expect(await logged.json()).toMatchObject({ results: [{ entryId: result.entry.id, logged: true }, { logged: false }] });
 });

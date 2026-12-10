@@ -25,7 +25,7 @@ test("each entry shows its title, year and medium, status, score and take, in th
   await renderLibrary([copperKite, paperMaze, quietHarbor]);
 
   expect(screen.getByRole("heading", { level: 1, name: "Library" })).toBeTruthy();
-  expect(screen.getByText("3 titles · A–Z")).toBeTruthy();
+  expect(screen.getByText("3 titles · Your rating")).toBeTruthy();
   const names = ["Copper Kite", "Paper Maze", "Shizuka Minato"];
   const links = within(screen.getByRole("list", { name: "Your library" })).getAllByRole("link");
   expect(links.map((link) => names.find((name) => link.textContent?.startsWith(name)))).toEqual(names);
@@ -62,7 +62,7 @@ test("scores always show tenths", async () => {
 test("a title TMDB can't supply keeps its status, rating and take beside a blank poster", async () => {
   await renderLibrary([unavailable]);
 
-  expect(screen.getByText("1 title · A–Z")).toBeTruthy();
+  expect(screen.getByText("1 title · Your rating")).toBeTruthy();
   const missing = card("Title unavailable right now");
   expect(within(missing).getByText("Watched")).toBeTruthy();
   expect(within(missing).getByText("8.0")).toBeTruthy();
@@ -74,7 +74,7 @@ test("an empty library says so and its one button focuses the Add field", async 
   const user = await renderLibrary([]);
 
   expect(screen.getByText("Your library is empty")).toBeTruthy();
-  expect(screen.getByText("0 titles · A–Z")).toBeTruthy();
+  expect(screen.getByText("0 titles · Your rating")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Add a title" }));
   expect(document.activeElement).toBe(addField());
 });

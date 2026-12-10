@@ -154,12 +154,12 @@ test("a deleted entry's save says so", async () => {
 });
 
 test("a saved add closes the panel and its search result then reads In library", async () => {
-  add.mockResolvedValue({ ok: true, entry: { ...copperKite, ...saved, take: null } });
+  add.mockResolvedValue({ ok: true, entry: { ...copperKite, ...saved, take: null }, placement: { hidden: false, page: 1 } });
   const { user, dialog } = await openAdd();
 
   await user.click(within(dialog).getByRole("button", { name: "Add to library" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await user.click(addField());
+  await user.type(addField(), "kite"); // the add cleared the field (F4 review, Alvaro's pick)
   const kite = await screen.findByRole("option", { name: /Copper Kite/ });
   expect(within(kite).getByText("In library")).toBeTruthy();
   expect(within(kite).getByText("Watched")).toBeTruthy();

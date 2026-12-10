@@ -3,6 +3,7 @@
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, useState, useTransition, type FormEvent, type KeyboardEvent } from "react";
 import { addEntryAction, deleteEntryAction, updateEntryAction } from "@/app/actions/entries";
+import type { LibrarySearchParams } from "@/lib/library-query";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerClose, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
 import { Input } from "@/components/ui/input";
@@ -10,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import type { Entry, EntryResult } from "@/lib/dal";
+import type { Entry } from "@/lib/dal";
 import type { CatalogTitle } from "@/lib/tmdb";
 import { cn } from "@/lib/utils";
 import { formatRating, Poster, QuoteMark, StatusIcon, statuses, titleMeta, UNAVAILABLE, type Status } from "./badges";
@@ -18,6 +19,12 @@ import { useDelayedFlag, useWide } from "./hooks";
 import type { LibraryItem } from "./types";
 
 export type PanelContent = { kind: "add"; title: CatalogTitle } | { kind: "edit"; item: LibraryItem };
+/** Where an added title landed: its page in the current view, or (`hidden`) in every title under the same sort. */
+export type Placement = { hidden: boolean; page: number };
+type SaveResult =
+  | Awaited<ReturnType<typeof addEntryAction>>
+  | (Awaited<ReturnType<typeof updateEntryAction>> & { placement?: undefined })
+  | { ok: false; error: "save-failed" };
 
 const TAKE_LIMIT = 500;
 const CONFIRM_ARM_MS = 400; // "Yes, delete" ignores clicks this long (craft.md's double-click Ban)
@@ -64,14 +71,15 @@ export function contentKey(content: PanelContent) {
 /** One panel for adding and editing an entry (Q52): a drawer from the right, or a bottom sheet on phones.
  *  `instant`: opened from the keyboard (or the URL), so it appears without motion. `returnFocus`: where focus goes
  *  on close (the card that opened it, or the Add field). */
-export function EntryPanel({ open, content, instant, returnFocus, onClose, onSaved, onDeleted }: {
+export function EntryPanel({ open, content, instant, returnFocus, onClose, onSaved, onDeleted, search }: {
   open: boolean;
   content: PanelContent | null;
   instant: boolean;
   returnFocus: () => HTMLElement | null;
   onClose: () => void;
-  onSaved: (entry: Entry, content: PanelContent) => void;
+  onSaved: (entry: Entry, content: PanelContent, placement: Placement | null) => void;
   onDeleted: (id: string) => void;
+  search?: LibrarySearchParams;
 }) {
   const wide = useWide();
   return (
@@ -83,17 +91,18 @@ export function EntryPanel({ open, content, instant, returnFocus, onClose, onSav
         finalFocus={() => returnFocus() ?? true}
       >
         {content && (
-          <EntryForm key={contentKey(content)} content={content} onSaved={onSaved} onDeleted={onDeleted} />
+          <EntryForm key={contentKey(content)} content={content} onSaved={onSaved} onDeleted={onDeleted} search={search} />
         )}
       </DrawerContent>
     </Drawer>
   );
 }
 
-function EntryForm({ content, onSaved, onDeleted }: {
+function EntryForm({ content, onSaved, onDeleted, search }: {
   content: PanelContent;
-  onSaved: (entry: Entry, content: PanelContent) => void;
+  onSaved: (entry: Entry, content: PanelContent, placement: Placement | null) => void;
   onDeleted: (id: string) => void;
+  search?: LibrarySearchParams;
 }) {
   const id = useId();
   const editing = content.kind === "edit" ? content.item : null;
@@ -138,18 +147,18 @@ function EntryForm({ content, onSaved, onDeleted }: {
     form.set("take", take);
 
     startSave(async () => {
-      let result: EntryResult | { ok: false; error: "save-failed" };
+      let result: SaveResult;
       try {
-        result = await (content.kind === "add" ? addEntryAction(form) : updateEntryAction(form));
+        result = await (content.kind === "add" ? addEntryAction(form, search) : updateEntryAction(form));
       } catch {
         result = { ok: false, error: "save-failed" };
       }
-      // Updates after an await join the transition only when wrapped, so the outcome and the
-      // button leaving its busy state show together.
-      startSave(() => {
-        if (result.ok) onSaved(result.entry, content);
-        else setErrors({ form: messages[result.error] });
-      });
+      // A save closes the panel at once, with its cards changed in the same commit (the URL's entry, which closes it,
+      // updates outside any transition, and the refreshed page, held in the router's transition, comes after). A
+      // failure joins the transition (updates after an await join it only when wrapped), so the error and the button
+      // leaving its busy state show together.
+      if (result.ok) return onSaved(result.entry, content, result.placement ?? null);
+      startSave(() => setErrors({ form: messages[result.error] }));
     });
   }
 
@@ -293,7 +302,8 @@ function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean;
         (result) => result.ok || result.error === "entry-not-found",
         () => false,
       );
-      startDelete(() => (gone ? onDeleted(id) : setFailed(true)));
+      if (gone) return onDeleted(id); // at once, as a save's outcome
+      startDelete(() => setFailed(true));
     });
   }
 

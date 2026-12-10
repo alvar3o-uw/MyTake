@@ -10,6 +10,7 @@ import { LibraryScreen } from "@/app/library/library-screen";
 import type { LibraryItem } from "@/app/library/types";
 import SignInPage from "@/app/sign-in/page";
 import SignUpPage from "@/app/sign-up/page";
+import { libraryView } from "./library-fixtures";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }) }));
 vi.mock("@/lib/auth-client", () => ({ signUp: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }));
@@ -59,7 +60,7 @@ test.each([
 });
 
 test("the footer on the library has MyTake. and About, after the list", async () => {
-  await show(<LibraryScreen entries={Promise.resolve([])} />);
+  await show(<LibraryScreen library={libraryView()} />);
 
   const footer = screen.getByRole("contentinfo");
   expect(linkNames(footer)).toEqual(["MyTake.", "About"]);

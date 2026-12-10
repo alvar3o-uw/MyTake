@@ -6,7 +6,8 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { GET, POST } from "../app/api/auth/[...all]/route";
-import { getAccount, listEntries, verifySession } from "../lib/dal";
+import { getAccount, listLibrary, verifySession } from "../lib/dal";
+import { parseLibraryQuery } from "../lib/library-query";
 import { proxy } from "../proxy";
 
 const { sendMail } = vi.hoisted(() => ({
@@ -483,6 +484,6 @@ test("existing sessions keep working", async () => {
     expect(page.headers.get("x-middleware-next")).toBe("1");
   }
   await expect(verifySession()).resolves.toEqual({ userId: id });
-  await expect(listEntries()).resolves.toEqual([]);
+  await expect(listLibrary(parseLibraryQuery({}))).resolves.toMatchObject({ items: [] });
   await expect(getAccount()).resolves.toEqual({ email });
 });

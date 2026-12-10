@@ -115,12 +115,55 @@ export const entries = pgTable(
   },
   (table) => [
     unique("entries_user_title_unique").on(table.userId, table.mediaType, table.tmdbId),
+    index("entries_recent_idx").on(table.userId, table.createdAt.desc().nullsFirst(), table.id.desc().nullsFirst()),
+    index("entries_rating_idx").on(
+      table.userId, table.rating.desc().nullsLast(), table.createdAt.desc().nullsFirst(), table.id.desc().nullsFirst(),
+    ),
     check("entries_media_type_check", sql`${table.mediaType} IN ('movie', 'tv')`),
     check("entries_tmdb_id_check", sql`${table.tmdbId} > 0`),
     check("entries_status_check", sql`${table.status} IN ('watchlist', 'watching', 'watched')`),
     check("entries_rating_check", sql`${table.rating} IS NULL OR ${table.rating} BETWEEN 0 AND 100`),
     check("entries_take_length_check", sql`${table.take} IS NULL OR char_length(${table.take}) <= 500`),
     check("entries_watchlist_rating_check", sql`${table.status} <> 'watchlist' OR ${table.rating} IS NULL`),
+  ],
+);
+
+export const titles = pgTable(
+  "titles",
+  {
+    mediaType: text("media_type", { enum: ["movie", "tv"] }).notNull(),
+    tmdbId: integer("tmdb_id").notNull(),
+    state: text("state", { enum: ["ok", "gone", "pending"] }).notNull(),
+    name: text("name"),
+    sortName: text("sort_name"),
+    isRomaji: boolean("is_romaji"),
+    year: smallint("year"),
+    medium: text("medium", { enum: ["Film", "TV", "Anime"] }),
+    posterPath: text("poster_path"),
+    refreshedAt: timestamp("refreshed_at"),
+    checkedAt: timestamp("checked_at"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.mediaType, table.tmdbId] }),
+    index("titles_checked_at_idx").on(table.checkedAt),
+    index("titles_refreshed_at_idx").on(table.refreshedAt),
+    check("titles_media_type_check", sql`${table.mediaType} IN ('movie', 'tv')`),
+    check("titles_tmdb_id_check", sql`${table.tmdbId} > 0`),
+    check("titles_state_check", sql`${table.state} IN ('ok', 'gone', 'pending')`),
+    check("titles_year_check", sql`${table.year} BETWEEN 0 AND 9999`),
+    check("titles_medium_check", sql`${table.medium} = 'Anime'
+      OR (${table.medium} = 'Film' AND ${table.mediaType} = 'movie')
+      OR (${table.medium} = 'TV' AND ${table.mediaType} = 'tv')`),
+    check("titles_poster_path_check", sql`${table.posterPath} ~* '^/[a-z0-9_.-]+[.](jpe?g|png|webp)$'`),
+    check("titles_payload_check", sql`(
+      ${table.state} = 'ok' AND ${table.name} IS NOT NULL AND ${table.name} !~ '^[[:space:]]*$'
+      AND ${table.sortName} IS NOT NULL AND ${table.isRomaji} IS NOT NULL AND ${table.medium} IS NOT NULL
+      AND ${table.refreshedAt} IS NOT NULL AND ${table.checkedAt} IS NOT NULL
+    ) OR (
+      ${table.state} <> 'ok' AND ${table.name} IS NULL AND ${table.sortName} IS NULL AND ${table.isRomaji} IS NULL
+      AND ${table.year} IS NULL AND ${table.medium} IS NULL AND ${table.posterPath} IS NULL
+      AND ${table.refreshedAt} IS NULL AND (${table.state} = 'pending' OR ${table.checkedAt} IS NOT NULL)
+    )`),
   ],
 );
 

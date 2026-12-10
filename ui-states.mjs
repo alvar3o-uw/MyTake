@@ -61,6 +61,14 @@ const confirmLink = `/confirm-email#token=${madeUpToken}`;
 const confirmPost = "**/api/auth/confirm-email";
 const holdConfirm = { url: confirmPost, hold: true };
 
+// F4 slice 4's helper: search, pick and add a title (Enter in the rating field submits; at 375 next dev's badge sits
+// over the sheet's "Add to library"), then wait out the save and the panel's exit. The add clears the Add field, so
+// its results stay closed when focus returns to it.
+const addAndWait = (name) => [
+  settle, { fill: [addField, name.toLowerCase()] }, { click: `[role=option]:has-text("${name}")` }, settle,
+  { click: 'role=textbox[name="Rating"]' }, { press: "Enter" }, { wait: 3000 },
+];
+
 const states = [
   {
     name: "library",
@@ -354,6 +362,28 @@ const states = [
     ready: { text: "You're signed in as" },
   },
   { name: "library-verified", route: "/library?verified=1", steps: [settle], ready: { text: "Email confirmed." } },
+
+  // ---- F4 slice 4, signed in through tools/ui-session.mjs's proxy started with --seed many (60 entries; port 3100):
+  // the controls row, the filtered-empty state, the pager and the after-add notices. The add recipes really add a
+  // title the seed doesn't hold to the session's throwaway account (a real TMDB id, so the server's check passes);
+  // a second run finds it there and answers the same. Its search reply is mocked. ----
+  { name: "library-filtered", route: "/library?medium=film&status=watched&sort=title", steps: [settle], ready: { selector: card } },
+  { name: "library-filtered-empty", route: "/library?status=watchlist&unrated=1", steps: [settle], ready: { text: "No titles match these filters" } },
+  { name: "library-paged", route: "/library?page=2", steps: [settle], ready: { selector: 'main nav[aria-label="Pages"] a[aria-current="page"]' } },
+  {
+    name: "library-added",
+    route: "/library",
+    mock: [json({ results: [title("movie", 11, "Star Wars", 1977, "Film")] })],
+    steps: addAndWait("Star Wars"),
+    ready: { text: "Added Star Wars · page" },
+  },
+  {
+    name: "library-added-hidden",
+    route: "/library?medium=tv",
+    mock: [json({ results: [title("movie", 597, "Titanic", 1997, "Film")] })],
+    steps: addAndWait("Titanic"),
+    ready: { text: "of all titles" },
+  },
 ];
 
 export default states;

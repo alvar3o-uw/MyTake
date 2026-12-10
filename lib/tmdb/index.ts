@@ -18,6 +18,10 @@ export type CatalogTitle = {
 
 const imageBase = "https://image.tmdb.org/t/p";
 
+export function posterUrl(path: string | null) {
+  return path ? `${imageBase}/w500${path}` : null;
+}
+
 const titleKeys = {
   movie: { name: "title", original: "original_title", date: "release_date", alternatives: "titles" },
   tv: { name: "name", original: "original_name", date: "first_air_date", alternatives: "results" },
@@ -67,22 +71,24 @@ function titleFields(mediaType: MediaType, row: Record<string, unknown>) {
     original,
     language,
     year: date ? Number(date.slice(0, 4)) : null,
-    posterUrl: poster ? `${imageBase}/w500${poster}` : null,
+    posterPath: poster || null,
     stillUrl: backdrop ? `${imageBase}/w1280${backdrop}` : null,
   };
 }
 
 function catalogTitle(
-  { original, language, ...title }: ReturnType<typeof titleFields>,
+  { original, language, posterPath, ...title }: ReturnType<typeof titleFields>,
   animation: boolean,
   countries: string[],
   name: string,
   isRomaji = false,
 ): CatalogTitle {
+  const display = name || original;
+  if (display.includes("\0")) throw new TmdbError("unavailable");
   const medium = animation && (countries.includes("JP") || language === "ja")
     ? "Anime"
     : title.mediaType === "movie" ? "Film" : "TV";
-  return { ...title, medium, name: name || original, isRomaji };
+  return { ...title, medium, name: display, isRomaji, posterUrl: posterUrl(posterPath) };
 }
 
 function displayName(mediaType: MediaType, row: Record<string, unknown>) {
@@ -103,27 +109,31 @@ function displayName(mediaType: MediaType, row: Record<string, unknown>) {
   return { name: "", isRomaji: false };
 }
 
-async function fetchTitle(mediaType: MediaType, id: number, priority: "library" | "interactive") {
+async function fetchTitle(
+  mediaType: MediaType, id: number, priority: "library" | "interactive",
+  signal?: AbortSignal,
+) {
   if ((mediaType !== "movie" && mediaType !== "tv") || !positiveId(id)) throw new TmdbError("not-found");
   const row = object(await requestTmdb({
     path: `/3/${mediaType}/${id}`,
     params: { append_to_response: "translations,alternative_titles" },
     title: true,
-  }, priority));
+  }, priority, signal));
   const fields = titleFields(mediaType, row);
   if (fields.id !== id) throw new TmdbError("unavailable");
   const genreIds = list(row.genres).map(genre => object(genre).id);
   if (!genreIds.every(positiveId)) throw new TmdbError("unavailable");
   const countries = list(row.origin_country).map(string);
   const { name, isRomaji } = displayName(mediaType, row);
-  return catalogTitle(fields, genreIds.includes(16), countries, name, isRomaji);
+  return { title: catalogTitle(fields, genreIds.includes(16), countries, name, isRomaji), posterPath: fields.posterPath };
 }
 
 // Include priority in the cache key so search never joins a queued library lookup.
 async function cachedTitle(mediaType: MediaType, id: number, priority: "library" | "interactive") {
   "use cache: remote";
   cacheLife({ revalidate: 86400, expire: 2592000 });
-  return fetchTitle(mediaType, id, priority);
+  const { title } = await fetchTitle(mediaType, id, priority);
+  return title;
 }
 
 async function getCachedTitle(mediaType: MediaType, id: number, priority: "library" | "interactive") {
@@ -143,8 +153,13 @@ export function getTitleDetails(mediaType: MediaType, id: number) {
   return getCachedTitle(mediaType, id, "library");
 }
 
-export function checkTitle(mediaType: MediaType, id: number) {
-  return fetchTitle(mediaType, id, "interactive");
+export async function checkTitle(mediaType: MediaType, id: number, signal?: AbortSignal) {
+  const { title, posterPath } = await fetchTitle(mediaType, id, signal ? "library" : "interactive", signal);
+  return { ...title, posterPath };
+}
+
+export function fetchTitleForRefresh(mediaType: MediaType, id: number, signal: AbortSignal) {
+  return fetchTitle(mediaType, id, "library", signal);
 }
 
 export async function searchTitles(query: string): Promise<CatalogTitle[]> {
