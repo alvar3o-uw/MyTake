@@ -187,8 +187,9 @@ test("3 Try again stays busy with its label while the re-read is pending, and is
     render(<Refreshing />);
   });
 
-  // fireEvent inside act, not user-event: user-event clicks outside React's act scope, and in jsdom React then never
-  // retries a transition that suspended, even in a few lines with no MyTake code (verify fix, Dec 9).
+  // fireEvent inside an awaited act, not user-event: Testing Library wraps user-event's click in a synchronous act
+  // that isn't awaited, and in jsdom React then never retries a transition that suspended there, even in a few lines
+  // with no MyTake code; the outer await act(async ...) lets it finish (verify fix, Dec 9).
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   });

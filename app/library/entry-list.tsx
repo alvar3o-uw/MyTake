@@ -44,9 +44,11 @@ function EntryCard({ item, href, onOpen }: { item: LibraryItem; href: string; on
 /** The current page: poster cards from 768px, a poster wall below, then the pager. `query` is the view `library`
  *  answers; `present` gives each row's card as this tab last saved it, or none if a save or delete here took it off
  *  the page, until the refreshed page arrives. */
-export function EntryList({ library, query, present, listStart, onOpen, onAdd, onClear, onJump }: {
+export function EntryList({ library, query, urlKeys, present, listStart, onOpen, onAdd, onClear, onJump }: {
   library: Promise<LibraryView>;
   query: LibraryQuery;
+  /** The URL's other keys, which card and page links keep. */
+  urlKeys: URLSearchParams;
   present: (row: LibraryItem, pageCount: number) => LibraryItem | null;
   /** Marks what stands at the list's start (the list, or an empty message), where focus goes after a jump. */
   listStart: (node: HTMLElement | null) => void;
@@ -89,7 +91,7 @@ export function EntryList({ library, query, present, listStart, onOpen, onAdd, o
           <li key={item.id}>
             <EntryCard
               item={item}
-              href={serializeLibraryQuery(query, new URLSearchParams({ entry: item.id }))}
+              href={serializeLibraryQuery(query, new URLSearchParams([...urlKeys, ["entry", item.id]]))}
               onOpen={onOpen}
             />
           </li>
@@ -98,7 +100,7 @@ export function EntryList({ library, query, present, listStart, onOpen, onAdd, o
       <LibraryPager
         page={page}
         pageCount={pageCount}
-        href={(target) => serializeLibraryQuery({ ...query, page: target })}
+        href={(target) => serializeLibraryQuery({ ...query, page: target }, urlKeys)}
         onJump={onJump}
       />
     </>

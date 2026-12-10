@@ -14,7 +14,7 @@ import { useWide } from "./hooks";
 
 type Sort = LibraryQuery["sort"];
 
-export const sortNames: Record<Sort, string> = { rating: "Your rating", title: "Title A–Z", recent: "Recently added" };
+const sortNames: Record<Sort, string> = { rating: "Your rating", title: "Title A–Z", recent: "Recently added" };
 
 /** The head's count line: every match (not just this page's) and the sort, "24 titles · Your rating". */
 export function headText(total: number, sort: Sort) {
@@ -107,7 +107,7 @@ export function LibraryControls({ query, onChange, held = false }: {
 
 /** Page numbers to show: the first and the last, this page and `siblings` on each side, the rest folded into gaps,
  *  always 2 × siblings + 5 slots once there are more pages than that (MUI's usePagination rule, one boundary page). */
-export function pageItems(page: number, count: number, siblings: number): (number | "gap")[] {
+function pageItems(page: number, count: number, siblings: number): (number | "gap")[] {
   const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
   const start = Math.max(Math.min(page - siblings, count - siblings * 2 - 2), 3);
   const end = Math.min(Math.max(page + siblings, siblings * 2 + 3), count - 2);
@@ -122,7 +122,7 @@ export function pageItems(page: number, count: number, siblings: number): (numbe
 
 /** Phones: no pages beside this one, and if that still lists all five pages between Previous and Next (seven 44px
  *  links, too wide), the first, this one and the last with gaps between, so the row stays one line at 375px. */
-export function phonePageItems(page: number, count: number): (number | "gap")[] {
+function phonePageItems(page: number, count: number): (number | "gap")[] {
   const items = pageItems(page, count, 0);
   const links = items.filter((item) => item !== "gap").length + Number(page > 1) + Number(page < count);
   if (links <= 6) return items;

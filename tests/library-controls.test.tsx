@@ -105,7 +105,7 @@ test("AC8 the head counts every match, not just this page's, and names the sort"
   await next({ sort: "recent" }, view([paperMaze, copperKite], { total: 30, pageCount: 2 }));
   // The visible head, not its announcement (AC8's next test).
   expect(screen.getByText("30 titles · Recently added", { ignore: "script, style, [role=status]" })).toBeTruthy();
-  expect(screen.queryByText(/· A–Z$/)).toBeNull(); // the old head
+  expect(screen.queryByText("30 titles · Your rating")).toBeNull(); // the head shown before
 });
 
 test("AC8 changing a filter or the sort goes to page 1, keeps the other keys and keeps focus on that control", async () => {

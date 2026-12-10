@@ -95,6 +95,16 @@ const caughtUp = (row: LibraryItem, saved: LibraryItem) =>
 const inFilters = (item: LibraryItem, { status, unrated }: LibraryQuery) =>
   (!status || item.status === status) && (!unrated || (item.status !== "watchlist" && item.rating === null));
 
+/** The URL's keys beyond the view's own, minus the open entry: what links carry along (`verified=1`, say). */
+function otherKeys(search: LibrarySearchParams | undefined) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(search ?? {})) {
+    if (key === "entry" || value === undefined) continue;
+    for (const one of [value].flat()) params.append(key, one);
+  }
+  return params;
+}
+
 const unfiltered = (query: LibraryQuery): LibraryQuery => ({ ...query, medium: null, status: null, unrated: false });
 
 /** The item or title a panel shows. */
@@ -114,6 +124,7 @@ export function LibraryScreen({ library, search }: {
 }) {
   const router = useRouter();
   const query = useMemo(() => parseLibraryQuery(search ?? {}), [search]);
+  const urlKeys = useMemo(() => otherKeys(search), [search]); // links keep these (`verified=1`, say)
   const [controlsQuery, showControlsQuery] = useOptimistic(query); // the controls show a pick while it loads
   const [, startNavigation] = useTransition();
   const { resolved, failed, changed } = useResolved(library, query);
@@ -146,13 +157,13 @@ export function LibraryScreen({ library, search }: {
     setAnnouncement("");
   }
 
-  // What was saved here wins until a refreshed list has it; from then on the list wins. A new filter or sort's page
-  // announces the head once.
+  // What was saved here wins until the next page is read (the refresh after the save); from then on the server wins,
+  // whether the entry is on that page or not, and over a linked entry too. A new filter or sort's page announces the
+  // head once.
   const [viewSeen, setViewSeen] = useState(resolved);
   if (resolved !== viewSeen) {
     setViewSeen(resolved);
-    setAdded((items) => items.filter((item) =>
-      !list?.some((row) => caughtUp(row, item)) && !(linked && caughtUp(linked, item))));
+    setAdded([]);
     if (resolved && changed) setAnnouncement(headText(resolved.view.total, resolved.query.sort));
   }
   // The after-add notice lasts until the view changes (a filter, the sort, a page) or the next add replaces it.
@@ -285,7 +296,15 @@ export function LibraryScreen({ library, search }: {
 
       <main className="lib-main" inert={panelOpen}>
         {notice ? (
-          <AddedNotice notice={notice} query={query} onFollow={jump} />
+          <AddedNotice
+            notice={notice}
+            query={query}
+            urlKeys={urlKeys}
+            onFollow={(href) => {
+              setNotice(null); // its own link ends it, even to the page already shown
+              jump(href);
+            }}
+          />
         ) : (
           search?.verified === "1" && <Notice className="lib-notice">Email confirmed.</Notice>
         )}
@@ -305,6 +324,7 @@ export function LibraryScreen({ library, search }: {
               <EntryList
                 library={library}
                 query={query}
+                urlKeys={urlKeys}
                 present={present}
                 listStart={markListStart}
                 onOpen={openCard}
@@ -337,13 +357,14 @@ export function LibraryScreen({ library, search }: {
 
 /** "Added <title> · page N", linking to that page of this view; when the filters hide the title, its page among all
  *  titles under the same sort. */
-function AddedNotice({ notice: { name, placement }, query, onFollow }: {
+function AddedNotice({ notice: { name, placement }, query, urlKeys, onFollow }: {
   notice: AddNotice;
   query: LibraryQuery;
+  urlKeys: URLSearchParams;
   onFollow: (href: string) => void;
 }) {
   if (!placement) return <Notice className="lib-notice">Added {name}</Notice>;
-  const href = serializeLibraryQuery({ ...(placement.hidden ? unfiltered(query) : query), page: placement.page });
+  const href = serializeLibraryQuery({ ...(placement.hidden ? unfiltered(query) : query), page: placement.page }, urlKeys);
   function follow(event: MouseEvent<HTMLAnchorElement>) {
     if (!plainClick(event)) return;
     event.preventDefault();
