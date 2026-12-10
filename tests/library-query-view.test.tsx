@@ -8,7 +8,7 @@ import { addField, copperKite, harborResult, quietHarbor, reply, stubSearch } fr
 const { connection, listLibrary, getEntry, replace } = vi.hoisted(() => ({
   connection: vi.fn(async () => {}), listLibrary: vi.fn(), getEntry: vi.fn(), replace: vi.fn(),
 }));
-vi.mock("@/lib/dal", () => ({ verifySession: async () => ({}), listEntries: async () => [copperKite], listLibrary, getEntry }));
+vi.mock("@/lib/dal", () => ({ verifySession: async () => ({}), listLibrary, getEntry }));
 vi.mock("@/app/actions/entries", () => ({ addEntryAction: vi.fn(), updateEntryAction: vi.fn(), deleteEntryAction: vi.fn() }));
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace, refresh: vi.fn() }) }));

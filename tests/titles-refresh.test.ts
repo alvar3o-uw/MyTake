@@ -100,7 +100,7 @@ afterAll(async () => {
   await pg.close();
 });
 
-test("AC13 schedules one batch after the reply, in oldest-check order, across owners and with unused titles deleted", async () => {
+test("AC13 schedules a batch and its follow-up after the reply, in oldest-check order, across owners and with unused titles deleted", async () => {
   await log([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
   await log([23], other.id);
   await db.insert(titles).values([
