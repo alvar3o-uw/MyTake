@@ -225,7 +225,7 @@ test("4 after an add, focus returns to the Add field with its text cleared and i
   await closed();
   await waitFor(() => expect(document.activeElement).toBe(addField()));
   expect((addField() as HTMLInputElement).value).toBe("");
-  expect(screen.queryByRole("option", { name: /Copper Kite/ })).toBeNull(); // (the Sort select has options too)
+  expect(screen.queryByRole("option", { name: /Copper Kite/ })).toBeNull(); // (by name: an open Sort list has options too)
 
   await user.type(addField(), "ki");
   expect(await screen.findByRole("option", { name: /Copper Kite/ })).toBeTruthy();

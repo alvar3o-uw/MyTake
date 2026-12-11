@@ -1,10 +1,11 @@
 "use client";
 
-import { ChevronDown, CircleDashed } from "lucide-react";
+import { CircleDashed } from "lucide-react";
 import { useId, type MouseEvent } from "react";
 import {
   Pagination, PaginationContent, PaginationEllipsis, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious,
 } from "@/components/ui/pagination";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { LibraryQuery } from "@/lib/library-query";
@@ -15,6 +16,7 @@ import { useWide } from "./hooks";
 type Sort = LibraryQuery["sort"];
 
 const sortNames: Record<Sort, string> = { rating: "Your rating", title: "Title A–Z", recent: "Recently added" };
+const sortItems = Object.entries(sortNames).map(([value, label]) => ({ value: value as Sort, label }));
 
 /** The head's count line: every match (not just this page's) and the sort, "24 titles · Your rating". */
 export function headText(total: number, sort: Sort) {
@@ -94,12 +96,17 @@ export function LibraryControls({ query, onChange, held = false }: {
       </Toggle>
       <div className="lib-sort">
         <label htmlFor={sortId} className="lib-sort-label">Sort</label>
-        <span className="lib-select">
-          <select id={sortId} value={query.sort} onChange={(event) => change({ sort: event.target.value as Sort })}>
-            {Object.entries(sortNames).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-          </select>
-          <ChevronDown aria-hidden="true" />
-        </span>
+        <Select items={sortItems} value={query.sort} onValueChange={(sort) => { if (sort) change({ sort }); }}>
+          <SelectTrigger id={sortId} className="lib-sort-trigger">
+            <SelectValue />
+          </SelectTrigger>
+          {/* Drops below the trigger (not over it) and appears without motion: it opens from the keyboard too. */}
+          <SelectContent className="lib-sort-popup" align="start" sideOffset={8} alignItemWithTrigger={false}>
+            {sortItems.map((item) => (
+              <SelectItem key={item.value} value={item.value} className="lib-sort-option">{item.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
     </div>
   );

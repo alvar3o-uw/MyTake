@@ -1,10 +1,11 @@
 // F4 slice 4, the library screen's side of filtering, sorting and paging: the controls row and head (AC8), the pager
 // (AC9), the filtered-empty state (AC10), entry links that keep the list keys (AC11), the after-add notice (AC12) and
 // edits and deletes matching the refreshed server page (AC15).
+import { readFileSync } from "node:fs";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { startTransition } from "react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { addEntryAction, deleteEntryAction, updateEntryAction } from "@/app/actions/entries";
 import { LibraryScreen } from "@/app/library/library-screen";
 import type { LibraryItem, LibraryView } from "@/app/library/types";
@@ -74,6 +75,13 @@ const pressed = (element: HTMLElement) => element.getAttribute("aria-pressed");
 const card = (name: string) => screen.queryByRole("link", { name: new RegExp(`^${name}`), hidden: true });
 const cardNames = () => within(screen.getByRole("list", { name: "Your library", hidden: true }))
   .getAllByRole("link", { hidden: true }).map((link) => link.querySelector(".lib-title")?.textContent);
+const sortTrigger = () => screen.getByRole("combobox", { name: "Sort" });
+const sortOptions = async () => within(await screen.findByRole("listbox")).getAllByRole("option");
+/** Opens Sort and clicks an option, as a pointer does. */
+async function pickSort(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(sortTrigger());
+  await user.click(await screen.findByRole("option", { name }));
+}
 const pager = () => screen.queryByRole("navigation", { name: "Pages" });
 const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 const armDelay = () => act(() => new Promise((resolve) => setTimeout(resolve, 450))); // "Yes, delete" arms after 400 ms
@@ -81,7 +89,7 @@ const armDelay = () => act(() => new Promise((resolve) => setTimeout(resolve, 45
 // ---- AC8: the controls row and the head ----
 
 test("AC8 the controls row holds the medium and status groups, Unrated and a labelled Sort, showing the URL's picks", async () => {
-  await show({ medium: "film", status: "watched", sort: "title" }, view([copperKite]));
+  const { user } = await show({ medium: "film", status: "watched", sort: "title" }, view([copperKite]));
 
   const medium = group("Medium");
   expect(within(medium).getAllByRole("button").map((button) => [button.textContent, pressed(button)])).toEqual([
@@ -92,10 +100,50 @@ test("AC8 the controls row holds the medium and status groups, Unrated and a lab
     ["All", "false"], ["Watchlist", "false"], ["Watching", "false"], ["Watched", "true"],
   ]);
   expect(pressed(screen.getByRole("button", { name: "Unrated" }))).toBe("false");
-  const sort = screen.getByRole("combobox", { name: "Sort" }) as HTMLSelectElement;
-  expect(sort.value).toBe("title");
-  expect(Array.from(sort.options).map((option) => option.text)).toEqual(["Your rating", "Title A–Z", "Recently added"]);
+  const sort = sortTrigger();
+  expect(sort.querySelector("[data-slot=select-value]")?.textContent).toBe("Title A–Z"); // the shown value, not the chevron
+  await user.click(sort);
+  expect((await sortOptions()).map((option) => option.textContent)).toEqual(["Your rating", "Title A–Z", "Recently added"]);
   expect(screen.getByText("1 title · Title A–Z")).toBeTruthy();
+});
+
+test("AC8 the open Sort marks the URL's pick as the chosen option, with a check", async () => {
+  const { user } = await show({ sort: "recent" }, view([copperKite]));
+
+  await user.click(sortTrigger());
+  const options = await sortOptions();
+  expect(options.map((option) => [option.textContent, option.getAttribute("aria-selected")])).toEqual([
+    ["Your rating", "false"], ["Title A–Z", "false"], ["Recently added", "true"],
+  ]);
+  expect(options.map((option) => option.querySelector("svg") !== null)).toEqual([false, false, true]);
+});
+
+test("AC8 Sort works from the keyboard: Tab reaches it, Enter, Space and ArrowDown open it, arrows move, Enter picks, Escape closes and focus returns", async () => {
+  const { user } = await show({ medium: "tv" }, view([copperKite]));
+  const sort = sortTrigger();
+
+  screen.getByRole("button", { name: "Unrated" }).focus();
+  await user.tab();
+  expect(document.activeElement).toBe(sort);
+
+  await user.keyboard("{Enter}");
+  await sortOptions();
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("Your rating")); // opens on the chosen option
+  await user.keyboard("{ArrowDown}");
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("Title A–Z"));
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+  expect(pushed()).toEqual([{ path: "/library", medium: "tv", sort: "title", options: { scroll: false } }]);
+  await waitFor(() => expect(document.activeElement).toBe(sort));
+
+  for (const key of ["{ }", "{ArrowDown}"]) {
+    await user.keyboard(key);
+    await sortOptions();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(sort));
+  }
+  expect(pushed()).toHaveLength(1);
 });
 
 test("AC8 the head counts every match, not just this page's, and names the sort", async () => {
@@ -134,10 +182,10 @@ test("AC8 changing a filter or the sort goes to page 1, keeps the other keys and
   expect(pushed()[2]).toMatchObject({ status: "watching", medium: "film", sort: "title" });
   expect(document.activeElement).toBe(watching);
 
-  const sort = screen.getByRole("combobox", { name: "Sort" });
-  await user.selectOptions(sort, "recent");
+  const sort = sortTrigger();
+  await pickSort(user, "Recently added");
   expect(pushed()[3]).toEqual({ path: "/library", sort: "recent", verified: "1", medium: "film", options: { scroll: false } });
-  expect(document.activeElement).toBe(sort);
+  await waitFor(() => expect(document.activeElement).toBe(sort));
   expect(pushed().every((url) => !("page" in url))).toBe(true);
 });
 
@@ -151,7 +199,7 @@ test("AC8 the head is announced once after a change, never on first load", async
   expect(region.textContent).toBe("");
   expect(screen.getByText("2 titles · Your rating").closest("[role=status], [aria-live]")).toBeNull();
 
-  await user.selectOptions(screen.getByRole("combobox", { name: "Sort" }), "title");
+  await pickSort(user, "Title A–Z");
   await next({ sort: "title" }, view([copperKite, paperMaze]));
   expect(region.textContent).toBe("2 titles · Title A–Z");
   await next({ sort: "title" }, view([copperKite, paperMaze])); // the same view again, as after a save
@@ -159,6 +207,57 @@ test("AC8 the head is announced once after a change, never on first load", async
 
   expect(said.filter(Boolean)).toEqual(["2 titles · Title A–Z"]);
   expect(screen.getAllByRole("status").filter((status) => status.textContent?.includes("titles"))).toHaveLength(1);
+});
+
+// ---- The orange on the controls row and the pager (fix/themed-sort-and-accents) ----
+
+/** The library's stylesheet with the tokens written in (as reset-screens.test.tsx does: jsdom can't resolve var()). */
+function addStyles() {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const tokens = new Map([...read("../app/tokens.css").matchAll(/(--mt-[\w-]+):\s*([^;]+);/g)]
+    .map(([, name, value]) => [name, value.trim()]));
+  const style = document.createElement("style");
+  style.textContent = read("../app/library/library.css")
+    .replace(/var\((--mt-[\w-]+)\)/g, (written, name) => tokens.get(name) ?? written);
+  document.head.append(style);
+  onTestFinished(() => style.remove());
+}
+const accent = "rgb(255, 138, 61)";
+const look = (element: Element) => {
+  const style = getComputedStyle(element);
+  return { color: style.color, fill: style.backgroundColor, ring: `${style.boxShadow} ${style.borderColor}` };
+};
+
+test("picks wear the orange tint: the Medium and Status picks, Unrated when on and this page; the rest stay neutral", async () => {
+  addStyles();
+  await show({ medium: "film", unrated: "1", page: "2" }, view([copperKite], { total: 60, page: 2, pageCount: 3 }));
+
+  const picks = [
+    within(group("Medium")).getByRole("button", { name: "Film" }),
+    within(group("Status")).getByRole("button", { name: "All" }),
+    screen.getByRole("button", { name: "Unrated" }),
+    within(pager()!).getByRole("link", { name: "Page 2" }),
+  ];
+  for (const pick of picks) {
+    expect(look(pick)).toMatchObject({ color: accent, fill: "rgba(255, 138, 61, 0.14)", ring: expect.stringContaining("rgba(255, 138, 61, 0.5)") });
+  }
+  for (const other of [within(group("Medium")).getByRole("button", { name: "TV" }), within(pager()!).getByRole("link", { name: "Page 3" })]) {
+    expect(look(other).color).not.toBe(accent);
+    expect(look(other).ring).not.toContain("255, 138, 61");
+  }
+});
+
+test("Sort's chevron is orange, its trigger rings orange while open, and the chosen option's check is orange", async () => {
+  addStyles();
+  const { user } = await show({ sort: "title" }, view([copperKite]));
+  const sort = sortTrigger();
+
+  expect(getComputedStyle(sort.querySelector("svg")!).color).toBe(accent);
+  expect(look(sort).ring).not.toContain("255, 138, 61");
+  await user.click(sort);
+  const options = await sortOptions();
+  expect(look(sort).ring).toContain("rgba(255, 138, 61, 0.5)");
+  expect(getComputedStyle(options[1].querySelector("svg")!.parentElement!).color).toBe(accent);
 });
 
 // ---- AC9: the pager ----

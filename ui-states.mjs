@@ -4,6 +4,7 @@
 // The first card. Selectors must match one element; scoping to <main> skips the hidden copy React streams in.
 const card = 'main li:first-child > [data-slot="entry-card"]';
 const addField = "#add-q";
+const sortTrigger = "main .lib-sort-trigger";
 const search = "**/api/search?q=*";
 const json = (body, status = 200) => ({ url: search, status, body: JSON.stringify(body), contentType: "application/json" });
 const title = (mediaType, id, name, year, medium, extra = {}) => ({
@@ -383,6 +384,15 @@ const states = [
     mock: [json({ results: [title("movie", 597, "Titanic", 1997, "Film")] })],
     steps: addAndWait("Titanic"),
     ready: { text: "of all titles" },
+  },
+
+  // ---- The themed Sort (fix/themed-sort-and-accents): the library with the Sort list open, its pick checked. ----
+  {
+    name: "sort-open",
+    route: "/library",
+    steps: [settle, { click: sortTrigger }],
+    ready: { selector: '[data-slot="select-content"]' },
+    probe: { selector: sortTrigger, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },
 ];
 
