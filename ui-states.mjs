@@ -4,7 +4,6 @@
 // The first card. Selectors must match one element; scoping to <main> skips the hidden copy React streams in.
 const card = 'main li:first-child > [data-slot="entry-card"]';
 const addField = "#add-q";
-const sortTrigger = "main .lib-sort-trigger";
 const search = "**/api/search?q=*";
 const json = (body, status = 200) => ({ url: search, status, body: JSON.stringify(body), contentType: "application/json" });
 const title = (mediaType, id, name, year, medium, extra = {}) => ({
@@ -390,9 +389,8 @@ const states = [
   {
     name: "sort-open",
     route: "/library",
-    steps: [settle, { click: sortTrigger }],
-    ready: { selector: '[data-slot="select-content"]' },
-    probe: { selector: sortTrigger, hover: [150, 250], press: [100, 150], state: [200, 300] },
+    steps: [settle, { click: "main .lib-sort-trigger" }],
+    ready: { selector: '[data-slot="select-content"]' }, // no probe: the open list is modal (the library recipe's probes)
   },
 ];
 

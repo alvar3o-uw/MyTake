@@ -212,8 +212,8 @@ test("AC8 the head is announced once after a change, never on first load", async
 // ---- The orange on the controls row and the pager (fix/themed-sort-and-accents) ----
 
 /** The library's stylesheet with the tokens written in (as reset-screens.test.tsx does: jsdom can't resolve var()). */
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 function addStyles() {
-  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
   const tokens = new Map([...read("../app/tokens.css").matchAll(/(--mt-[\w-]+):\s*([^;]+);/g)]
     .map(([, name, value]) => [name, value.trim()]));
   const style = document.createElement("style");
@@ -257,7 +257,19 @@ test("Sort's chevron is orange, its trigger rings orange while open, and the cho
   await user.click(sort);
   const options = await sortOptions();
   expect(look(sort).ring).toContain("rgba(255, 138, 61, 0.5)");
-  expect(getComputedStyle(options[1].querySelector("svg")!.parentElement!).color).toBe(accent);
+
+  // shadcn's SelectItem colours everything inside a focused item (its layered utility, written out here as Tailwind
+  // builds it); the chosen option is focused on open, and its check must still paint orange itself.
+  expect(read("../components/ui/select.tsx")).toContain("not-data-[variant=destructive]:focus:**:text-accent-foreground");
+  const utility = document.createElement("style");
+  utility.textContent = "@layer utilities { [data-slot=select-item]:not([data-variant=destructive]):focus * { color: rgb(243, 239, 233); } }";
+  document.head.append(utility);
+  onTestFinished(() => utility.remove());
+  await waitFor(() => expect(document.activeElement).toBe(options[1]));
+  // Lucide strokes with currentColor, which each path resolves against its own colour: the paths paint the check.
+  const strokes = [...options[1].querySelectorAll("svg path")];
+  expect(strokes.length).toBeGreaterThan(0);
+  expect(strokes.map((path) => getComputedStyle(path).color)).toEqual(strokes.map(() => accent));
 });
 
 // ---- AC9: the pager ----

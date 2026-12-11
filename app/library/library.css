@@ -390,6 +390,14 @@
   transition: box-shadow var(--mt-hover) var(--mt-ease);
 }
 
+/* The value never clips (shadcn's line-clamp-1 hides overflow): the three names are short and the pill grows with
+   larger text, and a 1.0 line-height would cut descenders like "g" in "Your rating". */
+.lib-sort-trigger [data-slot="select-value"] {
+  display: flex;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+}
+
 .lib-sort-trigger:focus-visible {
   outline: var(--mt-focus);
   outline-offset: var(--mt-focus-offset);
@@ -421,6 +429,7 @@
   border-radius: var(--mt-radius-card);
   box-shadow: 0 24px 48px -24px rgb(0 0 0 / 0.9);
   animation: none;
+  transition: none; /* shadcn's duration-100 alone would be "transition: all" */
 }
 
 .lib-sort-option {
@@ -436,17 +445,22 @@
   background: var(--mt-surface-2);
 }
 
-/* The chosen option's check, in orange. */
+/* The chosen option's check, in orange. shadcn colours everything in a focused item, the check's paths too, and
+   Lucide strokes with currentColor, which each path resolves against its own colour: so the paths take it back. */
 .lib-sort-option > span:has(> svg) {
   right: var(--mt-space-3);
   width: 18px;
   height: 18px;
-  color: var(--mt-accent);
 }
 
 .lib-sort-option svg {
   width: 18px;
   height: 18px;
+  color: var(--mt-accent);
+}
+
+.lib-sort-option svg * {
+  color: inherit;
 }
 
 /* ---------- Pager: Previous, the numbered pages and Next, under the list on the page's left edge ---------- */
