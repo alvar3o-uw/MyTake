@@ -91,13 +91,13 @@ function catalogTitle(
   return { ...title, medium, name: display, isRomaji, posterUrl: posterUrl(posterPath) };
 }
 
-function displayName(mediaType: MediaType, row: Record<string, unknown>) {
+function displayName({ mediaType, language, original }: ReturnType<typeof titleFields>, row: Record<string, unknown>) {
   const keys = titleKeys[mediaType];
   const translations = list(object(row.translations).translations).map(object);
   const alternatives = list(object(row.alternative_titles)[keys.alternatives]);
   const us = translations.find(entry => entry.iso_639_1 === "en" && entry.iso_3166_1 === "US");
   const english = us ? string(object(us.data)[keys.name] ?? "").trim() : "";
-  if (english) return { name: english, isRomaji: false };
+  if (english || language === "en") return { name: english || original, isRomaji: false };
 
   for (const entry of alternatives) {
     if (!isObject(entry) || typeof entry.type !== "string" || typeof entry.title !== "string") continue;
@@ -124,7 +124,7 @@ async function fetchTitle(
   const genreIds = list(row.genres).map(genre => object(genre).id);
   if (!genreIds.every(positiveId)) throw new TmdbError("unavailable");
   const countries = list(row.origin_country).map(string);
-  const { name, isRomaji } = displayName(mediaType, row);
+  const { name, isRomaji } = displayName(fields, row);
   return { title: catalogTitle(fields, genreIds.includes(16), countries, name, isRomaji), posterPath: fields.posterPath };
 }
 
