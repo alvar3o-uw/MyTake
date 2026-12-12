@@ -318,9 +318,9 @@
   visibility: hidden;
 }
 
-/* A group: a surface well holding 36px segments; each segment's hit area reaches the well's 44px edges. Selected is
-   neutral (surface-2, the text colour and a field-edge ring: 3.5:1 on the well and the page, 3.2:1 on its fill, so it
-   reads at 3:1, WCAG 1.4.11); orange stays for focus, and the score rings stay the signal. */
+/* A group: a surface well holding 36px segments; each segment's hit area reaches the well's 44px edges. The pick is
+   in the orange tint: accent-soft fill, accent text (5.8:1 on it) and a 1.5px accent-line ring (3.2:1 on the well,
+   3.3:1 on the page, so it reads at 3:1, WCAG 1.4.11). Focus stays the solid outline 3px outside it. */
 .lib-filter {
   padding: var(--mt-space-1);
   border-radius: var(--mt-radius-pill);
@@ -358,9 +358,9 @@
 
 .lib-filter-item[data-pressed],
 .lib-filter-toggle[data-pressed] {
-  background: var(--mt-surface-2);
-  color: var(--mt-text);
-  box-shadow: inset 0 0 0 1.5px var(--mt-line-field);
+  background: var(--mt-accent-soft);
+  color: var(--mt-accent);
+  box-shadow: inset 0 0 0 1.5px var(--mt-accent-line);
 }
 
 .lib-sort {
@@ -374,45 +374,93 @@
   font: 700 var(--mt-size-meta) / 1 var(--mt-body);
 }
 
-.lib-select {
-  position: relative;
-  display: inline-flex;
-}
-
-/* A native select (16px, like every input, so phones don't zoom), in the segments' pill; the chevron sits over it. */
-.lib-select select {
-  appearance: none;
+/* Sort: shadcn's Select in the segments' pill (16px text, like every input), with an orange chevron; an orange ring
+   on hover and while open. */
+.lib-sort-trigger {
   height: var(--mt-target);
-  padding: 0 40px 0 var(--mt-space-4);
+  gap: var(--mt-space-2);
+  padding: 0 14px 0 var(--mt-space-4);
   border: 0;
   border-radius: var(--mt-radius-pill);
   background: var(--mt-surface);
   color: var(--mt-text);
   font: 700 var(--mt-size-body) / 1 var(--mt-body);
   cursor: pointer;
-  transition: background-color var(--mt-hover) var(--mt-ease);
+  box-shadow: none; /* not shadcn's focus ring: focus is the outline below */
+  transition: box-shadow var(--mt-hover) var(--mt-ease);
 }
 
-.lib-select option {
-  background: var(--mt-surface);
-  color: var(--mt-text);
+/* The value never clips (shadcn's line-clamp-1 hides overflow): the three names are short and the pill grows with
+   larger text, and a 1.0 line-height would cut descenders like "g" in "Your rating". */
+.lib-sort-trigger [data-slot="select-value"] {
+  display: flex;
+  overflow: visible;
+  -webkit-line-clamp: unset;
 }
 
-.lib-select svg {
-  position: absolute;
-  top: 50%;
-  right: 14px;
+.lib-sort-trigger:focus-visible {
+  outline: var(--mt-focus);
+  outline-offset: var(--mt-focus-offset);
+}
+
+.lib-sort-trigger[data-popup-open] {
+  box-shadow: inset 0 0 0 1.5px var(--mt-accent-line);
+}
+
+.lib-sort-trigger svg {
   width: 18px;
   height: 18px;
-  translate: 0 -50%;
-  color: var(--mt-text-2);
-  pointer-events: none;
+  color: var(--mt-accent);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .lib-select select:hover {
-    background: var(--mt-surface-2);
+  .lib-sort-trigger:hover {
+    box-shadow: inset 0 0 0 1.5px var(--mt-accent-line);
   }
+}
+
+/* The list drops 8px below the trigger, in the Add dropdown's look; no motion, as it opens from the keyboard too. */
+.lib-sort-popup {
+  width: max-content;
+  min-width: var(--anchor-width);
+  padding: var(--mt-space-1);
+  background: var(--mt-surface);
+  border: 1.5px solid var(--mt-line-strong);
+  border-radius: var(--mt-radius-card);
+  box-shadow: 0 24px 48px -24px rgb(0 0 0 / 0.9);
+  animation: none;
+  transition: none; /* shadcn's duration-100 alone would be "transition: all" */
+}
+
+.lib-sort-option {
+  min-height: var(--mt-target);
+  padding: 0 40px 0 var(--mt-space-3);
+  border-radius: var(--mt-radius-pill);
+  color: var(--mt-text);
+  font: 700 var(--mt-size-body) / 1 var(--mt-body);
+  cursor: pointer;
+}
+
+.lib-sort-option[data-highlighted] {
+  background: var(--mt-surface-2);
+}
+
+/* The chosen option's check, in orange. shadcn colours everything in a focused item, the check's paths too, and
+   Lucide strokes with currentColor, which each path resolves against its own colour: so the paths take it back. */
+.lib-sort-option > span:has(> svg) {
+  right: var(--mt-space-3);
+  width: 18px;
+  height: 18px;
+}
+
+.lib-sort-option svg {
+  width: 18px;
+  height: 18px;
+  color: var(--mt-accent);
+}
+
+.lib-sort-option svg * {
+  color: inherit;
 }
 
 /* ---------- Pager: Previous, the numbered pages and Next, under the list on the page's left edge ---------- */
@@ -438,11 +486,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* This page: the selected filters' look, its field-edge ring at 3:1 or more on the page and on its fill. */
+/* This page: the picks' orange tint, its accent-line edge at 3.3:1 on the page (WCAG 1.4.11). */
 .lib-page[aria-current="page"] {
-  border-color: var(--mt-line-field);
-  background: var(--mt-surface-2);
-  color: var(--mt-text);
+  border-color: var(--mt-accent-line);
+  background: var(--mt-accent-soft);
+  color: var(--mt-accent);
 }
 
 .lib-page-step {
@@ -463,7 +511,8 @@
   }
 
   .lib-page[aria-current="page"]:hover {
-    background: var(--mt-surface-2);
+    background: var(--mt-accent-soft);
+    color: var(--mt-accent);
   }
 }
 

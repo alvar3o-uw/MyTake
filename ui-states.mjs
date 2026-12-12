@@ -384,6 +384,14 @@ const states = [
     steps: addAndWait("Titanic"),
     ready: { text: "of all titles" },
   },
+
+  // ---- The themed Sort (fix/themed-sort-and-accents): the library with the Sort list open, its pick checked. ----
+  {
+    name: "sort-open",
+    route: "/library",
+    steps: [settle, { click: "main .lib-sort-trigger" }],
+    ready: { selector: '[data-slot="select-content"]' }, // no probe: the open list is modal (the library recipe's probes)
+  },
 ];
 
 export default states;
