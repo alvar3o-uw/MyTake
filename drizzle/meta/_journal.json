@@ -43,6 +43,13 @@
       "when": 1796792937652,
       "tag": "0005_titles",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797036525613,
+      "tag": "0006_refresh_romaji_titles",
+      "breakpoints": true
     }
   ]
 }
