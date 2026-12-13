@@ -11,9 +11,9 @@ import { POST } from "../app/api/auth/[...all]/route";
 import * as dal from "../lib/dal";
 import { entries, episodeTicks, seasonRatings, titles } from "../lib/db/schema";
 
-const { cacheLife, revalidatePath } = vi.hoisted(() => ({ cacheLife: vi.fn(), revalidatePath: vi.fn() }));
+const { revalidatePath } = vi.hoisted(() => ({ revalidatePath: vi.fn() }));
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ cacheLife, revalidatePath }));
+vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn(), revalidatePath }));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 
@@ -106,7 +106,6 @@ beforeEach(async () => {
   requestHeaders = owner;
   await db.delete(entries);
   await db.delete(titles);
-  cacheLife.mockClear();
   revalidatePath.mockClear();
   fetchCatalog.mockReset().mockImplementation(async (input) => tmdbReply(input));
 });
@@ -165,7 +164,9 @@ test("AC2 single tick and untick preserve the other aired ticks in season and ep
     expect(verifiedAt).toBeGreaterThanOrEqual(before);
     expect(verifiedAt).toBeLessThanOrEqual(Date.now());
   }
-  expect(cacheLife).toHaveBeenCalledWith({ revalidate: 86400, expire: 2592000 });
+  expect(fetchCatalog.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
+    "/3/tv/101", "/3/tv/101/season/2", "/3/tv/101/season/1",
+  ]);
 
   expect(await dal.tickEpisode({ id, ...last })).toMatchObject({ ok: true, entry: { progressRevision: 2 } });
   expect(await ticks(id)).toEqual(rows);
@@ -333,7 +334,8 @@ test("AC8 season ratings store independent integer tenths and null removes the r
   const row = (await ratings(id))[0];
   expect(row).toMatchObject({ entryId: id, tmdbSeasonId: 502, seasonNumber: 2, rating: 75, verifiedAt: expect.any(Date) });
   expect(await dal.rateSeason({ ...input, rating: "7.5" })).toMatchObject({ ok: true, entry: { progressRevision: 1 } });
-  expect(await ratings(id)).toEqual([row]);
+  expect(await ratings(id)).toMatchObject([{ id: row.id, rating: 75, updatedAt: row.updatedAt }]);
+  expect((await ratings(id))[0].verifiedAt!.getTime()).toBeGreaterThanOrEqual(row.verifiedAt!.getTime());
 
   await dal.updateEntry({ id, status: "watched", rating: "8" });
   expect(await dal.rateSeason({ ...input, rating: "0" }))
@@ -394,4 +396,70 @@ test("AC13 malformed ids, forged TMDB membership, out-of-range ratings and inval
   expect(await dal.getEntry(id)).toMatchObject({ status: "watching", progressRevision: 0 });
   expect(await ticks(id)).toEqual([]);
   expect(await ratings(id)).toEqual([]);
+});
+
+test("C1 status-only action keeps fields edited during a Watched request and honors the Watchlist revision", async () => {
+  const { id } = await add();
+  const started = Promise.withResolvers<void>();
+  const details = Promise.withResolvers<void>();
+  fetchCatalog.mockImplementationOnce((input) => {
+    started.resolve();
+    return details.promise.then(() => tmdbReply(input));
+  });
+  const pending = actions.setShowStatusAction?.(id, "watched")
+    ?? actions.updateEntryAction(form({ id, status: "watched", rating: "8" }));
+  await Promise.race([started.promise, pending]);
+  await dal.updateEntry({ id, status: "watching", rating: "9.2", take: "Edited in another tab" });
+  details.resolve();
+  expect(await pending).toMatchObject({ ok: true, entry: {
+    status: "watched", rating: 92, take: "Edited in another tab", progressRevision: 1,
+  } });
+  expect(await tickNumbers(id)).toEqual(aired);
+  await dal.untickEpisode({ id, ...first });
+  expect(await dal.getEntry(id)).toMatchObject({ status: "watching", progressRevision: 2 });
+  await dal.rateSeason({ id, ...seasonTwo, rating: "7.5" });
+  const prompt = { ok: false, error: "confirm-needed", tickCount: 3, seasonRatingCount: 1, progressRevision: 3 };
+  expect(await actions.setShowStatusAction(id, "watchlist")).toEqual(prompt);
+  await dal.rateSeason({ id, ...seasonTwo, rating: "8.5" });
+  expect(await actions.setShowStatusAction(id, "watchlist", 3)).toEqual({ ...prompt, progressRevision: 4 });
+  expect(await actions.setShowStatusAction(id, "watchlist", 4)).toMatchObject({ ok: true, entry: {
+    status: "watchlist", rating: null, take: "Edited in another tab", progressRevision: 5,
+  } });
+  expect(await ticks(id)).toEqual([]);
+  expect(await ratings(id)).toEqual([]);
+});
+
+test.each(["watched", "mark-season", "tick-up-to", "rate-season"] as const)(
+  "C4 %s renews copies it observes without incrementing revision for copy changes",
+  async (operation) => {
+    const { id } = await add("watched");
+    await dal.rateSeason({ id, ...seasonTwo, rating: "7.5" });
+    await dal.updateEntry({ id, status: "watching" });
+    const old = new Date("2000-01-01");
+    await db.update(episodeTicks).set({ verifiedAt: old });
+    await db.update(seasonRatings).set({ verifiedAt: old });
+    const writes = {
+      watched: () => dal.updateEntry({ id, status: "watched" }),
+      "mark-season": () => dal.markSeasonWatched({ id, ...seasonTwo }),
+      "tick-up-to": () => dal.tickUpToHere({ id, ...last }),
+      "rate-season": () => dal.rateSeason({ id, ...seasonTwo, rating: "7.5" }),
+    };
+    expect(await writes[operation]()).toMatchObject({ ok: true, entry: { progressRevision: 2 } });
+    const copies = (await ticks(id)).filter(({ seasonNumber }) => seasonNumber === 2);
+    for (const copy of copies) expect.soft(copy.verifiedAt?.getTime()).toBeGreaterThan(old.getTime());
+    expect.soft((await ratings(id))[0].verifiedAt?.getTime()).toBeGreaterThan(old.getTime());
+  },
+);
+
+test("S2 a foreign show_id cannot tick an otherwise matching episode", async () => {
+  const { id } = await add();
+  fetchCatalog.mockImplementation(async (input) => {
+    const response = tmdbReply(input);
+    if (!new URL(String(input)).pathname.endsWith("/season/1")) return response;
+    const body = await response.json();
+    body.episodes.find(({ id }: { id: number }) => id === first.tmdbEpisodeId).show_id = longShow.tmdbId;
+    return Response.json(body);
+  });
+  expect.soft(await dal.tickEpisode({ id, ...first })).toMatchObject({ ok: false });
+  expect.soft(await ticks(id)).toEqual([]);
 });

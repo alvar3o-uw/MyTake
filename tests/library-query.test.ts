@@ -11,7 +11,7 @@ import { addEntry, deleteEntry, entryPage, getEntry, listLibrary } from "../lib/
 import { entries, titles } from "../lib/db/schema";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ cacheLife: vi.fn(), revalidatePath: vi.fn() }));
+vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn(), revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 

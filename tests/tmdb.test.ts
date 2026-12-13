@@ -3,7 +3,7 @@ import { cacheLife } from "next/cache";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ cacheLife: vi.fn() }));
+vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn() }));
 
 const film = {
   id: 98123001,
@@ -479,4 +479,11 @@ test.each([
   await vi.advanceTimersByTimeAsync(1);
   await expect(catalog.searchTitles("orchard")).resolves.toMatchObject([{ id: tv.id }]);
   expect(fetchStub).toHaveBeenCalledTimes(10);
+});
+
+test("C2 a supplied appended season ID must match its summary", async () => {
+  fetchStub
+    .mockResolvedValueOnce(Response.json({ id: tv.id, seasons: [seasonSummary] }))
+    .mockResolvedValueOnce(Response.json({ id: tv.id, "season/1": { ...appendedSeason, id: 999 } }));
+  await expect(catalog.getShowEpisodeLists(tv.id)).rejects.toMatchObject(unavailable);
 });

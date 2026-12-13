@@ -107,7 +107,7 @@ test("Watching, partly ticked: header, progress, the open season, folded seasons
 });
 
 test("specials open as a list without ticks (R11)", async () => {
-  loadSeason.mockResolvedValue({ seasonNumber: 0, episodes: specialsList, unavailable: false });
+  loadSeason.mockResolvedValue({ seasonNumber: 0, episodes: specialsList, progressRevision: 0, unavailable: false });
   const { user } = await renderShow(watching);
 
   await user.click(screen.getByRole("button", { name: "Specials" }));
@@ -279,7 +279,7 @@ test("opening another season loads its episodes, with skeleton rows meanwhile", 
   expect(season.getAttribute("aria-busy")).toBe("true");
   expect(season.querySelectorAll(".show-skeleton-row").length).toBeGreaterThan(0);
 
-  await act(async () => load.settle({ seasonNumber: 1, episodes: seasonOne, unavailable: false }));
+  await act(async () => load.settle({ seasonNumber: 1, episodes: seasonOne, progressRevision: 0, unavailable: false }));
   expect(box("S1E1 · Pilot Light").checked).toBe(true);
   expect(season.getAttribute("aria-busy")).toBeNull();
 
@@ -291,7 +291,7 @@ test("opening another season loads its episodes, with skeleton rows meanwhile", 
 
 test("a season that can't load says so and offers Try again", async () => {
   loadSeason.mockRejectedValueOnce(new Error("Failed to fetch"));
-  loadSeason.mockResolvedValueOnce({ seasonNumber: 1, episodes: seasonOne, unavailable: false });
+  loadSeason.mockResolvedValueOnce({ seasonNumber: 1, episodes: seasonOne, progressRevision: 0, unavailable: false });
   const { user } = await renderShow(watching);
 
   await user.click(seasonToggle("Season 1"));
@@ -422,7 +422,7 @@ test("Next scrolls to its row and focuses its tick", async () => {
 });
 
 test("Next in a folded season opens and loads it first", async () => {
-  loadSeason.mockResolvedValue({ seasonNumber: 2, episodes: watchedNewSeason.openSeason!.episodes, unavailable: false });
+  loadSeason.mockResolvedValue({ seasonNumber: 2, episodes: watchedNewSeason.openSeason!.episodes, progressRevision: 0, unavailable: false });
   const show: ShowView = { ...watchedNewSeason, openSeason: { seasonNumber: 1, unavailable: false, episodes: seasonOne } };
   const { user } = await renderShow(show);
 

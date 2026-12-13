@@ -1,6 +1,7 @@
 import "server-only";
 
-import { cacheLife } from "next/cache";
+import { getCache } from "@vercel/functions";
+import { cacheLife, cacheTag, revalidateTag } from "next/cache";
 import { requestTmdb, TmdbError } from "./request";
 
 export { TmdbError } from "./request";
@@ -17,6 +18,17 @@ export type CatalogTitle = {
 };
 
 const imageBase = "https://image.tmdb.org/t/p";
+const tmdbCacheTag = "mytake-tmdb";
+const catalogCacheLife = { revalidate: 86400, expire: 2592000 };
+
+export async function expireTmdbCache() {
+  await getCache().expireTag(tmdbCacheTag);
+  revalidateTag(tmdbCacheTag, { expire: 0 });
+}
+
+function requireTmdbAccess() {
+  if (!process.env.TMDB_READ_ACCESS_TOKEN) throw new TmdbError("unavailable");
+}
 
 export function posterUrl(path: string | null) {
   return path ? `${imageBase}/w500${path}` : null;
@@ -165,7 +177,8 @@ async function fetchTitle(
 // Include priority in the cache key so search never joins a queued library lookup.
 async function cachedTitle(mediaType: MediaType, id: number, priority: "library" | "interactive") {
   "use cache: remote";
-  cacheLife({ revalidate: 86400, expire: 2592000 });
+  cacheLife(catalogCacheLife);
+  cacheTag(tmdbCacheTag);
   const { title } = await fetchTitle(mediaType, id, priority);
   return title;
 }
@@ -179,7 +192,8 @@ function restoreTmdbError(error: unknown): never {
   throw error;
 }
 
-function getCachedTitle(mediaType: MediaType, id: number, priority: "library" | "interactive") {
+async function getCachedTitle(mediaType: MediaType, id: number, priority: "library" | "interactive") {
+  requireTmdbAccess();
   return cachedTitle(mediaType, id, priority).catch(restoreTmdbError);
 }
 
@@ -188,9 +202,17 @@ export function getTitleDetails(mediaType: MediaType, id: number) {
 }
 
 export async function checkTitle(mediaType: MediaType, id: number, signal?: AbortSignal) {
-  const { title, posterPath, summary } = await fetchTitle(
+  const { title, posterPath, summary, seasonRows, fetchedAt } = await fetchTitle(
     mediaType, id, signal ? "library" : "interactive", signal,
   );
+  // An interactive add supplies membership before that entry has ever been opened.
+  if (!signal && seasonRows) {
+    try {
+      await rememberShowSeasons(id, showSeasons(seasonRows), fetchedAt);
+    } catch (error) {
+      if (!(error instanceof TmdbError)) throw error;
+    }
+  }
   return { ...title, posterPath, ...summary };
 }
 
@@ -216,6 +238,23 @@ function showSeasons(rows: unknown) {
 }
 
 export type ShowSeason = ReturnType<typeof showSeasons>[number];
+type SeasonMembership = Pick<ShowSeason, "id" | "seasonNumber" | "episodeCount">;
+
+function showSummaryKey(tmdbId: number) {
+  return `mytake-show-seasons:${tmdbId}`;
+}
+
+function rememberShowSeasons(tmdbId: number, seasons: ShowSeason[], fetchedAt: Date) {
+  const ttl = catalogCacheLife.expire - Math.ceil((Date.now() - fetchedAt.getTime()) / 1000);
+  if (ttl <= 0) return;
+  const membership = seasons.map(({ id, seasonNumber, episodeCount }) => ({ id, seasonNumber, episodeCount }));
+  return getCache().set(showSummaryKey(tmdbId), membership, { ttl, tags: [tmdbCacheTag] });
+}
+
+export async function readShowSeasonSummary(tmdbId: number) {
+  requireTmdbAccess();
+  return await getCache().get(showSummaryKey(tmdbId)) as SeasonMembership[] | null;
+}
 
 async function getShowSeasons(tmdbId: number, signal: AbortSignal) {
   tmdbInteger(tmdbId);
@@ -225,12 +264,17 @@ async function getShowSeasons(tmdbId: number, signal: AbortSignal) {
   return { seasons: showSeasons(row.seasons), fetchedAt };
 }
 
-function compactSeason(value: unknown, seasonNumber: number, fetchedAt: Date, summaryId?: number) {
+function compactSeason(value: unknown, tmdbId: number, summary: SeasonMembership, fetchedAt: Date, appended = false) {
   const season = object(value);
-  if (season.season_number !== seasonNumber) throw new TmdbError("unavailable");
+  const { id, seasonNumber, episodeCount } = summary;
+  if (season.season_number !== seasonNumber || ((!appended || season.id !== undefined) && season.id !== id)) {
+    throw new TmdbError("unavailable");
+  }
   const episodes = list(season.episodes).map((value) => {
     const episode = object(value);
-    if (episode.season_number !== seasonNumber) throw new TmdbError("unavailable");
+    if (episode.season_number !== seasonNumber || (episode.show_id !== undefined && episode.show_id !== tmdbId)) {
+      throw new TmdbError("unavailable");
+    }
     return {
       id: tmdbInteger(episode.id),
       seasonNumber,
@@ -239,8 +283,12 @@ function compactSeason(value: unknown, seasonNumber: number, fetchedAt: Date, su
       airDate: airDate(episode.air_date),
     };
   });
+  if (episodes.length < episodeCount || new Set(episodes.map(({ id }) => id)).size !== episodes.length
+    || new Set(episodes.map(({ episodeNumber }) => episodeNumber)).size !== episodes.length) {
+    throw new TmdbError("unavailable");
+  }
   return {
-    id: summaryId ?? tmdbInteger(season.id),
+    id,
     seasonNumber,
     fetchedAt,
     episodes: episodes.sort((a, b) => a.episodeNumber - b.episodeNumber),
@@ -249,48 +297,52 @@ function compactSeason(value: unknown, seasonNumber: number, fetchedAt: Date, su
 
 export type SeasonEpisodes = ReturnType<typeof compactSeason>;
 
-async function cachedSeasonEpisodes(tmdbId: number, seasonNumber: number) {
-  "use cache: remote";
-  cacheLife({ revalidate: 86400, expire: 2592000 });
-  const fetchedAt = new Date();
-  const season = await requestTmdb({
-    path: `/3/tv/${tmdbId}/season/${seasonNumber}`, params: {}, title: true,
-  }, "library");
-  return compactSeason(season, seasonNumber, fetchedAt);
-}
-
-export async function getSeasonEpisodes(tmdbId: number, seasonNumber: number) {
-  tmdbInteger(tmdbId);
-  tmdbInteger(seasonNumber, 0);
-  return cachedSeasonEpisodes(tmdbId, seasonNumber).catch(restoreTmdbError);
-}
-
 const EPISODE_LIST_BUDGET_MS = 10_000;
 const TMDB_APPEND_LIMIT = 20;
 
-async function fetchSeasonBatch(tmdbId: number, seasons: ShowSeason[], signal: AbortSignal) {
+export async function getSeasonEpisodes(tmdbId: number, summary: SeasonMembership) {
+  const fetchedAt = new Date();
+  const season = await requestTmdb({
+    path: `/3/tv/${tmdbId}/season/${summary.seasonNumber}`, params: {}, title: true,
+  }, "library", AbortSignal.timeout(EPISODE_LIST_BUDGET_MS));
+  return compactSeason(season, tmdbId, summary, fetchedAt);
+}
+
+async function fetchSeasonBatch(tmdbId: number, seasons: ShowSeason[], signal: AbortSignal, partial: boolean) {
   const keys = seasons.map(({ seasonNumber }) => `season/${seasonNumber}`);
   const fetchedAt = new Date();
   const body = object(await requestTmdb({
     path: `/3/tv/${tmdbId}`, params: { append_to_response: keys.join(",") },
   }, "library", signal));
   if (body.id !== tmdbId) throw new TmdbError("unavailable");
-  return seasons.map(({ id, seasonNumber }, index) => compactSeason(body[keys[index]], seasonNumber, fetchedAt, id));
+  return seasons.flatMap((summary, index) => {
+    try {
+      return [compactSeason(body[keys[index]], tmdbId, summary, fetchedAt, true)];
+    } catch (error) {
+      if (partial && error instanceof TmdbError) return [];
+      throw error;
+    }
+  });
 }
 
-async function fetchShowCatalog(tmdbId: number, throughSeason: number) {
+async function fetchShowCatalog(tmdbId: number, throughSeason: number, partial = false) {
   const deadline = performance.now() + EPISODE_LIST_BUDGET_MS;
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(EPISODE_LIST_BUDGET_MS)]);
   try {
     const { seasons, fetchedAt } = await getShowSeasons(tmdbId, signal);
-    const requested = seasons.filter(({ seasonNumber }) => seasonNumber >= 1 && seasonNumber <= throughSeason);
+    const requested = seasons.filter(({ seasonNumber }) => seasonNumber >= (partial ? 0 : 1)
+      && seasonNumber <= throughSeason);
     const batches = [];
     for (let start = 0; start < requested.length; start += TMDB_APPEND_LIMIT) {
-      batches.push(fetchSeasonBatch(tmdbId, requested.slice(start, start + TMDB_APPEND_LIMIT), signal));
+      batches.push(fetchSeasonBatch(tmdbId, requested.slice(start, start + TMDB_APPEND_LIMIT), signal, partial)
+        .catch((error: unknown) => {
+          if (partial && error instanceof TmdbError) return [];
+          throw error;
+        }));
     }
     const lists = (await Promise.all(batches)).flat();
-    if (signal.aborted || performance.now() >= deadline) throw new TmdbError("unavailable");
+    if (!partial && (signal.aborted || performance.now() >= deadline)) throw new TmdbError("unavailable");
     return { seasons, lists, fetchedAt };
   } finally {
     controller.abort();
@@ -303,12 +355,19 @@ export async function getShowEpisodeLists(tmdbId: number, throughSeason = Infini
 
 async function cachedShowCatalog(tmdbId: number) {
   "use cache: remote";
-  cacheLife({ revalidate: 86400, expire: 2592000 });
-  return fetchShowCatalog(tmdbId, Infinity);
+  cacheTag(tmdbCacheTag);
+  const result = await fetchShowCatalog(tmdbId, Infinity, true);
+  cacheLife(result.lists.length === result.seasons.length
+    ? catalogCacheLife
+    : { revalidate: 15, expire: 60 });
+  return result;
 }
 
-export function getShowCatalog(tmdbId: number) {
-  return cachedShowCatalog(tmdbId).catch(restoreTmdbError);
+export async function getShowCatalog(tmdbId: number, rememberSummary = true) {
+  requireTmdbAccess();
+  const catalog = await cachedShowCatalog(tmdbId).catch(restoreTmdbError);
+  if (rememberSummary) await rememberShowSeasons(tmdbId, catalog.seasons, catalog.fetchedAt);
+  return catalog;
 }
 
 export async function refreshShowEpisodeLists(
@@ -318,7 +377,7 @@ export async function refreshShowEpisodeLists(
   const byNumber = new Map(regular.map((season) => [season.seasonNumber, season]));
   const selected = [...new Set([...priority, ...byNumber.keys()])]
     .flatMap((number) => byNumber.get(number) ?? []).slice(0, TMDB_APPEND_LIMIT);
-  const lists = selected.length ? await fetchSeasonBatch(tmdbId, selected, signal) : [];
+  const lists = selected.length ? await fetchSeasonBatch(tmdbId, selected, signal, false) : [];
   return { lists, complete: selected.length === regular.length };
 }
 

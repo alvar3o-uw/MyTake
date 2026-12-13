@@ -7,7 +7,7 @@ import { checkTitle } from "../lib/tmdb";
 import { requestTmdb } from "../lib/tmdb/request";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ cacheLife: vi.fn() }));
+vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn() }));
 vi.mock("../lib/tmdb/request", { spy: true });
 
 test.each([

@@ -31,9 +31,11 @@ export const addEntryInput = z.object({
   tmdbId: positiveInteger,
 }).and(entryFields);
 
-export const updateEntryInput = entryKey.extend({
+const entryRevision = entryKey.extend({
   progressRevision: formInteger.pipe(z.number().int().min(0).max(2_147_483_647)).optional(),
-}).and(entryFields);
+});
+export const updateEntryInput = entryRevision.and(entryFields);
+export const showStatusInput = entryRevision.extend({ status: z.enum(entries.status.enumValues) });
 
 const episodeKey = entryKey.extend({ seasonNumber: positiveInteger, tmdbEpisodeId: positiveInteger });
 const seasonKey = entryKey.extend({ seasonNumber: positiveInteger, tmdbSeasonId: positiveInteger });

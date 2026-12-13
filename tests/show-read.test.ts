@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
+import { getCache } from "@vercel/functions";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -9,7 +10,7 @@ import { entries, episodeTicks, seasonRatings, titles, user } from "../lib/db/sc
 import { parseLibraryQuery } from "../lib/library-query";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ cacheLife: vi.fn() }));
+vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("../lib/session", () => ({ readSession: async () => ({ user: { id: viewer } }) }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
@@ -24,6 +25,7 @@ const past = "2001-01-01";
 const future = "9999-12-31";
 const fetchTmdb = vi.fn<typeof fetch>();
 const day = 86_400_000;
+const summaryKey = `mytake-show-seasons:${tmdbId}`;
 
 function episode(id: number, season: number, number: number, date: string | null = past) {
   return { id, season_number: season, episode_number: number, air_date: date, name: `Episode ${id}` };
@@ -110,6 +112,7 @@ beforeEach(async () => {
   viewer = owner;
   fetchTmdb.mockReset();
   outage();
+  await getCache().delete(summaryKey);
   await db.delete(entries);
   await db.delete(titles);
   await db.insert(titles).values(title());
@@ -214,9 +217,10 @@ test("AC10 old season first leaves moved ticks intact; only a complete read hide
   await rate(id, 702, 2);
   const moved = [season(1, [episode(210, 1, 13)], past, 702), season(2, [episode(212, 2, 1)], past, 701)];
   catalog(moved);
+  await getCache().set(summaryKey, [{ seasonNumber: 2 }]);
   expect(await dal.getShowSeason(id, 2)).toMatchObject({ episodes: [{ id: 212, ticked: false }] });
   catalog(moved, 2);
-  expect(await dal.getShow(id)).toMatchObject({ unavailable: true, tickedCount: 2, progress: "S2E2" });
+  expect(await dal.getShow(id)).toMatchObject({ unavailable: false, tickedCount: 2, progress: "S2E2" });
   catalog(moved);
   expect(await dal.getShow(id)).toMatchObject({
     seasons: [{ id: 702, seasonNumber: 1, rating: 75 }, { id: 701, seasonNumber: 2, rating: null }],
@@ -260,6 +264,7 @@ test("AC12/AC15 outage shows fresh copied numbers and hides expired or purged co
   await tick(id, 21, 2, 1, old);
   await db.insert(episodeTicks).values({ entryId: id, userId: owner, tmdbEpisodeId: 22 });
   await rate(id, 702, 2, old);
+  await getCache().set(summaryKey, [{ seasonNumber: 2 }]);
   expect(await dal.getShow(id)).toMatchObject({
     header: { id, title: { name: "Signal" } }, unavailable: true,
     openSeason: null, nextEpisode: null, airedCount: null, progress: "S1E1", tickedCount: 1,
@@ -442,4 +447,100 @@ test("AC15 expired or unavailable title summaries leave regular tick progress in
     expect.objectContaining({ id: watched, title: null, progress: null, newSeason: false }),
     expect.objectContaining({ id: noTitle, title: null, progress: "S1E1071", newSeason: false }),
   ]));
+});
+
+test("C2 an incomplete season HTTP 200 cannot hide a tick or save Watched", async () => {
+  const id = await entry();
+  await tick(id, 12, 1, 2);
+  catalog([{ ...season(1, [episode(11, 1, 1)]), episode_count: 2 }]);
+  expect.soft(await dal.getShow(id)).toMatchObject({ tickedCount: 1, airedCount: null });
+  expect.soft(await dal.updateEntry({ id, status: "watched" })).toEqual({ ok: false, error: "title-unavailable" });
+  expect.soft(await db.select().from(episodeTicks)).toMatchObject([{ tmdbEpisodeId: 12, missingAt: null }]);
+  expect.soft(await libraryCard(id)).toMatchObject({ status: "watching" });
+});
+
+test("C3 a readable season opens despite a failed peer, and expansion reuses the catalog", async () => {
+  const id = await entry();
+  await tick(id, 22, 2, 2);
+  catalog([season(1, [episode(11, 1, 1)]), season(2, [episode(21, 2, 1)])], 2);
+  expect.soft(await dal.getShow(id)).toMatchObject({
+    unavailable: false, airedCount: null, tickedCount: 1,
+    openSeason: { seasonNumber: 1, episodes: [{ id: 11 }] },
+  });
+  const tmdb = await import("../lib/tmdb");
+  const snapshot = await tmdb.getShowCatalog(tmdbId).catch(() => null);
+  const cached = vi.spyOn(tmdb, "getShowCatalog");
+  if (snapshot) cached.mockResolvedValue(snapshot);
+  try {
+    fetchTmdb.mockClear();
+    expect.soft(await dal.getShowSeason(id, 1)).toMatchObject({ episodes: [{ id: 11 }] });
+    expect.soft(await dal.getShowSeason(id, 2)).toMatchObject({ seasonNumber: 2, unavailable: true });
+    expect.soft(fetchTmdb).not.toHaveBeenCalled();
+    expect.soft(await db.select().from(episodeTicks)).toMatchObject([{ tmdbEpisodeId: 22, missingAt: null }]);
+  } finally {
+    cached.mockRestore();
+  }
+});
+
+test("C5 a tick whose air date moved into the future stays saved and is excluded from both views", async () => {
+  const id = await entry();
+  await tick(id, 11, 1, 1);
+  await tick(id, 12, 1, 2);
+  catalog([season(1, [episode(11, 1, 1), episode(12, 1, 2, future)])]);
+  expect.soft(await dal.getShow(id)).toMatchObject({
+    airedCount: 1, tickedCount: 1, progress: "Ep 1", ticks: [{ tmdbEpisodeId: 11 }],
+    openSeason: { episodes: [{ id: 11, ticked: true }, { id: 12, aired: false, ticked: true }] },
+  });
+  expect.soft(await libraryCard(id)).toMatchObject({ progress: "S1E1" });
+  expect.soft(await db.select().from(episodeTicks)).toHaveLength(2);
+  vi.setSystemTime(Date.now() + day);
+  catalog([season(1, [episode(11, 1, 1), episode(12, 1, 2)])]);
+  expect(await dal.getShow(id)).toMatchObject({ airedCount: 2, tickedCount: 2, progress: "Ep 2" });
+});
+
+test("C6 the season action returns ticks and the same locked entry revision", async () => {
+  const id = await entry({ progressRevision: 7 });
+  catalog([season(1, [episode(11, 1, 1)])]);
+  await tick(id, 11, 1, 1);
+  await dal.getShow(id);
+  const { loadShowSeasonAction } = await import("../app/actions/entries");
+  expect(await loadShowSeasonAction(id, 1)).toMatchObject({ progressRevision: 7, episodes: [{ ticked: true }] });
+  await db.delete(episodeTicks).where(eq(episodeTicks.entryId, id));
+  await db.update(entries).set({ progressRevision: 8 }).where(eq(entries.id, id));
+  expect(await loadShowSeasonAction(id, 1)).toMatchObject({ progressRevision: 8, episodes: [{ ticked: false }] });
+});
+
+test("C8 aired episodes enable tools for a season with no premiere date without creating a New season hint", async () => {
+  const id = await entry({ status: "watched" });
+  await tick(id, 11, 1, 1);
+  catalog([season(1, [episode(11, 1, 1)]), season(2, [episode(21, 2, 1)], null)]);
+  expect(await dal.getShow(id)).toMatchObject({
+    seasons: [{ seasonNumber: 1, aired: true }, { seasonNumber: 2, airDate: null, aired: true }],
+    openSeason: { seasonNumber: 2 }, newSeason: false,
+  });
+});
+
+test.each(["pending", "expired"] as const)("C10 opening a show refills a %s title after TMDB recovers", async (state) => {
+  const id = await entry();
+  if (state === "pending") {
+    await db.delete(titles);
+    await db.insert(titles).values({ mediaType: "tv", tmdbId, state });
+  } else {
+    await db.update(titles).set({ refreshedAt: daysAgo(151) });
+  }
+  catalog([season(1, [episode(11, 1, 1)])]);
+  expect(await dal.getShow(id)).toMatchObject({
+    header: { title: { name: "Signal", year: 2001, posterUrl: "https://image.tmdb.org/t/p/w500/signal.jpg" } },
+  });
+});
+
+test("S2 cold and warm season reads refuse a season missing from the owned show before TMDB", async () => {
+  const id = await entry();
+  catalog([season(1, [episode(11, 1, 1)]), season(3, [episode(31, 3, 1)])]);
+  expect.soft(await dal.getShowSeason(id, 2)).toBeNull();
+  expect.soft(fetchTmdb).not.toHaveBeenCalled();
+  await dal.getShow(id);
+  fetchTmdb.mockClear();
+  expect.soft(await dal.getShowSeason(id, 2)).toBeNull();
+  expect.soft(fetchTmdb).not.toHaveBeenCalled();
 });

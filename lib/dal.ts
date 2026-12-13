@@ -10,14 +10,15 @@ import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
 import { entries, episodeTicks, seasonRatings, titles } from "./db/schema";
 import { inTransaction } from "./db/transaction";
-import { addEntryInput, entryKey, searchQuery, showProgressInput, updateEntryInput, type ShowProgressInput } from "./entry-input";
+import { addEntryInput, entryKey, searchQuery, showProgressInput, showStatusInput, updateEntryInput, type ShowProgressInput } from "./entry-input";
 import type { LibraryQuery } from "./library-query";
 import { countAccountOperation } from "./rate-limit";
 import { readSession } from "./session";
 import { correctShowCopies } from "./show-copies";
 import {
   checkTitle, fetchTitleForRefresh, getSeasonEpisodes, getShowCatalog, getShowEpisodeLists, getTitleDetails,
-  posterUrl, refreshShowEpisodeLists, searchTitles, TmdbError, type CatalogTitle, type SeasonEpisodes, type ShowSeason,
+  posterUrl, readShowSeasonSummary, refreshShowEpisodeLists, searchTitles, TmdbError, type CatalogTitle,
+  type SeasonEpisodes, type ShowSeason,
 } from "./tmdb";
 
 const getSession = cache(async () => {
@@ -213,7 +214,8 @@ async function fillMissingTitles(keys: TitleReference[], db: Pick<ReturnType<typ
         // Invalidate even a claim made in the same millisecond.
         checkedAt: sql`greatest(excluded.checked_at, ${titles.checkedAt} + interval '1 millisecond')`,
       },
-      setWhere: sql`excluded.state = 'ok' AND ${titles.state} <> 'ok'`,
+      setWhere: sql`excluded.state = 'ok' AND (${titles.state} <> 'ok'
+        OR ${titles.refreshedAt} < ${sql.param(titleExpiryCutoff(), titles.refreshedAt)})`,
     });
   }
 }
@@ -408,12 +410,13 @@ type ShowEpisode = SeasonEpisodes["episodes"][number] & { aired: boolean; ticked
 type RatedShowSeason = ShowSeason & { aired: boolean; rating: number | null };
 type VisibleTick = { tmdbEpisodeId: number; seasonNumber: number; episodeNumber: number };
 
-export type ShowSeasonRead = { seasonNumber: number; episodes: ShowEpisode[]; unavailable: boolean };
+type ShowSeasonList = { seasonNumber: number; episodes: ShowEpisode[]; unavailable: boolean };
+export type ShowSeasonRead = ShowSeasonList & { progressRevision: number };
 export type ShowRead = {
   header: LibraryEntry;
   seasons: RatedShowSeason[];
   specials: RatedShowSeason | null;
-  openSeason: ShowSeasonRead | null;
+  openSeason: ShowSeasonList | null;
   ticks: VisibleTick[];
   progress: string | null;
   nextEpisode: Pick<ShowEpisode, "id" | "seasonNumber" | "episodeNumber" | "name"> | null;
@@ -446,10 +449,14 @@ async function availableFromTmdb<T>(load: Promise<T>) {
   }
 }
 
-function visibleTickFilter(entry: Pick<Entry, "id" | "userId"> | Pick<typeof entries, "id" | "userId">, cutoff: Date) {
+function visibleTickFilter(
+  entry: Pick<Entry, "id" | "userId"> | Pick<typeof entries, "id" | "userId">, cutoff: Date, includeUnaired = false,
+) {
   return and(
     eq(episodeTicks.entryId, entry.id), eq(episodeTicks.userId, entry.userId),
-    gte(episodeTicks.verifiedAt, cutoff), isNull(episodeTicks.missingAt),
+    gte(episodeTicks.verifiedAt, cutoff), includeUnaired
+      ? or(isNull(episodeTicks.missingAt), eq(episodeTicks.missingAt, episodeTicks.verifiedAt))
+      : isNull(episodeTicks.missingAt),
     gte(episodeTicks.seasonNumber, 1), isNotNull(episodeTicks.episodeNumber),
   );
 }
@@ -457,11 +464,12 @@ function visibleTickFilter(entry: Pick<Entry, "id" | "userId"> | Pick<typeof ent
 async function visibleTicks(db: Pick<ReturnType<typeof getDb>, "select">, entry: Entry, cutoff: Date) {
   const ticks = await db.select({
     tmdbEpisodeId: episodeTicks.tmdbEpisodeId, seasonNumber: episodeTicks.seasonNumber,
-    episodeNumber: episodeTicks.episodeNumber,
-  }).from(episodeTicks).where(visibleTickFilter(entry, cutoff))
+    episodeNumber: episodeTicks.episodeNumber, aired: sql<boolean>`${episodeTicks.missingAt} IS NULL`,
+  }).from(episodeTicks).where(visibleTickFilter(entry, cutoff, true))
     .orderBy(episodeTicks.seasonNumber, episodeTicks.episodeNumber, episodeTicks.tmdbEpisodeId);
-  return ticks.flatMap(({ tmdbEpisodeId, seasonNumber, episodeNumber }) =>
-    seasonNumber === null || episodeNumber === null ? [] : [{ tmdbEpisodeId, seasonNumber, episodeNumber }]);
+  return ticks.flatMap(({ aired, ...tick }) =>
+    tick.seasonNumber === null || tick.episodeNumber === null
+      ? [] : [{ ...tick, seasonNumber: tick.seasonNumber, episodeNumber: tick.episodeNumber, aired }]);
 }
 
 function showProgress(
@@ -503,15 +511,18 @@ export async function getShow(id: string): Promise<ShowRead | null> {
   const { tmdbId } = candidate.entry;
   const [catalogue] = await Promise.all([
     availableFromTmdb(getShowCatalog(tmdbId)),
-    candidate.title ? undefined : fillMissingTitles([{ mediaType: "tv", tmdbId }]),
+    readTitle(candidate.title, titleExpiryCutoff()) ? undefined : fillMissingTitles([{ mediaType: "tv", tmdbId }]),
   ]);
 
   return inTransaction(db, async (tx) => {
     const [row] = await readShowEntry(tx, match).for("update", { of: entries });
     if (!row || row.entry.tmdbId !== tmdbId) return null;
     const cutoff = titleExpiryCutoff();
-    if (catalogue) await correctShowCopies(tx, match, catalogue.lists, catalogue.fetchedAt);
-    const ticks = await visibleTicks(tx, row.entry, cutoff);
+    const regular = catalogue?.lists.filter(({ seasonNumber }) => seasonNumber >= 1) ?? [];
+    const complete = catalogue && regular.length === catalogue.seasons.filter(({ seasonNumber }) => seasonNumber >= 1).length;
+    if (catalogue) await correctShowCopies(tx, match, regular, complete ? catalogue.fetchedAt : undefined);
+    const savedTicks = await visibleTicks(tx, row.entry, cutoff);
+    const ticks = savedTicks.flatMap(({ aired, ...tick }) => aired ? [tick] : []);
     const ratings = catalogue ? await tx.select().from(seasonRatings).where(and(
       eq(seasonRatings.entryId, id), eq(seasonRatings.userId, userId), gte(seasonRatings.verifiedAt, cutoff),
     )) : [];
@@ -519,17 +530,19 @@ export async function getShow(id: string): Promise<ShowRead | null> {
     const header = libraryEntry(row, cutoff);
     const today = new Date().toISOString().slice(0, 10);
     const ratingById = new Map(ratings.map((rating) => [rating.tmdbSeasonId, rating]));
+    const listsByNumber = new Map(catalogue?.lists.map((list) => [list.seasonNumber, list]));
+    const premiered = (season: ShowSeason) => season.episodeCount > 0 && hasAired(season.airDate, today);
     const seasonList = (catalogue?.seasons ?? []).map((season) => {
       const rating = ratingById.get(season.id);
       return {
         ...season,
-        aired: season.episodeCount > 0 && hasAired(season.airDate, today),
+        aired: listsByNumber.get(season.seasonNumber)?.episodes.some(({ airDate }) => hasAired(airDate, today)) ?? false,
         rating: rating?.seasonNumber === season.seasonNumber ? rating.rating : null,
       };
     });
     const seasons = seasonList.filter(({ seasonNumber }) => seasonNumber >= 1);
     const specials = seasonList.find(({ seasonNumber }) => seasonNumber === 0) ?? null;
-    const latestAired = seasons.findLast(({ aired }) => aired)?.seasonNumber ?? null;
+    const latestAired = seasons.findLast(premiered)?.seasonNumber ?? null;
     const useTitleSummary = header.title && row.title?.refreshedAt
       && (!catalogue || row.title.refreshedAt > catalogue.fetchedAt);
     const seasonCount = useTitleSummary ? row.title?.seasonCount ?? seasons.length : seasons.length;
@@ -537,21 +550,22 @@ export async function getShow(id: string): Promise<ShowRead | null> {
     const latest = ticks.at(-1);
     const { progress, newSeason } = showProgress(header.status, latest ?? null, { seasonCount, lastAiredSeason });
 
-    const tickById = new Map(ticks.map((tick) => [tick.tmdbEpisodeId, tick]));
-    const aired = catalogue?.lists.flatMap(({ episodes }) => episodes.filter(({ airDate }) => hasAired(airDate, today)));
-    const next = aired?.find((episode) => !tickById.has(episode.id) && (!latest
+    const tickById = new Map(savedTicks.map((tick) => [tick.tmdbEpisodeId, tick]));
+    const aired = regular.flatMap(({ episodes }) => episodes.filter(({ airDate }) => hasAired(airDate, today)));
+    const next = aired.find((episode) => !tickById.has(episode.id) && (!latest
       || episode.seasonNumber > latest.seasonNumber
       || (episode.seasonNumber === latest.seasonNumber && episode.episodeNumber > latest.episodeNumber)));
     const nextEpisode = next
       ? { id: next.id, seasonNumber: next.seasonNumber, episodeNumber: next.episodeNumber, name: next.name }
       : null;
-    const list = catalogue?.lists.find(({ seasonNumber }) => seasonNumber === (next?.seasonNumber ?? latestAired));
+    const list = listsByNumber.get(next?.seasonNumber ?? seasons.findLast(({ aired }) => aired)?.seasonNumber ?? -1);
     const openSeason = list
       ? { seasonNumber: list.seasonNumber, episodes: episodeStates(list, tickById, today), unavailable: false }
       : null;
     return {
       header, seasons, specials, openSeason, ticks, progress, nextEpisode,
-      airedCount: aired?.length ?? null, tickedCount: ticks.length, newSeason, unavailable: !catalogue,
+      airedCount: complete ? aired.length : null, tickedCount: ticks.length, newSeason,
+      unavailable: !catalogue || (!complete && !catalogue.lists.length),
     };
   });
 }
@@ -565,16 +579,20 @@ export async function getShowSeason(id: string, seasonNumber: number): Promise<S
   const match = ownedShow(userId, id);
   const [candidate] = await db.select().from(entries).where(match);
   if (!candidate) return null;
-  const list = await availableFromTmdb(getSeasonEpisodes(candidate.tmdbId, seasonNumber));
+  const summary = await availableFromTmdb(readShowSeasonSummary(candidate.tmdbId));
+  if (!summary?.some((season) => season.seasonNumber === seasonNumber)) return null;
+  const catalogue = await availableFromTmdb(getShowCatalog(candidate.tmdbId, false));
+  const list = catalogue?.lists.find((season) => season.seasonNumber === seasonNumber);
 
   return inTransaction(db, async (tx) => {
     const [entry] = await tx.select().from(entries).where(match).for("update");
     if (!entry || entry.tmdbId !== candidate.tmdbId) return null;
-    if (!list) return { seasonNumber, episodes: [], unavailable: true };
+    const revision = { seasonNumber, progressRevision: entry.progressRevision };
+    if (!list) return { ...revision, episodes: [], unavailable: true };
     await correctShowCopies(tx, match, [list]);
     const ticks = await visibleTicks(tx, entry, titleExpiryCutoff());
     const tickById = new Map(ticks.map((tick) => [tick.tmdbEpisodeId, tick]));
-    return { seasonNumber, episodes: episodeStates(list, tickById, new Date().toISOString().slice(0, 10)), unavailable: false };
+    return { ...revision, episodes: episodeStates(list, tickById, new Date().toISOString().slice(0, 10)), unavailable: false };
   });
 }
 
@@ -788,22 +806,37 @@ export async function updateEntry(input: unknown): Promise<UpdateEntryResult> {
   const parsed = updateEntryInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: "invalid-input" };
 
-  const { id, progressRevision, ...fields } = parsed.data;
+  const { id, progressRevision, status, rating, take } = parsed.data;
+  return saveEntryChanges(userId, { id, status, progressRevision }, { rating, take });
+}
+
+export async function setShowStatus(id: string, status: Entry["status"], progressRevision?: number): Promise<UpdateEntryResult> {
+  const userId = await requireUserId();
+  const parsed = showStatusInput.safeParse({ id, status, progressRevision });
+  if (!parsed.success) return { ok: false, error: "invalid-input" };
+  return saveEntryChanges(userId, parsed.data);
+}
+
+async function saveEntryChanges(
+  userId: string,
+  { id, status, progressRevision }: { id: string; status: Entry["status"]; progressRevision?: number },
+  edits?: Pick<EditableFields, "rating" | "take">,
+): Promise<UpdateEntryResult> {
   const db = getDb();
-  const match = ownedEntry(userId, id);
+  const match = (edits ? ownedEntry(userId, id) : ownedShow(userId, id))!;
   const needsEpisodes = (entry: Entry) =>
-    entry.mediaType === "tv" && fields.status === "watched" && entry.status !== "watched";
+    entry.mediaType === "tv" && status === "watched" && entry.status !== "watched";
   let candidate: Entry | undefined;
-  if (fields.status === "watched") {
+  if (status === "watched") {
     [candidate] = await db.select().from(entries).where(match);
     if (!candidate) return { ok: false, error: "entry-not-found" };
   }
 
   for (;;) {
-    let copies: TickCopy[] | undefined;
+    let lists: SeasonEpisodes[] | undefined;
     if (candidate && needsEpisodes(candidate)) {
       try {
-        copies = airedTicks(await getShowEpisodeLists(candidate.tmdbId));
+        lists = await getShowEpisodeLists(candidate.tmdbId);
       } catch (error) {
         if (error instanceof TmdbError) return { ok: false, error: "title-unavailable" };
         throw error;
@@ -817,9 +850,10 @@ export async function updateEntry(input: unknown): Promise<UpdateEntryResult> {
       let changed = false;
       if (needsEpisodes(entry)) {
         // Another tab can leave Watched after the first read. Release the lock before fetching.
-        if (!copies) return { retry: entry };
-        changed = await insertTicks(tx, entry, copies);
-      } else if (entry.mediaType === "tv" && fields.status === "watchlist") {
+        if (!lists) return { retry: entry };
+        await correctShowCopies(tx, match, lists);
+        changed = await insertTicks(tx, entry, airedTicks(lists));
+      } else if (entry.mediaType === "tv" && status === "watchlist") {
         const tickMatch = eq(episodeTicks.entryId, id);
         const ratingMatch = eq(seasonRatings.entryId, id);
         const [counts] = await tx.select({
@@ -836,7 +870,10 @@ export async function updateEntry(input: unknown): Promise<UpdateEntryResult> {
           await tx.delete(seasonRatings).where(ratingMatch);
         }
       }
-      return { ok: true, entry: await saveEntryFields(tx, entry, fields, changed) };
+      const { rating, take } = edits ?? entry;
+      return { ok: true, entry: await saveEntryFields(tx, entry, {
+        status, rating: status === "watchlist" ? null : rating, take,
+      }, changed) };
     });
 
     if (!("retry" in result)) return result;
@@ -845,15 +882,17 @@ export async function updateEntry(input: unknown): Promise<UpdateEntryResult> {
 }
 
 type ProgressChange =
-  | { kind: "tick"; copies: TickCopy[] }
+  | { kind: "tick"; copies: TickCopy[]; observed?: SeasonEpisodes[] }
   | { kind: "untick"; tmdbEpisodeId: number }
   | { kind: "rate"; season: SeasonEpisodes; rating: number | null };
 
 async function resolveProgressChange(tmdbId: number, { operation, input }: ShowProgressInput): Promise<ProgressChange | null> {
   const { seasonNumber } = input;
+  const summary = (await readShowSeasonSummary(tmdbId))?.find((season) => season.seasonNumber === seasonNumber);
+  if (!summary || ("tmdbSeasonId" in input && summary.id !== input.tmdbSeasonId)) return null;
   const seasons = operation === "tick-up-to"
     ? await getShowEpisodeLists(tmdbId, seasonNumber)
-    : [await getSeasonEpisodes(tmdbId, seasonNumber)];
+    : [await getSeasonEpisodes(tmdbId, summary)];
   const season = seasons.find((season) => season.seasonNumber === seasonNumber);
   if (!season) return null;
 
@@ -865,14 +904,16 @@ async function resolveProgressChange(tmdbId: number, { operation, input }: ShowP
   const copies = airedTicks(seasons);
   if (operation === "rate-season" || operation === "mark-season") {
     if (season.id !== input.tmdbSeasonId) return null;
-    if (operation === "mark-season") return { kind: "tick", copies };
+    if (operation === "mark-season") return { kind: "tick", copies, observed: seasons };
     return copies.length ? { kind: "rate", season, rating: input.rating } : null;
   }
 
   const index = copies.findIndex((episode) =>
     episode.seasonNumber === seasonNumber && episode.tmdbEpisodeId === input.tmdbEpisodeId);
   if (index < 0) return null;
-  return { kind: "tick", copies: operation === "tick-up-to" ? copies.slice(0, index + 1) : [copies[index]] };
+  return operation === "tick-up-to"
+    ? { kind: "tick", copies: copies.slice(0, index + 1), observed: seasons }
+    : { kind: "tick", copies: [copies[index]] };
 }
 
 async function changeShowProgress(operation: ShowProgressInput["operation"], input: unknown): Promise<EntryResult> {
@@ -882,9 +923,9 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
 
   const { id } = parsed.data.input;
   const db = getDb();
-  const match = ownedEntry(userId, id);
+  const match = ownedShow(userId, id);
   const [candidate] = await db.select().from(entries).where(match);
-  if (candidate?.mediaType !== "tv") return { ok: false, error: "entry-not-found" };
+  if (!candidate) return { ok: false, error: "entry-not-found" };
 
   let change;
   try {
@@ -899,11 +940,12 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
 
   return inTransaction(db, async (tx) => {
     const [entry] = await tx.select().from(entries).where(match).for("update");
-    if (entry?.mediaType !== "tv" || entry.tmdbId !== candidate.tmdbId) return { ok: false, error: "entry-not-found" };
+    if (!entry || entry.tmdbId !== candidate.tmdbId) return { ok: false, error: "entry-not-found" };
 
     let changed;
     let status = entry.status;
     if (change.kind === "tick") {
+      if (change.observed) await correctShowCopies(tx, match, change.observed);
       changed = await insertTicks(tx, entry, change.copies);
       if (changed && status === "watchlist") status = "watching";
     } else if (change.kind === "untick") {
@@ -915,6 +957,7 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
     } else {
       if (status === "watchlist") return { ok: false, error: "invalid-input" };
       const { season, rating } = change;
+      await correctShowCopies(tx, match, [season]);
       if (rating === null) {
         const removed = await tx.delete(seasonRatings).where(and(
           eq(seasonRatings.entryId, id), eq(seasonRatings.tmdbSeasonId, season.id),
@@ -922,15 +965,10 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
         changed = removed.length > 0;
       } else {
         const values = { seasonNumber: season.seasonNumber, verifiedAt: season.fetchedAt, rating };
-        const newerCopy = sql`${seasonRatings.verifiedAt} IS NULL OR ${seasonRatings.verifiedAt} < excluded.verified_at`;
         const rated = await tx.insert(seasonRatings).values({ entryId: id, userId, tmdbSeasonId: season.id, ...values })
           .onConflictDoUpdate({
             target: [seasonRatings.entryId, seasonRatings.tmdbSeasonId],
-            set: {
-              rating,
-              seasonNumber: sql`CASE WHEN ${newerCopy} THEN excluded.season_number ELSE ${seasonRatings.seasonNumber} END`,
-              verifiedAt: sql`CASE WHEN ${newerCopy} THEN excluded.verified_at ELSE ${seasonRatings.verifiedAt} END`,
-            },
+            set: { rating },
             setWhere: ne(seasonRatings.rating, rating),
           }).returning({ id: seasonRatings.id });
         changed = rated.length > 0;

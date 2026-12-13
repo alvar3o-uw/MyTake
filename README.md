@@ -23,7 +23,6 @@ A public web tracker for films, TV shows, and anime with **0.0–10.0 (0.1 step)
 - **Hardened email auth:** Better Auth runs inside the app behind an explicit route allow-list. Verification and reset links carry one-time tokens in the URL fragment (`#token=…`) so tokens stay out of server logs and `Referer` headers; email confirmation requires an explicit button submit (`POST`) to defeat mail-scanner prefetching, and deferred `after()` mail sends keep replies uniform to prevent account enumeration. Failed session lookups are redacted before logging, and a production-mode check in `./check` proves a session token never reaches server output.
 - **Postgres-backed abuse controls:** Auth rate limits and per-user `/api/search` limits (30/min, `429` + `Retry-After`, fail-closed `503`) persist in Postgres, alongside a rolling 24-hour global SMTP cap serialized with a Postgres advisory lock.
 - **Shared title metadata in Postgres:** The library filters, sorts and pages in SQL over a shared display copy of each TMDB title (one row per title, not per user). Adding a title saves its copy in the same transaction; missing copies fill on read within a 2.5 s budget and the rest after the response (`after()`), with `FOR UPDATE SKIP LOCKED` claims and expiring leases so concurrent background refreshes never claim the same title. A daily Vercel cron refreshes copies and deletes any not refreshed for 150 days, inside TMDB's caching limits. Posters are served by TMDB.
-  If TMDB access ends, `scripts/purge-tmdb.sql` removes the Postgres title copies and copied episode and season numbers.
 - **Exact ratings & DB invariants:** Ratings are stored as integer tenths (`0`–`100`) to avoid floating-point drift, with Postgres constraints enforcing rating bounds, take length, no rating on Watchlist, and one entry per title per user.
 
 ## Tech stack
@@ -83,6 +82,12 @@ Open `http://127.0.0.1:3000`.
 
 - `./check` — runs the Gitleaks secret scan, ESLint, Next.js production build, a `next start` probe that injects a database failure and checks that no session token reaches server output, and the Vitest suite (against in-process PGlite), printing one `PASS` or `FAIL` line per gate.
 - `./deploy` — validates a clean commit, applies Drizzle migrations to production, deploys a staged Vercel production build, and promotes it once verified.
+
+### Purge TMDB data
+
+1. Remove `TMDB_READ_ACCESS_TOKEN` and switch serving instances to the updated environment. Drain any instances and in-flight refreshes that still have the token before proceeding.
+2. Send an authenticated `POST /api/cron/titles` with the existing `Authorization: Bearer <CRON_SECRET>` header. Wait for HTTP `204`, which confirms expiration of the TMDB tag in the catalog and season-summary caches.
+3. Run `scripts/purge-tmdb.sql` against the intended database. It removes title copies and clears copied episode and season numbers while keeping user records and their TMDB IDs.
 
 ## How it was built
 

@@ -2,8 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import {
-  addEntry, deleteEntry, entryPage, getShowSeason, markSeasonWatched, rateSeason, tickEpisode, tickUpToHere,
-  untickEpisode, updateEntry, type UpdateEntryResult,
+  addEntry, deleteEntry, entryPage, getShowSeason, markSeasonWatched, rateSeason, setShowStatus, tickEpisode, tickUpToHere,
+  untickEpisode, updateEntry, type Entry, type UpdateEntryResult,
 } from "../../lib/dal";
 import { databaseErrorCode } from "../../lib/db/errors";
 import { parseLibraryQuery, type LibrarySearchParams } from "../../lib/library-query";
@@ -29,6 +29,10 @@ export async function addEntryAction(form: FormData, search?: LibrarySearchParam
 
 export async function updateEntryAction(form: FormData) {
   return refreshLibrary(await updateEntry(Object.fromEntries(form)), true);
+}
+
+export async function setShowStatusAction(id: string, status: Entry["status"], progressRevision?: number) {
+  return refreshLibrary(await setShowStatus(id, status, progressRevision), true);
 }
 
 export async function deleteEntryAction(form: FormData) {
