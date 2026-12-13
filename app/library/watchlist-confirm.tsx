@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition, type KeyboardEvent } from "react";
 import type { updateEntryAction } from "@/app/actions/entries";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
@@ -9,6 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import type { Entry } from "@/lib/dal";
+import { cn } from "@/lib/utils";
 import { useDelayedFlag } from "./hooks";
 
 type UpdateResult = Awaited<ReturnType<typeof updateEntryAction>>;
@@ -23,13 +24,14 @@ const failures: Record<string, string> = {
   "entry-not-found": "This entry was deleted. Close the panel to refresh.",
 };
 const CANT_SAVE = "Couldn't save. Check your connection and try again.";
+const FOCUS_RING = "focus:outline-2 focus:outline-solid focus:outline-offset-3 focus:outline-primary";
 
 function plural(count: number, one: string, many: string, none: string) {
   if (count === 0) return none;
   return `${count} ${count === 1 ? one : many}`;
 }
 
-export function countsLine({ tickCount, seasonRatingCount }: Pick<ConfirmAsk, "tickCount" | "seasonRatingCount">) {
+function countsLine({ tickCount, seasonRatingCount }: Pick<ConfirmAsk, "tickCount" | "seasonRatingCount">) {
   const ticks = plural(tickCount, "ticked episode", "ticked episodes", "no ticked episodes");
   const ratings = plural(seasonRatingCount, "season rating", "season ratings", "no season ratings");
   return `This deletes ${ticks} and ${ratings}.`;
@@ -50,6 +52,7 @@ export function WatchlistConfirm({ ask, send, onSaved, onClose }: {
   const [armedFor, setArmedFor] = useState<ConfirmAsk | null>(null);
   const [busy, startConfirm] = useTransition();
   const showSpinner = useDelayedFlag(busy);
+  const cancel = useRef<HTMLButtonElement>(null);
 
   // A new ask (a fresh "confirm-needed" reply from the screen) replaces what's shown; closing keeps the last counts
   // on screen while the dialog fades out.
@@ -88,9 +91,32 @@ export function WatchlistConfirm({ ask, send, onSaved, onClose }: {
     });
   }
 
+  // A reply that keeps the confirm open ends the busy state that disabled the focused action, which drops focus to
+  // the page behind: put it back on Cancel. New counts start on Cancel too, like a fresh ask.
+  useEffect(() => {
+    if (busy || ask === null) return;
+    const popup = cancel.current?.closest('[role="alertdialog"]');
+    if (popup && (shown?.stale || !popup.contains(document.activeElement))) cancel.current?.focus();
+  }, [busy, ask, shown]);
+
+  // Tab and Shift+Tab wrap between the two actions at once. Base UI's focus guards move focus a frame later, so a
+  // quick second Tab could land on the page behind (WCAG 2.4.3).
+  function keepTabInside(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Tab") return;
+    const actions = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled)")];
+    const [first, last] = [actions[0], actions.at(-1)];
+    if (!first || !last) return;
+    const edge = event.shiftKey ? first : last;
+    if (document.activeElement !== edge && actions.includes(document.activeElement as HTMLElement)) return;
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+
+  // Focus starts on Cancel, the safe choice. It gets there by script after a click, where :focus-visible stays off,
+  // so both actions ring on any focus (WCAG 2.4.7).
   return (
     <AlertDialog open={ask !== null} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-      <AlertDialogContent>
+      <AlertDialogContent initialFocus={cancel} onKeyDown={keepTabInside}>
         <AlertDialogHeader>
           <AlertDialogTitle>Move to Watchlist?</AlertDialogTitle>
           {shown?.stale && (
@@ -100,8 +126,14 @@ export function WatchlistConfirm({ ask, send, onSaved, onClose }: {
         </AlertDialogHeader>
         {error && <p role="alert" className="lib-alert">{error}</p>}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <Button variant="destructive" onClick={confirm} disabled={busy} aria-busy={busy || undefined}>
+          <AlertDialogCancel ref={cancel} disabled={busy} className={FOCUS_RING}>Cancel</AlertDialogCancel>
+          <Button
+            variant="destructive"
+            onClick={confirm}
+            disabled={busy}
+            aria-busy={busy || undefined}
+            className={cn(FOCUS_RING, "focus:outline-destructive")}
+          >
             {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
             Move to Watchlist
           </Button>

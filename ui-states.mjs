@@ -425,7 +425,7 @@ const states = [
     name: "show-season-loading",
     route: "/library",
     mock: [{ url: showWrites, hold: true }],
-    steps: [...openShow("Severance"), { click: 'main button[aria-expanded="false"]:has-text("Season 1")' }],
+    steps: [...openShow("Severance"), { click: 'main button.show-season-toggle[aria-expanded="false"]:has-text("Season 1")' }],
     ready: { selector: 'main section[aria-busy="true"] .show-skeleton-row:first-child' },
   },
   { name: "show-new-season", route: "/library", steps: openShow("Arcane"), ready: { selector: "main .show-progress .show-tag" } },
@@ -455,7 +455,8 @@ const states = [
     name: "show-confirm",
     route: "/library",
     steps: [...openShow("Severance"), { click: statusPick("Watchlist") }], // the server answers with the counts
-    ready: { selector: '[role="alertdialog"]' },
+    // Focus starts on Cancel, ringed.
+    ready: { selector: '[role="alertdialog"] [data-slot="alert-dialog-cancel"]:focus' },
   },
   {
     name: "show-confirm-stale",
@@ -467,11 +468,20 @@ const states = [
     ready: { text: "Your progress changed. Check the numbers and confirm again." },
   },
   {
+    // The editor in its own row under Season 2's head: "Season rating", "0.0–10.0", the box and its error.
     name: "show-rating-error",
     route: "/library",
     steps: [...openShow("Severance"), { click: 'role=button[name="Rate season 2"]' },
       { fill: ['role=textbox[name="Season 2 rating"]', "11"] }, { press: "Enter" }],
-    ready: { text: "Use 0.0 to 10.0 with one decimal" },
+    ready: { selector: 'main form.show-rate-form [role="alert"]:has-text("Use 0.0 to 10.0 with one decimal")' },
+  },
+  {
+    // "Mark season watched" on a folded season (Stranger Things' Season 3), the save held: pending, label kept.
+    name: "show-marking",
+    route: "/library",
+    mock: [{ url: showWrites, hold: true }],
+    steps: [...openShow("Stranger Things"), { click: 'role=button[name="Mark season 3 watched"]' }, spinner],
+    ready: { selector: 'main button.show-mark[aria-busy="true"] [data-slot="spinner"]' },
   },
   { name: "library-show-progress", route: "/library", steps: [settle], ready: { text: "Watched up to S2E5" } },
   { name: "library-show-one-season", route: "/library", steps: [settle], ready: { text: "Watched up to Ep 3" } },

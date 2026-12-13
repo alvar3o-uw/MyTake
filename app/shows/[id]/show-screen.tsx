@@ -4,11 +4,11 @@ import { ArrowDown, Check, ChevronDown } from "lucide-react";
 import Link from "next/link";
 import {
   useEffect, useId, useMemo, useOptimistic, useRef, useState, useTransition, type FormEvent, type MouseEvent,
-  type ReactNode,
+  type ReactNode, type Ref,
 } from "react";
 import {
-  loadShowSeasonAction, markSeasonWatchedAction, rateSeasonAction, tickEpisodeAction, tickUpToHereAction,
-  untickEpisodeAction, updateEntryAction,
+  loadShowSeasonAction, markSeasonWatchedAction, rateSeasonAction, setShowStatusAction, tickEpisodeAction,
+  tickUpToHereAction, untickEpisodeAction,
 } from "@/app/actions/entries";
 import {
   formatRating, Poster, QuoteMark, ratingProblem, ScoreRing, StatusIcon, statuses, titleMeta, UNAVAILABLE, type Status,
@@ -21,10 +21,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { ShowFrame } from "./frame";
-import { SeasonRowsSkeleton, ShowSkeleton } from "./show-skeleton";
+import { SeasonRowsSkeleton } from "./show-skeleton";
 import type { ShowView } from "./types";
-
-export { ShowSkeleton };
 
 type Season = ShowView["seasons"][number];
 type SeasonList = NonNullable<ShowView["openSeason"]>;
@@ -41,8 +39,11 @@ type Change =
   | { kind: "untick"; episode: Tick }
   | { kind: "status"; status: Status; cleared?: boolean };
 
-/** A season's episodes, as far as this page has them. */
-type Loaded = { state: "loading" } | { state: "failed" } | { state: "ready"; list: SeasonList };
+/** A change this tab saved, with the progress revision the server gave it. */
+type Saved = { change: Change; revision: number };
+
+/** A season's episodes, as far as this page has them, with the progress revision they were read at. */
+type Loaded = { state: "loading" } | { state: "failed" } | { state: "ready"; list: SeasonList; revision: number };
 
 // After "Next" scrolls the page, clicks on the ticks are ignored this long, so a double click can't tick the row now
 // under the pointer (craft.md's double-click Ban).
@@ -57,7 +58,7 @@ const SAVE_FAILED: Record<string, string> = {
 };
 const CONNECTION = "Check your connection and try again.";
 
-function failure(prefix: string, result: WriteResult | Awaited<ReturnType<typeof updateEntryAction>> | null) {
+function failure(prefix: string, result: WriteResult | Awaited<ReturnType<typeof setShowStatusAction>> | null) {
   const reason = result && !result.ok ? SAVE_FAILED[result.error] : undefined;
   return `${prefix} ${reason ?? CONNECTION}`;
 }
@@ -80,6 +81,17 @@ function apply(progress: Progress, change: Change): Progress {
   }
   // Ticking an episode of a Watchlist show moves it to Watching (R1).
   return { ticks, status: added && progress.status === "watchlist" ? "watching" : progress.status };
+}
+
+/** A season's list read fresh from the server: its tick state replaces the page's for that season. */
+function merge(progress: Progress, list: SeasonList): Progress {
+  const ticks = new Map(progress.ticks);
+  for (const [id, tick] of progress.ticks) if (tick.seasonNumber === list.seasonNumber) ticks.delete(id);
+  for (const episode of list.episodes) {
+    ticks.delete(episode.id);
+    if (episode.ticked) ticks.set(episode.id, asTick(episode));
+  }
+  return { ...progress, ticks };
 }
 
 function fromServer(show: ShowView): Progress {
@@ -110,7 +122,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const [, startWrite] = useTransition();
 
   // What this tab saved wins until the refreshed page arrives; from then on the server's page wins.
-  const [saved, setSaved] = useState<Change[]>([]);
+  const [saved, setSaved] = useState<Saved[]>([]);
   const [ratings, setRatings] = useState<Record<number, number | null>>({});
   const [seen, setSeen] = useState(show);
   if (show !== seen) {
@@ -118,21 +130,40 @@ export function ShowScreen({ show }: { show: ShowView }) {
     setSaved([]);
     setRatings({});
   }
-  const base = useMemo(() => saved.reduce(apply, fromServer(show)), [show, saved]);
+  const [loaded, setLoaded] = useState<Record<number, Loaded>>({});
+
+  // The page's ticks, then, in revision order, this tab's saves and any season read since that is newer than the
+  // page (another tab's change); pending saves go on top (useOptimistic), so a checkbox never shows a stale state.
+  const pageRevision = header.progressRevision;
+  const base = useMemo(() => {
+    const steps = [
+      ...saved.map(({ change, revision }) => ({ revision, run: (now: Progress) => apply(now, change) })),
+      ...Object.values(loaded).flatMap((one) =>
+        one.state === "ready" && !one.list.unavailable && one.list.seasonNumber !== SPECIALS && one.revision > pageRevision
+          ? [{ revision: one.revision, run: (now: Progress) => merge(now, one.list) }]
+          : []),
+    ];
+    // A stable sort: at the same revision, this tab's save comes before a season read after it.
+    return steps.sort((a, b) => a.revision - b.revision).reduce((now, step) => step.run(now), fromServer(show));
+  }, [show, saved, loaded, pageRevision]);
   const [progress, change] = useOptimistic(base, apply);
 
-  const [loaded, setLoaded] = useState<Record<number, Loaded>>({});
   const [expanded, setExpanded] = useState<Set<number>>(
     () => new Set(show.openSeason ? [show.openSeason.seasonNumber] : []),
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [ask, setAsk] = useState<ConfirmAsk | null>(null);
+  // "Mark season watched" saving, by season: one save per action (C11), the button pending meanwhile (S-5).
+  const marking = useRef(new Set<number>());
+  const [markingNow, setMarkingNow] = useState<ReadonlySet<number>>(new Set());
+  // The season whose fold a pointer click just changed: only its chevron turns (no motion from the keyboard).
+  const [turning, setTurning] = useState<number | null>(null);
   const focusTarget = useRef<number | null>(null); // "Next"'s episode, until its row is on the page
   const ticksIgnoredUntil = useRef(0);
 
   const listOf = (seasonNumber: number): Loaded | undefined =>
     show.openSeason?.seasonNumber === seasonNumber
-      ? { state: "ready", list: show.openSeason }
+      ? { state: "ready", list: show.openSeason, revision: pageRevision }
       : loaded[seasonNumber];
 
   // Every episode this page has, in airing order (regular seasons only).
@@ -179,9 +210,13 @@ export function ShowScreen({ show }: { show: ShowView }) {
   }
 
   async function load(seasonNumber: number) {
-    setLoaded((all) => ({ ...all, [seasonNumber]: { state: "loading" } }));
+    setLoaded((all) => (all[seasonNumber]?.state === "ready" ? all : { ...all, [seasonNumber]: { state: "loading" } }));
     const list = await loadShowSeasonAction(id, seasonNumber).catch(() => null);
-    setLoaded((all) => ({ ...all, [seasonNumber]: list ? { state: "ready", list } : { state: "failed" } }));
+    setLoaded((all) => {
+      const current = all[seasonNumber];
+      if (current?.state === "ready" && (!list || current.revision > list.progressRevision)) return all; // keep the newer
+      return { ...all, [seasonNumber]: list ? { state: "ready", list, revision: list.progressRevision } : { state: "failed" } };
+    });
   }
 
   function open(seasonNumber: number) {
@@ -190,7 +225,8 @@ export function ShowScreen({ show }: { show: ShowView }) {
     if (!current || current.state === "failed") void load(seasonNumber);
   }
 
-  function toggle(seasonNumber: number) {
+  function toggle(seasonNumber: number, byPointer: boolean) {
+    setTurning(byPointer ? seasonNumber : null);
     if (!expanded.has(seasonNumber)) return open(seasonNumber);
     setExpanded((all) => {
       const rest = new Set(all);
@@ -203,11 +239,16 @@ export function ShowScreen({ show }: { show: ShowView }) {
     if (!next) return;
     ticksIgnoredUntil.current = Date.now() + SCROLL_GUARD_MS;
     focusTarget.current = next.id;
+    setTurning(null);
     open(next.seasonNumber); // re-renders, so the effect above finds the row (now, or once its season loads)
   }
 
-  /** Optimistic: the change shows at once and rolls back, with an error line under `key`, if the save fails. */
-  function write(key: string, prefix: string, optimistic: Change, action: Write, fields: Record<string, string | number>) {
+  /** Optimistic: the change shows at once and rolls back, with an error line under `key`, if the save fails.
+   *  `done` runs once the reply is in. */
+  function write(
+    key: string, prefix: string, optimistic: Change, action: Write, fields: Record<string, string | number>,
+    done?: (ok: boolean) => void,
+  ) {
     const form = new FormData();
     for (const [name, value] of Object.entries(fields)) form.set(name, String(value));
     setError(key, null);
@@ -215,9 +256,13 @@ export function ShowScreen({ show }: { show: ShowView }) {
       change(optimistic);
       const result = await action(form).catch(() => null);
       startWrite(() => {
-        if (result?.ok) setSaved((all) => [...all, optimistic, { kind: "status", status: result.entry.status }]);
-        else setError(key, failure(prefix, result));
+        if (result?.ok) {
+          const revision = result.entry.progressRevision;
+          setSaved((all) => [...all, { change: optimistic, revision },
+            { change: { kind: "status", status: result.entry.status }, revision }]);
+        } else setError(key, failure(prefix, result));
       });
+      done?.(!!result?.ok);
     });
   }
 
@@ -242,33 +287,39 @@ export function ShowScreen({ show }: { show: ShowView }) {
       { id, seasonNumber: episode.seasonNumber, tmdbEpisodeId: episode.id });
   }
 
+  /** A season this page hasn't loaded has no episodes to show ticked at once, so its button stays pending until
+   *  the save is in and the season's fresh ticks are read. */
   function markSeason(season: Season) {
-    const list = listOf(season.seasonNumber);
-    const episodes = list?.state === "ready" ? list.list.episodes.filter(({ aired }) => aired).map(asTick) : [];
-    write(`season-${season.seasonNumber}`, `Couldn't mark season ${season.seasonNumber} watched.`,
+    const { seasonNumber } = season;
+    if (marking.current.has(seasonNumber)) return;
+    const setMarking = (on: boolean) => {
+      if (on) marking.current.add(seasonNumber);
+      else marking.current.delete(seasonNumber);
+      setMarkingNow(new Set(marking.current));
+    };
+    setMarking(true);
+    const list = listOf(seasonNumber);
+    const ready = list?.state === "ready" && !list.list.unavailable ? list.list : null;
+    const episodes = ready ? ready.episodes.filter(({ aired }) => aired).map(asTick) : [];
+    write(`season-${seasonNumber}`, `Couldn't mark season ${seasonNumber} watched.`,
       { kind: "tick", episodes }, markSeasonWatchedAction,
-      { id, seasonNumber: season.seasonNumber, tmdbSeasonId: season.id });
+      { id, seasonNumber, tmdbSeasonId: season.id },
+      (ok) => void (ok && !ready ? load(seasonNumber) : Promise.resolve()).finally(() => setMarking(false)));
   }
 
-  function statusFields(status: Status) {
-    const form = new FormData();
-    form.set("id", id);
-    form.set("status", status);
-    if (status !== "watchlist") form.set("rating", header.rating === null ? "" : formatRating(header.rating));
-    form.set("take", header.take ?? "");
-    return form;
-  }
-
+  // Status only (C1): the server keeps the entry's current rating and take.
   function changeStatus(status: Status) {
     if (status === progress.status) return;
     const optimistic: Change = { kind: "status", status };
     setError("status", null);
     startWrite(async () => {
       change(optimistic);
-      const result = await updateEntryAction(statusFields(status)).catch(() => null);
+      const result = await setShowStatusAction(id, status).catch(() => null);
       startWrite(() => {
-        if (result?.ok) setSaved((all) => [...all, { kind: "status", status: result.entry.status, cleared: status === "watchlist" }]);
-        else if (result?.error === "confirm-needed") {
+        if (result?.ok) {
+          const { status: now, progressRevision: revision } = result.entry;
+          setSaved((all) => [...all, { change: { kind: "status", status: now, cleared: status === "watchlist" }, revision }]);
+        } else if (result?.error === "confirm-needed") {
           const { tickCount, seasonRatingCount, progressRevision } = result;
           setAsk({ tickCount, seasonRatingCount, progressRevision });
         } else setError("status", failure("Couldn't change the status.", result));
@@ -277,9 +328,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
   }
 
   function sendConfirmed(progressRevision: number) {
-    const form = statusFields("watchlist");
-    form.set("progressRevision", String(progressRevision));
-    return updateEntryAction(form);
+    return setShowStatusAction(id, "watchlist", progressRevision);
   }
 
   const rating = (season: Season) => (season.id in ratings ? ratings[season.id] : season.rating);
@@ -389,7 +438,9 @@ export function ShowScreen({ show }: { show: ShowView }) {
                 rating={rated && season.aired ? rating(season) : undefined}
                 error={errors[`season-${season.seasonNumber}`]}
                 rowError={(episode) => errors[`ep-${episode.id}`]}
-                onToggle={() => toggle(season.seasonNumber)}
+                marking={markingNow.has(season.seasonNumber)}
+                turning={turning === season.seasonNumber}
+                onToggle={(byPointer) => toggle(season.seasonNumber, byPointer)}
                 onRetry={() => void load(season.seasonNumber)}
                 onTick={tickOne}
                 onTickUpTo={tickUpTo}
@@ -405,7 +456,8 @@ export function ShowScreen({ show }: { show: ShowView }) {
             <Specials
               list={listOf(SPECIALS)}
               expanded={expanded.has(SPECIALS)}
-              onToggle={() => toggle(SPECIALS)}
+              turning={turning === SPECIALS}
+              onToggle={(byPointer) => toggle(SPECIALS, byPointer)}
               onRetry={() => void load(SPECIALS)}
             />
           )}
@@ -415,7 +467,8 @@ export function ShowScreen({ show }: { show: ShowView }) {
       <WatchlistConfirm
         ask={ask}
         send={sendConfirmed}
-        onSaved={(entry) => setSaved((all) => [...all, { kind: "status", status: entry.status, cleared: true }])}
+        onSaved={(entry) => setSaved((all) => [...all,
+          { change: { kind: "status", status: entry.status, cleared: true }, revision: entry.progressRevision }])}
         onClose={() => setAsk(null)}
       />
     </ShowFrame>
@@ -445,8 +498,8 @@ function SeasonBody({ list, onRetry, children }: {
 }
 
 function SeasonCard({
-  season, ticked, list, expanded, isTicked, nextId, rating, error, rowError, onToggle, onRetry, onTick, onTickUpTo,
-  onMark, onRated, ignoreClick, showId,
+  season, ticked, list, expanded, isTicked, nextId, rating, error, rowError, marking, turning, onToggle, onRetry, onTick,
+  onTickUpTo, onMark, onRated, ignoreClick, showId,
 }: {
   season: Season;
   ticked: number;
@@ -458,7 +511,11 @@ function SeasonCard({
   rating: number | null | undefined;
   error: string | undefined;
   rowError: (episode: Episode) => string | undefined;
-  onToggle: () => void;
+  /** "Mark season watched" is saving. */
+  marking: boolean;
+  /** A pointer click just changed the fold, so the chevron turns; from the keyboard it doesn't move. */
+  turning: boolean;
+  onToggle: (byPointer: boolean) => void;
   onRetry: () => void;
   onTick: (episode: Episode) => void;
   onTickUpTo: (episode: Episode) => void;
@@ -469,6 +526,10 @@ function SeasonCard({
 }) {
   const headingId = useId();
   const listId = useId();
+  const rateId = useId();
+  const [ratingEditing, setRatingEditing] = useState(false);
+  const rateButton = useRef<HTMLButtonElement>(null);
+  const showSpinner = useDelayedFlag(marking);
   const { seasonNumber, episodeCount, airDate, aired } = season;
   const year = airDate?.slice(0, 4);
   const loadedList = list?.state === "ready" ? list.list : null;
@@ -481,6 +542,11 @@ function SeasonCard({
     ? `${ticked} of ${episodeCount} watched${year ? ` · ${year}` : ""}`
     : `Not aired yet · ${episodeCount === 0 ? "no episodes listed" : plural(episodeCount, "episode listed", "episodes listed")}`;
 
+  function closeRating() {
+    setRatingEditing(false);
+    rateButton.current?.focus();
+  }
+
   return (
     <section
       className={cn("show-season", !aired && "show-season-unaired")}
@@ -491,7 +557,14 @@ function SeasonCard({
         <div className="show-season-name">
           <h3 id={headingId} className="show-season-title">
             {expandable ? (
-              <button type="button" className="show-season-toggle" aria-expanded={expanded} aria-controls={listId} onClick={onToggle}>
+              <button
+                type="button"
+                className="show-season-toggle"
+                aria-expanded={expanded}
+                aria-controls={listId}
+                // A click with no pointer press is Enter or Space.
+                onClick={(event) => onToggle(event.detail > 0)}
+              >
                 {season.name || `Season ${seasonNumber}`}
               </button>
             ) : (
@@ -503,7 +576,14 @@ function SeasonCard({
         {aired ? (
           <div className="show-season-tools">
             {rating !== undefined && (
-              <SeasonRating season={season} rating={rating} showId={showId} onRated={onRated} />
+              <RateButton
+                ref={rateButton}
+                seasonNumber={seasonNumber}
+                rating={rating}
+                open={ratingEditing}
+                controls={rateId}
+                onClick={() => setRatingEditing((open) => !open)}
+              />
             )}
             {complete ? (
               <span className="show-all-watched">
@@ -511,8 +591,15 @@ function SeasonCard({
                 All watched
               </span>
             ) : (
-              <Button variant="outline" className="show-mark" onClick={(event) => { ignoreClick(event); if (!event.defaultPrevented) onMark(); }}>
-                <span className="show-dot" aria-hidden="true" />
+              <Button
+                variant="outline"
+                className="show-mark"
+                aria-busy={marking || undefined}
+                onClick={(event) => { ignoreClick(event); if (!event.defaultPrevented && !marking) onMark(); }}
+              >
+                {showSpinner
+                  ? <Spinner aria-hidden="true" role="presentation" aria-label={undefined} className="show-mark-spinner" />
+                  : <span className="show-dot" aria-hidden="true" />}
                 <span>Mark season <span className="sr-only">{seasonNumber}</span> watched</span>
               </Button>
             )}
@@ -520,8 +607,18 @@ function SeasonCard({
         ) : (
           <p className="show-season-note-inline">Nothing to tick yet</p>
         )}
-        {expandable && <ChevronDown aria-hidden="true" className="show-chevron" data-open={expanded || undefined} />}
+        {expandable && (
+          <ChevronDown
+            aria-hidden="true"
+            className="show-chevron"
+            data-open={expanded || undefined}
+            data-instant={turning ? undefined : ""}
+          />
+        )}
       </div>
+      {rating !== undefined && ratingEditing && (
+        <SeasonRating id={rateId} season={season} rating={rating} showId={showId} onRated={onRated} onClose={closeRating} />
+      )}
       {error && <p role="alert" className="show-error show-season-error">{error}</p>}
       {expandable && expanded && (
         <div id={listId}>
@@ -549,6 +646,8 @@ function SeasonCard({
   );
 }
 
+/** Each row keeps its shape when ticked (S-4): the name wraps in full, the "Next" tag sits on the date line (its
+ *  height reserved on every row) and "Tick up to here" stays on every aired episode (R4). */
 function EpisodeRow({ episode, ticked, next, error, onTick, onTickUpTo, ignoreClick }: {
   episode: Episode;
   ticked: boolean;
@@ -581,19 +680,19 @@ function EpisodeRow({ episode, ticked, next, error, onTick, onTickUpTo, ignoreCl
         <label htmlFor={inputId} className="show-ep-title">
           <span className="show-ep-code">{label}</span> · {episode.name}
         </label>
-        <span className="show-ep-date">
-          {episode.airDate === null
-            ? "Air date not announced"
-            : episode.aired ? formatDate(episode.airDate) : `Airs ${formatDate(episode.airDate)}`}
+        <span className="show-ep-date-line">
+          <span className="show-ep-date">
+            {episode.airDate === null
+              ? "Air date not announced"
+              : episode.aired ? formatDate(episode.airDate) : `Airs ${formatDate(episode.airDate)}`}
+          </span>
+          {next && <span className="show-tag">Next</span>}
         </span>
       </span>
-      {next && <span className="show-tag">Next</span>}
       {episode.aired && (
         <button
           type="button"
           className="show-upto"
-          // Hidden, not removed, once ticked: the row never changes shape under the pointer.
-          style={ticked ? { visibility: "hidden" } : undefined}
           onClick={(event) => { ignoreClick(event); if (!event.defaultPrevented) onTickUpTo(); }}
         >
           <span className="show-upto-verb">Tick</span> up to here<span className="sr-only">, {label}</span>
@@ -604,26 +703,51 @@ function EpisodeRow({ episode, ticked, next, error, onTick, onTickUpTo, ignoreCl
   );
 }
 
-/** "Rate season": a typed 0.0–10.0 box opening in place; pending while it saves, then the saved rating. */
-function SeasonRating({ season, rating, showId, onRated }: {
+/** "Rate season" in the season's tools: opens the rating editor in its own row under the head. */
+function RateButton({ ref, seasonNumber, rating, open, controls, onClick }: {
+  ref: Ref<HTMLButtonElement>;
+  seasonNumber: number;
+  rating: number | null;
+  open: boolean;
+  controls: string;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      ref={ref}
+      variant="outline"
+      className={cn("show-rate", rating !== null && "show-rate-set")}
+      aria-expanded={open}
+      aria-controls={open ? controls : undefined}
+      onClick={onClick}
+    >
+      {rating === null ? (
+        <span>Rate season <span className="sr-only">{seasonNumber}</span></span>
+      ) : (
+        <span>Season <span className="sr-only">{seasonNumber} rating</span> <b className="show-rate-value">{formatRating(rating)}</b></span>
+      )}
+    </Button>
+  );
+}
+
+/** The season rating editor (S-3): its own row under the season head, a visible "Season rating" label with the range
+ *  (0.0–10.0), a typed box, pending while it saves, then the saved rating. */
+function SeasonRating({ id, season, rating, showId, onRated, onClose }: {
+  id: string;
   season: Season;
   rating: number | null;
   showId: string;
   onRated: (rating: number | null) => void;
+  onClose: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => (rating === null ? "" : formatRating(rating)));
   const [error, setError] = useState<string | null>(null);
   const [pending, startSave] = useTransition();
   const showSpinner = useDelayedFlag(pending);
+  const inputId = useId();
+  const hintId = useId();
   const errorId = useId();
   const n = season.seasonNumber;
-
-  function begin() {
-    setText(rating === null ? "" : formatRating(rating));
-    setError(null);
-    setEditing(true);
-  }
 
   function save(event: FormEvent) {
     event.preventDefault();
@@ -643,55 +767,50 @@ function SeasonRating({ season, rating, showId, onRated }: {
         if (!result?.ok) return setError("Couldn't save the rating. Check your connection and try again.");
         const [whole, tenth = "0"] = value.split(".");
         onRated(value ? Number(whole) * 10 + Number(tenth) : null);
-        setEditing(false);
+        onClose();
       });
     });
   }
 
-  if (!editing) {
-    return (
-      <Button variant="outline" className={cn("show-rate", rating !== null && "show-rate-set")} onClick={begin}>
-        {rating === null ? (
-          <span>Rate season <span className="sr-only">{n}</span></span>
-        ) : (
-          <span>Season <span className="sr-only">{n} rating</span> <b className="show-rate-value">{formatRating(rating)}</b></span>
-        )}
-      </Button>
-    );
-  }
-
   return (
-    <form className="show-rate-form" onSubmit={save} noValidate>
-      <Input
-        // The box opens from a click on "Rate season", so focus goes into it.
-        autoFocus
-        aria-label={`Season ${n} rating`}
-        inputMode="decimal"
-        autoComplete="off"
-        placeholder="8.7"
-        value={text}
-        readOnly={pending}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => { if (event.key === "Escape" && !pending) setEditing(false); }}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
-        className="show-rate-input"
-      />
-      <Button type="submit" disabled={pending} aria-busy={pending || undefined}>
-        {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
-        Save
-      </Button>
-      <Button type="button" variant="outline" disabled={pending} onClick={() => setEditing(false)}>Cancel</Button>
+    <form id={id} className="show-rate-form" onSubmit={save} noValidate>
+      <div className="show-rate-labels">
+        <label htmlFor={inputId} className="show-rate-label">Season{" "}<span className="sr-only">{n}</span> rating</label>
+        <span id={hintId} className="show-rate-hint">0.0–10.0</span>
+      </div>
+      <div className="show-rate-controls">
+        <Input
+          id={inputId}
+          // The editor opens from a click on "Rate season", so focus goes into it.
+          autoFocus
+          inputMode="decimal"
+          autoComplete="off"
+          placeholder="8.7"
+          value={text}
+          readOnly={pending}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Escape" && !pending) onClose(); }}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${hintId} ${errorId}` : hintId}
+          className="show-rate-input"
+        />
+        <Button type="submit" disabled={pending} aria-busy={pending || undefined}>
+          {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
+          Save
+        </Button>
+        <Button type="button" variant="outline" disabled={pending} onClick={onClose}>Cancel</Button>
+      </div>
       {error && <p id={errorId} role="alert" className="show-error show-rate-error">{error}</p>}
     </form>
   );
 }
 
 /** Specials, apart: listed but never ticked, rated or counted (R11). */
-function Specials({ list, expanded, onToggle, onRetry }: {
+function Specials({ list, expanded, turning, onToggle, onRetry }: {
   list: Loaded | undefined;
   expanded: boolean;
-  onToggle: () => void;
+  turning: boolean;
+  onToggle: (byPointer: boolean) => void;
   onRetry: () => void;
 }) {
   const listId = useId();
@@ -699,11 +818,22 @@ function Specials({ list, expanded, onToggle, onRetry }: {
     <section className="show-apart" aria-labelledby="show-specials">
       <div className="show-apart-head">
         <h2 id="show-specials" className="show-apart-title">
-          <button type="button" className="show-season-toggle" aria-expanded={expanded} aria-controls={listId} onClick={onToggle}>
+          <button
+            type="button"
+            className="show-season-toggle"
+            aria-expanded={expanded}
+            aria-controls={listId}
+            onClick={(event) => onToggle(event.detail > 0)}
+          >
             Specials
           </button>
         </h2>
-        <ChevronDown aria-hidden="true" className="show-chevron" data-open={expanded || undefined} />
+        <ChevronDown
+          aria-hidden="true"
+          className="show-chevron"
+          data-open={expanded || undefined}
+          data-instant={turning ? undefined : ""}
+        />
       </div>
       <p className="show-apart-text">Extras outside the seasons. They don&apos;t count toward your progress.</p>
       {expanded && (

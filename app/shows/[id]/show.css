@@ -151,12 +151,12 @@
   background: var(--mt-surface-2);
 }
 
+/* The fill jumps to its new width: ticking is repeated often, so it gets no motion (craft.md's behaviour rule). */
 .show-track i {
   display: block;
   height: 100%;
   background: var(--mt-accent);
   transform-origin: left;
-  transition: transform var(--mt-state) var(--mt-ease);
 }
 
 /* "Next: S2E6 Attila": the orange tint, like the library's picks. */
@@ -294,6 +294,11 @@
   transform: rotate(180deg);
 }
 
+/* A fold from the keyboard (or "Next") turns the chevron without motion; only a pointer click animates it. */
+.show-chevron[data-instant] {
+  transition: none;
+}
+
 /* "Rate season" (dashed until rated) and "Season 8.8". */
 .show-season-tools .show-rate {
   min-width: 92px;
@@ -314,7 +319,33 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The rating editor: its own row under the season head, so the name, count and tools keep their room (S-3). */
 .show-rate-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mt-space-2);
+  padding: 0 var(--mt-space-6) var(--mt-space-4);
+}
+
+.show-rate-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--mt-space-1) var(--mt-space-2);
+  font-size: var(--mt-size-meta);
+}
+
+.show-rate-label {
+  color: var(--mt-text);
+  font-weight: 800;
+}
+
+.show-rate-hint {
+  color: var(--mt-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.show-rate-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -327,13 +358,19 @@
   font-variant-numeric: tabular-nums;
 }
 
-.show-rate-error {
-  flex-basis: 100%;
-}
-
 .show-season-tools .show-mark {
   padding-left: 10px;
   font-size: var(--mt-size-meta);
+}
+
+/* Pending: the spinner takes the empty dot's 22px place (so the label doesn't move), the label stays. */
+.show-season-tools .show-mark-spinner {
+  flex: none;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  padding: 3px;
+  color: var(--mt-text-2);
 }
 
 .show-dot {
@@ -435,12 +472,6 @@
   transition: background-color var(--mt-hover) var(--mt-ease), border-color var(--mt-hover) var(--mt-ease);
 }
 
-.show-tick:active:not(:disabled, :focus-visible) {
-  transform: scale(0.98);
-  transition-property: background-color, border-color, transform;
-  transition-duration: var(--mt-hover), var(--mt-hover), var(--mt-press);
-}
-
 /* The check in --mt-on-accent (#1c1006). */
 .show-tick:checked {
   border-color: var(--mt-accent);
@@ -468,13 +499,14 @@
   flex-direction: column;
 }
 
+/* Names wrap in full (S-4); the code never breaks. */
 .show-ep-title {
-  overflow: hidden;
   color: var(--mt-text);
   font-size: var(--mt-size-body);
   font-weight: 800;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  line-height: 1.35;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
   cursor: pointer;
   transition: color var(--mt-hover) var(--mt-ease);
 }
@@ -483,6 +515,17 @@
   color: var(--mt-text-3);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The date, and the "Next" tag beside it on the next row; every row keeps the tag's height, so a tick that moves
+   "Next" to another row moves nothing. */
+.show-ep-date-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mt-space-1) var(--mt-space-2);
+  min-height: 24px;
 }
 
 .show-ep-date {
@@ -564,7 +607,9 @@
 .show-apart-text {
   margin: calc(-1 * var(--mt-space-2)) 0 0;
   color: var(--mt-text-2);
-  font-size: var(--mt-size-meta);
+  font-size: var(--mt-size-body);
+  line-height: 1.5;
+  text-wrap: pretty;
 }
 
 .show-apart .show-eps {
@@ -740,6 +785,12 @@
     flex-basis: calc(100% - 36px);
   }
 
+  /* The chevron stays beside the name; the tools take the row under them. */
+  .show-season-tools,
+  .show-season-note-inline {
+    order: 1;
+  }
+
   .show-season-tools {
     width: 100%;
   }
@@ -748,11 +799,17 @@
     flex: 1;
   }
 
+  /* Where the half-row is too narrow for one line, the label wraps inside the 44px pill, beside its dot. */
   .show-season-tools .show-mark {
     height: auto;
     min-height: var(--mt-target);
     white-space: normal;
     line-height: 1.2;
+    text-align: left;
+  }
+
+  .show-rate-form {
+    padding: 0 var(--mt-space-4) var(--mt-space-4);
   }
 
   .show-ep {
@@ -776,13 +833,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .show-chevron,
-  .show-track i {
+  .show-chevron {
     transition: none;
   }
 
-  .show-upto:active:not(:focus-visible),
-  .show-tick:active:not(:disabled, :focus-visible) {
+  .show-upto:active:not(:focus-visible) {
     transform: none;
   }
 }

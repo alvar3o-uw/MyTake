@@ -1,10 +1,9 @@
 // The show page's way in (F5 slice 5): the library card's progress line and hint (R8, AC9), the edit panel's
 // "Open show" handle with its three double bounces (contract Motion 1), the page slide (Motion 2) and the panel's
 // Watchlist confirm (AC7).
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi, type Mock } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi, type Mock } from "vitest";
 import { updateEntryAction } from "@/app/actions/entries";
-import { HANDLE_BOUNCE } from "@/app/library/show-handle";
 import type { LibraryItem } from "@/app/library/types";
 import { ShowSlideHost } from "@/app/shows/slide";
 import { copperKite, paperMaze, renderLibrary } from "./library-fixtures";
@@ -38,7 +37,8 @@ const watchedShow: LibraryItem = {
 };
 const film: LibraryItem = { ...copperKite, progress: null, newSeason: false };
 
-type FakeAnimation = { pause: Mock; play: Mock; cancel: Mock };
+/** A running animation as the handle sees it: its timing read back from its effect, and a "finish" event. */
+type FakeAnimation = EventTarget & { pause: Mock; play: Mock; cancel: Mock; effect: { getTiming: () => EffectTiming } };
 let animations: { element: Element; keyframes: Keyframe[]; timing: KeyframeAnimationOptions; animation: FakeAnimation }[];
 
 beforeEach(() => {
@@ -46,7 +46,9 @@ beforeEach(() => {
   push.mockReset();
   animations = [];
   HTMLElement.prototype.animate = vi.fn(function (this: Element, keyframes: Keyframe[], timing: KeyframeAnimationOptions) {
-    const animation = { pause: vi.fn(), play: vi.fn(), cancel: vi.fn() };
+    const animation = Object.assign(new EventTarget(), {
+      pause: vi.fn(), play: vi.fn(), cancel: vi.fn(), effect: { getTiming: () => ({ ...timing }) as EffectTiming },
+    });
     animations.push({ element: this, keyframes, timing, animation });
     return animation as unknown as Animation;
   }) as unknown as typeof HTMLElement.prototype.animate;
@@ -103,19 +105,47 @@ test("the handle bounces three times, 2 s apart from 0.4 s, all motion over with
 
   const [bounce] = handleBounces();
   expect(handleBounces()).toHaveLength(1);
-  const { keyframes, timing } = bounce;
+  // The schedule as the running animation has it (its effect's timing), not as a constant says.
+  const timing = bounce.animation.effect.getTiming();
   const delay = Number(timing.delay);
   const duration = Number(timing.duration);
   const iterations = Number(timing.iterations);
   const starts = Array.from({ length: Math.ceil(iterations) }, (_, index) => delay + index * duration);
   expect(starts).toEqual([400, 2400, 4400]);
   // Each cycle moves only in its first 600 ms (−6px, back, −3px, back), then rests.
+  const { keyframes } = bounce;
   const lastMove = Math.max(...keyframes.filter((frame) => frame.transform !== "translateX(0px)").map((frame) => Number(frame.offset)));
   expect(lastMove * duration).toBeLessThan(600);
   expect(keyframes.map((frame) => frame.transform)).toEqual(expect.arrayContaining(["translateX(-6px)", "translateX(-3px)"]));
   expect(starts.at(-1)! + 600).toBeLessThanOrEqual(5000);
   expect(delay + iterations * duration).toBeLessThanOrEqual(5000);
-  expect(HANDLE_BOUNCE).toEqual({ delay, duration, iterations });
+});
+
+test("after the third bounce nothing replays: hover and leave don't restart it (C12)", async () => {
+  const { dialog } = await openByPointer(watchingShow);
+  const [{ animation }] = handleBounces();
+  const handle = within(dialog).getByRole("link", { name: "Open show" });
+
+  animation.dispatchEvent(new Event("finish"));
+  fireEvent.pointerEnter(handle);
+  fireEvent.pointerLeave(handle);
+  expect(animation.play).not.toHaveBeenCalled();
+});
+
+test("the bounce ends at 5 s even after a pause, and never resumes past it (C12)", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const { dialog } = await openByPointer(watchingShow);
+  const [{ animation }] = handleBounces();
+  const handle = within(dialog).getByRole("link", { name: "Open show" });
+
+  fireEvent.pointerEnter(handle); // paused mid-bounce, then the pointer stays past 5 s
+  expect(animation.pause).toHaveBeenCalledTimes(1);
+  expect(animation.cancel).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(5_000);
+  expect(animation.cancel).toHaveBeenCalledTimes(1);
+  fireEvent.pointerLeave(handle);
+  expect(animation.play).not.toHaveBeenCalled();
 });
 
 test("the bounce pauses while the pointer is on the handle or a field has focus, and stops when the panel closes", async () => {
@@ -180,16 +210,37 @@ test("a pointer click on the handle starts the page slide and the navigation at 
   expect(document.querySelector(".show-arriving")).toBeTruthy(); // the page's loading state rides in
 });
 
-test("Enter on the handle navigates without the slide", async () => {
+test("while the page's loading state rides in, the library under it is inert: nothing focusable under aria-hidden (S-2)", async () => {
+  const transition = vi.fn((change: () => void) => {
+    change();
+    return { finished: new Promise(() => {}), ready: Promise.resolve(), updateCallbackDone: Promise.resolve(), skipTransition() {} };
+  });
+  Object.assign(document, { startViewTransition: transition });
+  render(<ShowSlideHost />);
+  const { user, dialog } = await openByPointer(watchingShow);
+
+  await user.click(within(dialog).getByRole("link", { name: "Open show" }));
+  const focusable = "a[href], button, input, select, textarea, [tabindex]";
+  const hiddenFocusable = [...document.querySelectorAll(`[aria-hidden="true"]:is(${focusable}), [aria-hidden="true"] :is(${focusable})`)];
+  expect(hiddenFocusable.length).toBeGreaterThan(0); // the panel's focus guards and the page behind it
+  for (const element of hiddenFocusable) expect(element.closest("[inert]"), element.outerHTML.slice(0, 80)).toBeTruthy();
+  expect(within(dialog).getByRole("link", { name: "Open show", hidden: true }).closest("[inert]")).toBeTruthy();
+});
+
+test("Enter or Space on the handle navigates without the slide (C12)", async () => {
   const transition = vi.fn();
   Object.assign(document, { startViewTransition: transition });
-  const { dialog } = await openByPointer(watchingShow);
+  const { user, dialog } = await openByPointer(watchingShow);
   const handle = within(dialog).getByRole("link", { name: "Open show" });
 
-  const click = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 });
-  act(() => { handle.dispatchEvent(click); });
+  handle.focus();
+  await user.keyboard("{Enter}");
+  expect(push.mock.calls).toEqual([[`/shows/${watchingShow.id}`]]);
+  handle.focus();
+  await user.keyboard(" ");
+  expect(push.mock.calls).toEqual([[`/shows/${watchingShow.id}`], [`/shows/${watchingShow.id}`]]);
   expect(transition).not.toHaveBeenCalled();
-  expect(push).not.toHaveBeenCalled(); // the link itself navigates
+  expect(document.documentElement.dataset.showSlide).toBeUndefined();
 });
 
 test("the panel's Watchlist confirm: both counts, OK resubmits with the revision, a stale one asks again (AC7)", async () => {

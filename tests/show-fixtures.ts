@@ -37,7 +37,7 @@ const tick = ({ id, seasonNumber, episodeNumber }: Episode) => ({ tmdbEpisodeId:
 /** Watching, partly ticked: S1 complete (folded), S2 open with the next episode (S2E3), S3 unaired, one special. */
 export const watching: ShowView = {
   header: {
-    id: SHOW_ID, mediaType: "tv", tmdbId: 98124002, status: "watching", rating: 91,
+    id: SHOW_ID, mediaType: "tv", tmdbId: 98124002, status: "watching", rating: 91, progressRevision: 1,
     take: "Office satire that turns into a thriller.",
     title: { mediaType: "tv", id: 98124002, name: "Paper Maze", isRomaji: false, year: 2022, medium: "TV",
       posterUrl: "https://image.tmdb.org/t/p/w500/folded-street.jpg", stillUrl: null },

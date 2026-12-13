@@ -3,7 +3,7 @@
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useSyncExternalStore, type MouseEvent } from "react";
+import { useEffect, useRef, useSyncExternalStore, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -110,9 +110,19 @@ export function ShowSlideHost() {
     return () => clearTimeout(timer);
   }, [current, pathname]);
 
+  // Meanwhile the library under it (the open panel included) is inert: covered, so nothing there takes focus.
+  const arrivingRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!current) return;
+    const covered = [...document.body.children].filter((element) =>
+      element !== arrivingRef.current && !element.hasAttribute("inert"));
+    for (const element of covered) element.setAttribute("inert", "");
+    return () => { for (const element of covered) element.removeAttribute("inert"); };
+  }, [current]);
+
   if (!current) return null;
   return (
-    <div className="show-arriving" aria-hidden="true" inert>
+    <div ref={arrivingRef} className="show-arriving" aria-hidden="true" inert>
       <div className="show-arriving-bar">
         <span className="lib-brand">My<span className="lib-brand-take">Take.</span></span>
       </div>
