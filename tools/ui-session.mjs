@@ -1,5 +1,6 @@
-// Start a signed-in proxy for ui-check with MyTake running locally and the dev DATABASE_URL in .env.
+// Start a signed-in proxy for ui-check or seed a QA account with MyTake running locally and the dev DATABASE_URL in .env.
 // node --env-file=.env tools/ui-session.mjs --app http://127.0.0.1:3000 --port 3100 [--seed sample|many|none|shows]
+// node --env-file=.env tools/ui-session.mjs --app http://127.0.0.1:3000 --seed-only --credentials-out <path> [--seed sample|many|none|shows]
 // --seed many: the 12 sample entries plus 48 more (60 across films, TV and anime and every status, some Watching and
 // Watched with no rating), for paging and the filters; it loads the library until every title is stored (none
 // pending), so the first capture shows them all.
@@ -17,6 +18,7 @@ import { parseArgs } from "node:util";
 import { neon } from "@neondatabase/serverless";
 import { and, count, eq, isNull, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/neon-http";
+import { credentialsWriteFailure, writeCredentials } from "./ui-session-credentials.mjs";
 
 // More real TMDB titles for --seed many (only MyTake's own fields, as in the sample): films, TV and anime in turn.
 const moreTitles = [
@@ -82,20 +84,27 @@ function proxyHeaders(headers) {
   return forwarded;
 }
 
-let failure = "Expected --app <loopback HTTP(S) origin> --port <port> [--seed sample|many|none|shows] with DATABASE_URL set";
-try {
+let failure = "Expected --app <loopback HTTP(S) origin> (--port <port> | --seed-only --credentials-out <path>) [--seed sample|many|none|shows] with DATABASE_URL set";
+async function run() {
   const { values } = parseArgs({
     options: {
       app: { type: "string" },
       port: { type: "string" },
       seed: { type: "string", default: "sample" },
+      "seed-only": { type: "boolean" },
+      "credentials-out": { type: "string" },
     },
   });
   const app = URL.parse(values.app ?? "");
   const port = Number(values.port);
+  const credentialsOut = values["credentials-out"];
   if (!app || !["http:", "https:"].includes(app.protocol) ||
       !["127.0.0.1", "localhost", "[::1]"].includes(app.hostname) || app.href !== `${app.origin}/` ||
-      !Number.isInteger(port) || port < 1 || port > 65535 || !["sample", "many", "none", "shows"].includes(values.seed)) {
+      !["sample", "many", "none", "shows"].includes(values.seed)) {
+    throw new Error();
+  }
+  if (values["seed-only"] ? !credentialsOut || values.port !== undefined
+    : credentialsOut !== undefined || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error();
   }
 
@@ -193,6 +202,14 @@ try {
     }
   }
 
+  if (values["seed-only"]) {
+    failure = credentialsWriteFailure;
+    await writeCredentials(credentialsOut, { email, password, app: app.origin });
+    const outputPath = credentialsOut.replaceAll("\n", "\\n").replaceAll("\r", "\\r");
+    console.log(`Seeded ${values.seed} for ${email}; credentials written to ${outputPath}`);
+    return;
+  }
+
   function postAuth(path, body) {
     return fetch(new URL(`/api/auth/${path}`, app), {
       method: "POST",
@@ -280,6 +297,10 @@ try {
     process.once(signal, () => server.close());
   }
   console.log(`ui-session ready: http://127.0.0.1:${port} (${sample.length} entries)`);
+}
+
+try {
+  await run();
 } catch {
   console.error(`ui-session: ${failure}`);
   process.exitCode = 1;
