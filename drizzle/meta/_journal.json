@@ -50,6 +50,13 @@
       "when": 1797036525613,
       "tag": "0006_refresh_romaji_titles",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797125589689,
+      "tag": "0007_episode_tracking",
+      "breakpoints": true
     }
   ]
 }

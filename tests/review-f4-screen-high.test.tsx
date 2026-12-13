@@ -16,7 +16,7 @@ vi.mock("@/app/actions/entries", () => ({
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
-const stamps = { userId: "u1", createdAt: new Date(), updatedAt: new Date() };
+const stamps = { userId: "u1", progressRevision: 0, createdAt: new Date(), updatedAt: new Date() };
 
 beforeEach(() => {
   vi.unstubAllGlobals();

@@ -7,7 +7,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { POST } from "../app/api/auth/[...all]/route";
-import { addEntry, entryPage, getEntry, listLibrary } from "../lib/dal";
+import { addEntry, entryPage, getEntry, listLibrary, sweepTitles } from "../lib/dal";
 import { entries, titles } from "../lib/db/schema";
 import { parseLibraryQuery } from "../lib/library-query";
 
@@ -85,7 +85,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await pg.exec("TRUNCATE entries, titles");
+  await pg.exec("TRUNCATE entries, titles CASCADE");
   vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
   requestHeaders = new Headers({ cookie: owner.cookie });
   schedule.mockClear();
@@ -98,6 +98,77 @@ afterAll(async () => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   await pg.close();
+});
+
+test.each(["add", "missing-title fill", "refresh"] as const)("%s stores the R7 season summary on TV titles only", async (path) => {
+  const tv = { mediaType: "tv", tmdbId: 1, status: "watchlist" } as const;
+  const film = { ...tv, mediaType: "movie" } as const;
+  const current = dates(0).toISOString().slice(0, 10);
+  const future = dates(-1).toISOString().slice(0, 10);
+  const seasons = [
+    { season_number: 0, air_date: current, episode_count: 5 },
+    { season_number: 2, air_date: current, episode_count: 3 },
+    { season_number: 3, air_date: future, episode_count: 4 },
+    { season_number: 4, episode_count: 5 },
+    { season_number: 5, air_date: current, episode_count: 0 },
+    { season_number: 1, air_date: "2025-01-01", episode_count: 6 },
+  ];
+  fetchCatalog.mockImplementation(async (input) => new URL(String(input)).pathname === "/3/tv/1"
+    ? Response.json({
+      id: 1, original_name: "Fixture show", original_language: "en",
+      genres: [], origin_country: [], seasons,
+      translations: { translations: [] }, alternative_titles: { results: [] },
+    })
+    : reply(1));
+
+  if (path === "add") {
+    await db.insert(titles).values({ ...saved(1, "Old show", 0), mediaType: "tv", medium: "TV" });
+    expect(await addEntry(tv)).toMatchObject({ ok: true });
+    expect(await addEntry(film)).toMatchObject({ ok: true });
+  } else {
+    const [entry] = await db.insert(entries).values([tv, film].map((row) => ({ ...row, userId: owner.id }))).returning();
+    if (path === "missing-title fill") {
+      await getEntry(entry.id);
+      await listLibrary(view, schedule);
+    } else {
+      await db.insert(titles).values([
+        saved(1, "Old film", 31),
+        { ...saved(1, "Old show", 31), mediaType: "tv", medium: "TV" },
+      ]);
+      expect(await sweepTitles()).toMatchObject({ refreshed: 2, failed: 0 });
+    }
+  }
+
+  const calls = fetchCatalog.mock.calls.map(([input]) => new URL(String(input)));
+  expect(calls.map(({ pathname }) => pathname).sort()).toEqual(["/3/movie/1", "/3/tv/1"]);
+  expect(calls.every(({ searchParams }) => searchParams.get("append_to_response") === "translations,alternative_titles"))
+    .toBe(true);
+  expect(await db.select().from(titles).orderBy(titles.mediaType)).toMatchObject([
+    { mediaType: "movie", lastAiredSeason: null, seasonCount: null },
+    { mediaType: "tv", lastAiredSeason: 2, seasonCount: 5 },
+  ]);
+});
+
+test("TV titles are due after 7 days and films after 30, including gone copies", async () => {
+  await log([1, 2, 3, 4]);
+  await db.insert(entries).values([5, 6, 7, 8].map((tmdbId): typeof entries.$inferInsert => ({
+    userId: owner.id, mediaType: "tv", tmdbId, status: "watchlist",
+  })));
+  await db.insert(titles).values([
+    saved(1, "Due film", 30 + 1 / day),
+    saved(2, "Current film", 30),
+    { mediaType: "movie", tmdbId: 3, state: "gone", checkedAt: dates(30 + 1 / day) },
+    { mediaType: "movie", tmdbId: 4, state: "gone", checkedAt: dates(30) },
+    { ...saved(5, "Due show", 7 + 1 / day), mediaType: "tv", medium: "TV" },
+    { ...saved(6, "Current show", 7), mediaType: "tv", medium: "TV" },
+    { mediaType: "tv", tmdbId: 7, state: "gone", checkedAt: dates(7 + 1 / day) },
+    { mediaType: "tv", tmdbId: 8, state: "gone", checkedAt: dates(7) },
+  ]);
+  fetchCatalog.mockResolvedValue(new Response(null, { status: 404 }));
+
+  await sweepTitles();
+
+  expect(fetchedIds().sort((a, b) => a - b)).toEqual([1, 3, 5, 7]);
 });
 
 test("AC13 schedules a batch and its follow-up after the reply, in oldest-check order, across owners and with unused titles deleted", async () => {

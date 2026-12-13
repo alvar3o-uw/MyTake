@@ -109,6 +109,21 @@ function displayName({ mediaType, language, original }: ReturnType<typeof titleF
   return { name: "", isRomaji: false };
 }
 
+function summarizeSeasons(seasons: unknown[]) {
+  const today = new Date().toISOString().slice(0, 10);
+  let lastAiredSeason: number | null = null;
+  let seasonCount = 0;
+  for (const season of seasons) {
+    if (!isObject(season) || !positiveId(season.season_number)) continue;
+    seasonCount++;
+    const { air_date, episode_count, season_number } = season;
+    if (positiveId(episode_count) && typeof air_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(air_date)
+      && air_date <= today && season_number > (lastAiredSeason ?? 0)) lastAiredSeason = season_number;
+  }
+  if (seasonCount > 32_767 || (lastAiredSeason ?? 0) > 32_767) return {};
+  return { lastAiredSeason, seasonCount };
+}
+
 async function fetchTitle(
   mediaType: MediaType, id: number, priority: "library" | "interactive",
   signal?: AbortSignal,
@@ -125,7 +140,8 @@ async function fetchTitle(
   if (!genreIds.every(positiveId)) throw new TmdbError("unavailable");
   const countries = list(row.origin_country).map(string);
   const { name, isRomaji } = displayName(fields, row);
-  return { title: catalogTitle(fields, genreIds.includes(16), countries, name, isRomaji), posterPath: fields.posterPath };
+  const summary = mediaType === "tv" && Array.isArray(row.seasons) ? summarizeSeasons(row.seasons) : {};
+  return { title: catalogTitle(fields, genreIds.includes(16), countries, name, isRomaji), posterPath: fields.posterPath, ...summary };
 }
 
 // Include priority in the cache key so search never joins a queued library lookup.
@@ -154,8 +170,8 @@ export function getTitleDetails(mediaType: MediaType, id: number) {
 }
 
 export async function checkTitle(mediaType: MediaType, id: number, signal?: AbortSignal) {
-  const { title, posterPath } = await fetchTitle(mediaType, id, signal ? "library" : "interactive", signal);
-  return { ...title, posterPath };
+  const { title, ...copy } = await fetchTitle(mediaType, id, signal ? "library" : "interactive", signal);
+  return { ...title, ...copy };
 }
 
 export function fetchTitleForRefresh(mediaType: MediaType, id: number, signal: AbortSignal) {

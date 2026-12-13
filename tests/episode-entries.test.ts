@@ -1,0 +1,139 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { PGlite } from "@electric-sql/pglite";
+import { readMigrationFiles } from "drizzle-orm/migrator";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { drizzle, PgliteSession } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import { afterAll, beforeAll, expect, test } from "vitest";
+
+const pg = new PGlite();
+const config = { migrationsFolder: "drizzle" };
+const verified = "2026-12-11T00:00:00Z";
+
+beforeAll(async () => migrate(drizzle(pg), config));
+afterAll(async () => pg.close());
+
+async function seedEntry(client = pg) {
+  const owner = randomUUID();
+  const entry = randomUUID();
+  await client.query('INSERT INTO "user" (id, name, email) VALUES ($1, $2, $3)', [
+    owner, "Fixture", `${owner}@example.test`,
+  ]);
+  await client.query(`
+    INSERT INTO entries (id, user_id, media_type, tmdb_id, status)
+    VALUES ($1, $2, 'tv', 101, 'watching')
+  `, [entry, owner]);
+  return { entry, owner };
+}
+
+type Fixture = Awaited<ReturnType<typeof seedEntry>>;
+
+function tick({ entry, owner }: Fixture, { tmdbId = 201, season = 2, episode = 5, checked = verified }: {
+  tmdbId?: number; season?: number | null; episode?: number | null; checked?: string | null;
+} = {}) {
+  return pg.query(`
+    INSERT INTO episode_ticks (id, entry_id, user_id, tmdb_episode_id, season_number, episode_number, verified_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7)
+  `, [randomUUID(), entry, owner, tmdbId, season, episode, checked]);
+}
+
+function rateSeason({ entry, owner }: Fixture, { tmdbId = 301, season = 2, rating = 75, checked = verified }: {
+  tmdbId?: number; season?: number | null; rating?: number; checked?: string | null;
+} = {}) {
+  return pg.query(`
+    INSERT INTO season_ratings (id, entry_id, user_id, tmdb_season_id, season_number, rating, verified_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7)
+  `, [randomUUID(), entry, owner, tmdbId, season, rating, checked]);
+}
+
+test("0007 upgrades PGlite, defaults existing entry revisions to zero and makes existing TV copies due", async () => {
+  const old = new PGlite();
+  try {
+    const dialect = new PgDialect();
+    const session = new PgliteSession<Record<string, never>, Record<string, never>>(old, dialect, undefined);
+    await dialect.migrate(readMigrationFiles(config).slice(0, 7), session, config);
+    const { entry } = await seedEntry(old);
+    await old.exec(`
+      INSERT INTO titles (media_type, tmdb_id, state, medium, name, sort_name, is_romaji, refreshed_at, checked_at)
+      VALUES ('tv', 101, 'ok', 'TV', 'Show', 'show', false, timezone('UTC', now()), timezone('UTC', now())),
+             ('movie', 101, 'ok', 'Film', 'Film', 'film', false, timezone('UTC', now()), timezone('UTC', now()))
+    `);
+
+    await migrate(drizzle(old), config);
+
+    expect((await old.query("SELECT progress_revision FROM entries WHERE id = $1", [entry])).rows)
+      .toEqual([{ progress_revision: 0 }]);
+    expect((await old.query(`
+      SELECT media_type, last_aired_season, season_count, refreshed_at = checked_at AS same_stamp,
+        refreshed_at < timezone('UTC', now()) - interval '7 days' AS due,
+        refreshed_at < timezone('UTC', now()) - interval '150 days' AS expired
+      FROM titles ORDER BY media_type
+    `)).rows).toEqual([
+      { media_type: "movie", last_aired_season: null, season_count: null, same_stamp: true, due: false, expired: false },
+      { media_type: "tv", last_aired_season: null, season_count: null, same_stamp: false, due: true, expired: false },
+    ]);
+  } finally {
+    await old.close();
+  }
+});
+
+test("episode tick constraints reject invalid IDs, copies and duplicates", async () => {
+  const fixture = await seedEntry();
+  for (const invalid of [
+    { tmdbId: 0 }, { season: 0 }, { episode: 0 }, { season: null }, { episode: null },
+    { season: null, episode: null }, { checked: null },
+  ]) {
+    await expect(tick(fixture, invalid), JSON.stringify(invalid)).rejects.toMatchObject({ code: "23514" });
+  }
+  await tick(fixture);
+  await expect(tick(fixture)).rejects.toMatchObject({ code: "23505" });
+});
+
+test("season rating constraints reject out-of-range ratings, invalid IDs, copies and duplicates", async () => {
+  const fixture = await seedEntry();
+  for (const invalid of [{ rating: 101 }, { rating: -1 }, { tmdbId: 0 }, { season: 0 }, { season: null }, { checked: null }]) {
+    await expect(rateSeason(fixture, invalid), JSON.stringify(invalid)).rejects.toMatchObject({ code: "23514" });
+  }
+  await rateSeason(fixture);
+  await expect(rateSeason(fixture)).rejects.toMatchObject({ code: "23505" });
+});
+
+test.each(["entry", "account"] as const)("AC14 deleting the %s cascades to its episode ticks and season ratings", async (parent) => {
+  const fixture = await seedEntry();
+  await tick(fixture);
+  await rateSeason(fixture);
+
+  if (parent === "entry") await pg.query("DELETE FROM entries WHERE id = $1", [fixture.entry]);
+  else await pg.query('DELETE FROM "user" WHERE id = $1', [fixture.owner]);
+
+  expect((await pg.query("SELECT id FROM episode_ticks WHERE entry_id = $1", [fixture.entry])).rows).toEqual([]);
+  expect((await pg.query("SELECT id FROM season_ratings WHERE entry_id = $1", [fixture.entry])).rows).toEqual([]);
+});
+
+test("AC15 the TMDB purge removes copies and preserves user records and their IDs", async () => {
+  const purge = await readFile("scripts/purge-tmdb.sql", "utf8");
+  const fixture = await seedEntry();
+  await tick(fixture);
+  await rateSeason(fixture);
+  await pg.exec(`
+    INSERT INTO titles (media_type, tmdb_id, state, medium, name, sort_name, is_romaji, refreshed_at, checked_at,
+      last_aired_season, season_count)
+    VALUES ('tv', 101, 'ok', 'TV', 'Show', 'show', false, timezone('UTC', now()), timezone('UTC', now()), 2, 3)
+  `);
+  const read = async () => ({
+    entries: (await pg.query("SELECT * FROM entries WHERE id = $1", [fixture.entry])).rows,
+    ticks: (await pg.query("SELECT * FROM episode_ticks WHERE entry_id = $1", [fixture.entry])).rows,
+    ratings: (await pg.query("SELECT * FROM season_ratings WHERE entry_id = $1", [fixture.entry])).rows,
+  });
+  const before = await read();
+
+  await pg.exec(purge);
+
+  expect((await pg.query("SELECT * FROM titles")).rows).toEqual([]);
+  expect(await read()).toEqual({
+    entries: before.entries,
+    ticks: [{ ...before.ticks[0] as object, season_number: null, episode_number: null, verified_at: null }],
+    ratings: [{ ...before.ratings[0] as object, season_number: null, verified_at: null }],
+  });
+});

@@ -114,7 +114,8 @@ const byName = new Intl.Collator("en", { sensitivity: "base" });
 const unknownYear = Number.MAX_SAFE_INTEGER;
 const LIBRARY_DISPLAY_BUDGET_MS = 2500;
 const DAY_MS = 86_400_000;
-const TITLE_REFRESH_AGE_MS = 30 * DAY_MS;
+const FILM_REFRESH_AGE_MS = 30 * DAY_MS;
+const TV_REFRESH_AGE_MS = 7 * DAY_MS;
 const TITLE_EXPIRY_MS = 150 * DAY_MS;
 const TITLE_CLAIM_LEASE_MS = 120_000;
 const TITLE_REFRESH_BUDGET_MS = 45_000;
@@ -155,11 +156,17 @@ function compareTitles(a: { title: CatalogTitle | null }, b: { title: CatalogTit
 
 const latinFold: Record<string, string> = { ł: "l", ø: "o", æ: "ae", œ: "oe", ß: "ss", đ: "d", ı: "i", þ: "th" };
 
-function titleCopy({ name, isRomaji, year, medium, posterPath }: Awaited<ReturnType<typeof checkTitle>>) {
+function titleCopy({
+  name, isRomaji, year, medium, posterPath, lastAiredSeason, seasonCount,
+}: Awaited<ReturnType<typeof checkTitle>>) {
   const sortName = name.normalize("NFKD").replace(/\p{Mark}/gu, "").toLowerCase()
     .replace(/[łøæœßđıþ]/g, (letter) => latinFold[letter]);
   const now = new Date();
-  return { state: "ok" as const, name, sortName, isRomaji, year, medium, posterPath, refreshedAt: now, checkedAt: now };
+  return {
+    state: "ok" as const, name, sortName, isRomaji, year, medium, posterPath,
+    lastAiredSeason: lastAiredSeason ?? null, seasonCount: seasonCount ?? null,
+    refreshedAt: now, checkedAt: now,
+  };
 }
 
 async function fillMissingTitles(keys: TitleReference[], db: Pick<ReturnType<typeof getDb>, "insert"> = getDb()) {
@@ -192,6 +199,8 @@ async function fillMissingTitles(keys: TitleReference[], db: Pick<ReturnType<typ
         year: sql`excluded.year`,
         medium: sql`excluded.medium`,
         posterPath: sql`excluded.poster_path`,
+        lastAiredSeason: sql`excluded.last_aired_season`,
+        seasonCount: sql`excluded.season_count`,
         refreshedAt: sql`excluded.refreshed_at`,
         // Invalidate even a claim made in the same millisecond.
         checkedAt: sql`greatest(excluded.checked_at, ${titles.checkedAt} + interval '1 millisecond')`,
@@ -205,7 +214,10 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
   const db = getDb();
   const stamp = new Date();
   const leaseCutoff = new Date(stamp.getTime() - TITLE_CLAIM_LEASE_MS);
-  const dueCutoff = new Date(stamp.getTime() - TITLE_REFRESH_AGE_MS);
+  const filmCutoff = new Date(stamp.getTime() - FILM_REFRESH_AGE_MS);
+  const tvCutoff = new Date(stamp.getTime() - TV_REFRESH_AGE_MS);
+  const dueCutoff = sql`CASE WHEN t.media_type = 'tv' THEN ${sql.param(tvCutoff, titles.refreshedAt)}::timestamp
+    ELSE ${sql.param(filmCutoff, titles.refreshedAt)}::timestamp END`;
   const ownerPending = userId === undefined ? sql`false` : sql`t.state = 'pending' AND EXISTS (
     SELECT 1 FROM entries e WHERE e.user_id = ${userId}
       AND (e.media_type, e.tmdb_id) = (t.media_type, t.tmdb_id)
@@ -220,8 +232,8 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
       FROM titles t
       WHERE (t.checked_at IS NULL OR t.checked_at < ${sql.param(leaseCutoff, titles.checkedAt)})
         AND (t.state = 'pending'
-          OR (t.state = 'ok' AND t.refreshed_at < ${sql.param(dueCutoff, titles.refreshedAt)})
-          OR (t.state = 'gone' AND t.checked_at < ${sql.param(dueCutoff, titles.checkedAt)}))
+          OR (t.state = 'ok' AND t.refreshed_at < ${dueCutoff})
+          OR (t.state = 'gone' AND t.checked_at < ${dueCutoff}))
       ORDER BY owner_pending DESC, t.checked_at ASC NULLS FIRST, t.media_type, t.tmdb_id
       LIMIT 8
       FOR UPDATE OF t SKIP LOCKED
@@ -248,8 +260,8 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
     }
     let copy;
     try {
-      const { title, posterPath } = await fetchTitleForRefresh(mediaType, tmdbId, signal);
-      copy = { ...titleCopy({ ...title, posterPath }), checkedAt: stamp };
+      const { title, ...details } = await fetchTitleForRefresh(mediaType, tmdbId, signal);
+      copy = { ...titleCopy({ ...title, ...details }), checkedAt: stamp };
     } catch (error) {
       if (!(error instanceof TmdbError)) throw error;
       if (error.code === "unavailable") {
@@ -258,7 +270,7 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
       }
       copy = {
         state: "gone" as const, name: null, sortName: null, isRomaji: null,
-        year: null, medium: null, posterPath: null, refreshedAt: null,
+        year: null, medium: null, posterPath: null, lastAiredSeason: null, seasonCount: null, refreshedAt: null,
       };
     }
     const [written] = await inTransaction(db, async (tx) => tx.update(titles).set(copy).where(and(

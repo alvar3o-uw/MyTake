@@ -35,7 +35,7 @@ beforeAll(async () => {
   relay = await neonRelay(pg);
 });
 beforeEach(async () => {
-  await pg.exec("TRUNCATE entries, titles");
+  await pg.exec("TRUNCATE entries, titles CASCADE");
   pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 250 });
   pool.on("error", () => {});
   getDb.mockReturnValue(neonDrizzle(pool));
