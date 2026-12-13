@@ -2,6 +2,7 @@ import "./helpers/no-smtp";
 import { createSignedInAccount } from "./helpers/session";
 import { randomBytes, randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
+import { getCache } from "@vercel/functions";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -147,6 +148,62 @@ const seasonTwo = { seasonNumber: 2, tmdbSeasonId: 502 };
 const aired = [[1, 1], [1, 3], [2, 1], [2, 2]];
 const invalid = { ok: false, error: "invalid-input" };
 const unavailable = { ok: false, error: "title-unavailable" };
+
+const summaryKey = `mytake-show-seasons:${show.tmdbId}`;
+
+async function addWithEvictedSummary() {
+  const { id } = await add();
+  await getCache().delete(summaryKey);
+  fetchCatalog.mockClear();
+  return id;
+}
+
+function catalogRequests() {
+  return fetchCatalog.mock.calls.map(([input]) => {
+    const url = new URL(String(input));
+    return [url.pathname, url.searchParams.get("append_to_response")];
+  });
+}
+
+test.each([
+  { action: "tickEpisodeAction", fields: first, saved: aired.slice(0, 1), requests: [["/3/tv/101/season/1", null]] },
+  { action: "markSeasonWatchedAction", fields: seasonTwo, saved: aired.slice(2), requests: [["/3/tv/101/season/2", null]] },
+  { action: "tickUpToHereAction", fields: last, saved: aired, requests: [["/3/tv/101", "season/1,season/2"]] },
+] as const)("$action saves aired ticks with an empty membership cache", async ({ action, fields, saved, requests }) => {
+  const id = await addWithEvictedSummary();
+
+  expect.soft(await actions[action](form({ id, ...fields })))
+    .toMatchObject({ ok: true, entry: { progressRevision: 1 } });
+  expect.soft(await tickNumbers(id)).toEqual(saved);
+  expect.soft(catalogRequests()).toEqual([["/3/tv/101", null], ...requests]);
+  expect.soft(await getCache().get(summaryKey)).toContainEqual({ id: 501, seasonNumber: 1, episodeCount: 3 });
+});
+
+test("rateSeasonAction saves a rating with an empty membership cache", async () => {
+  const id = await addWithEvictedSummary();
+
+  expect.soft(await actions.rateSeasonAction(form({ id, ...seasonTwo, rating: "7.5" })))
+    .toMatchObject({ ok: true, entry: { progressRevision: 1 } });
+  expect.soft(await ratings(id)).toMatchObject([{ tmdbSeasonId: 502, seasonNumber: 2, rating: 75 }]);
+  expect.soft(catalogRequests()).toEqual([["/3/tv/101", null], ["/3/tv/101/season/2", null]]);
+});
+
+test("S2 an empty membership cache refuses bulk ticks for a missing season before requesting episodes", async () => {
+  const id = await addWithEvictedSummary();
+
+  expect.soft(await dal.tickUpToHere({ id, ...last, seasonNumber: 40 })).toEqual(invalid);
+  expect.soft(await ticks(id)).toEqual([]);
+  expect.soft(catalogRequests()).toEqual([["/3/tv/101", null]]);
+});
+
+test("a progress write reports title-unavailable when TMDB cannot refill membership", async () => {
+  const id = await addWithEvictedSummary();
+  fetchCatalog.mockResolvedValue(new Response(null, { status: 503 }));
+
+  expect.soft(await actions.tickEpisodeAction(form({ id, ...first }))).toEqual(unavailable);
+  expect.soft(await ticks(id)).toEqual([]);
+  expect.soft(catalogRequests()).toEqual([["/3/tv/101", null]]);
+});
 
 test("AC2 single tick and untick preserve the other aired ticks in season and episode order", async () => {
   const { id } = await add();

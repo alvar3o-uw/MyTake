@@ -16,8 +16,8 @@ import { countAccountOperation } from "./rate-limit";
 import { readSession } from "./session";
 import { correctShowCopies } from "./show-copies";
 import {
-  checkTitle, fetchTitleForRefresh, getSeasonEpisodes, getShowCatalog, getShowEpisodeLists, getTitleDetails,
-  posterUrl, readShowSeasonSummary, refreshShowEpisodeLists, searchTitles, TmdbError, type CatalogTitle,
+  checkTitle, fetchTitleForRefresh, getSeasonEpisodes, getShowCatalog, getShowEpisodeLists, getShowSeasonSummary,
+  getTitleDetails, posterUrl, refreshShowEpisodeLists, searchTitles, TmdbError, type CatalogTitle,
   type SeasonEpisodes, type ShowSeason,
 } from "./tmdb";
 
@@ -579,14 +579,20 @@ export async function getShowSeason(id: string, seasonNumber: number): Promise<S
   const match = ownedShow(userId, id);
   const [candidate] = await db.select().from(entries).where(match);
   if (!candidate) return null;
-  const summary = await availableFromTmdb(readShowSeasonSummary(candidate.tmdbId));
-  if (!summary?.some((season) => season.seasonNumber === seasonNumber)) return null;
-  const catalogue = await availableFromTmdb(getShowCatalog(candidate.tmdbId, false));
-  const list = catalogue?.lists.find((season) => season.seasonNumber === seasonNumber);
+  const { tmdbId } = candidate;
+  const summary = await availableFromTmdb(getShowSeasonSummary(tmdbId));
+  let list: SeasonEpisodes | null | undefined;
+  if (summary) {
+    const season = summary.seasons.find((season) => season.seasonNumber === seasonNumber);
+    if (!season) return null;
+    list = await availableFromTmdb(summary.fresh
+      ? getSeasonEpisodes(tmdbId, season)
+      : getShowCatalog(tmdbId, false).then(({ lists }) => lists.find((season) => season.seasonNumber === seasonNumber)));
+  }
 
   return inTransaction(db, async (tx) => {
     const [entry] = await tx.select().from(entries).where(match).for("update");
-    if (!entry || entry.tmdbId !== candidate.tmdbId) return null;
+    if (!entry || entry.tmdbId !== tmdbId) return null;
     const revision = { seasonNumber, progressRevision: entry.progressRevision };
     if (!list) return { ...revision, episodes: [], unavailable: true };
     await correctShowCopies(tx, match, [list]);
@@ -888,10 +894,11 @@ type ProgressChange =
 
 async function resolveProgressChange(tmdbId: number, { operation, input }: ShowProgressInput): Promise<ProgressChange | null> {
   const { seasonNumber } = input;
-  const summary = (await readShowSeasonSummary(tmdbId))?.find((season) => season.seasonNumber === seasonNumber);
+  const membership = await getShowSeasonSummary(tmdbId);
+  const summary = membership.seasons.find((season) => season.seasonNumber === seasonNumber);
   if (!summary || ("tmdbSeasonId" in input && summary.id !== input.tmdbSeasonId)) return null;
   const seasons = operation === "tick-up-to"
-    ? await getShowEpisodeLists(tmdbId, seasonNumber)
+    ? await getShowEpisodeLists(tmdbId, seasonNumber, membership.fresh)
     : [await getSeasonEpisodes(tmdbId, summary)];
   const season = seasons.find((season) => season.seasonNumber === seasonNumber);
   if (!season) return null;

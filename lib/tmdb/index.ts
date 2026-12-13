@@ -251,12 +251,9 @@ function rememberShowSeasons(tmdbId: number, seasons: ShowSeason[], fetchedAt: D
   return getCache().set(showSummaryKey(tmdbId), membership, { ttl, tags: [tmdbCacheTag] });
 }
 
-export async function readShowSeasonSummary(tmdbId: number) {
-  requireTmdbAccess();
-  return await getCache().get(showSummaryKey(tmdbId)) as SeasonMembership[] | null;
-}
+type ShowSeasonSummary = { seasons: ShowSeason[]; fetchedAt: Date };
 
-async function getShowSeasons(tmdbId: number, signal: AbortSignal) {
+async function getShowSeasons(tmdbId: number, signal: AbortSignal): Promise<ShowSeasonSummary> {
   tmdbInteger(tmdbId);
   const fetchedAt = new Date();
   const row = object(await requestTmdb({ path: `/3/tv/${tmdbId}`, params: {} }, "library", signal));
@@ -300,6 +297,16 @@ export type SeasonEpisodes = ReturnType<typeof compactSeason>;
 const EPISODE_LIST_BUDGET_MS = 10_000;
 const TMDB_APPEND_LIMIT = 20;
 
+export async function getShowSeasonSummary(tmdbId: number) {
+  requireTmdbAccess();
+  const cached = await getCache().get(showSummaryKey(tmdbId)) as SeasonMembership[] | null;
+  if (cached) return { seasons: cached, fresh: undefined };
+
+  const fresh = await getShowSeasons(tmdbId, AbortSignal.timeout(EPISODE_LIST_BUDGET_MS));
+  await rememberShowSeasons(tmdbId, fresh.seasons, fresh.fetchedAt);
+  return { seasons: fresh.seasons, fresh };
+}
+
 export async function getSeasonEpisodes(tmdbId: number, summary: SeasonMembership) {
   const fetchedAt = new Date();
   const season = await requestTmdb({
@@ -325,12 +332,12 @@ async function fetchSeasonBatch(tmdbId: number, seasons: ShowSeason[], signal: A
   });
 }
 
-async function fetchShowCatalog(tmdbId: number, throughSeason: number, partial = false) {
+async function fetchShowCatalog(tmdbId: number, throughSeason: number, partial = false, summary?: ShowSeasonSummary) {
   const deadline = performance.now() + EPISODE_LIST_BUDGET_MS;
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(EPISODE_LIST_BUDGET_MS)]);
   try {
-    const { seasons, fetchedAt } = await getShowSeasons(tmdbId, signal);
+    const { seasons, fetchedAt } = summary ?? await getShowSeasons(tmdbId, signal);
     const requested = seasons.filter(({ seasonNumber }) => seasonNumber >= (partial ? 0 : 1)
       && seasonNumber <= throughSeason);
     const batches = [];
@@ -349,8 +356,8 @@ async function fetchShowCatalog(tmdbId: number, throughSeason: number, partial =
   }
 }
 
-export async function getShowEpisodeLists(tmdbId: number, throughSeason = Infinity) {
-  return (await fetchShowCatalog(tmdbId, throughSeason)).lists;
+export async function getShowEpisodeLists(tmdbId: number, throughSeason = Infinity, summary?: ShowSeasonSummary) {
+  return (await fetchShowCatalog(tmdbId, throughSeason, false, summary)).lists;
 }
 
 async function cachedShowCatalog(tmdbId: number) {

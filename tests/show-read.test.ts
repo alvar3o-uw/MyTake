@@ -534,11 +534,35 @@ test.each(["pending", "expired"] as const)("C10 opening a show refills a %s titl
   });
 });
 
-test("S2 cold and warm season reads refuse a season missing from the owned show before TMDB", async () => {
+test("getShowSeason opens the requested season with an empty membership cache", async () => {
+  const id = await entry({ progressRevision: 7 });
+  await tick(id, 21, 2, 1);
+  catalog([season(1, [episode(11, 1, 1)]), season(2, [episode(21, 2, 1)])]);
+
+  expect.soft(await dal.getShowSeason(id, 2)).toMatchObject({
+    seasonNumber: 2, progressRevision: 7, unavailable: false, episodes: [{ id: 21, ticked: true }],
+  });
+  expect.soft(fetchTmdb.mock.calls.map(([input]) => new URL(String(input)).pathname))
+    .toEqual(["/3/tv/603", "/3/tv/603/season/2"]);
+  expect.soft(await getCache().get(summaryKey)).toContainEqual({ id: 702, seasonNumber: 2, episodeCount: 1 });
+});
+
+test("getShowSeason reports unavailable when TMDB cannot refill membership", async () => {
+  const id = await entry({ progressRevision: 7 });
+
+  expect.soft(await dal.getShowSeason(id, 2)).toEqual({
+    seasonNumber: 2, progressRevision: 7, unavailable: true, episodes: [],
+  });
+  expect.soft(fetchTmdb.mock.calls.map(([input]) => String(input)))
+    .toEqual(["https://api.themoviedb.org/3/tv/603?"]);
+});
+
+test("S2 cold and warm season reads refuse a season missing from the owned show before requesting episodes", async () => {
   const id = await entry();
   catalog([season(1, [episode(11, 1, 1)]), season(3, [episode(31, 3, 1)])]);
   expect.soft(await dal.getShowSeason(id, 2)).toBeNull();
-  expect.soft(fetchTmdb).not.toHaveBeenCalled();
+  expect.soft(fetchTmdb.mock.calls.map(([input]) => String(input)))
+    .toEqual(["https://api.themoviedb.org/3/tv/603?"]);
   await dal.getShow(id);
   fetchTmdb.mockClear();
   expect.soft(await dal.getShowSeason(id, 2)).toBeNull();
