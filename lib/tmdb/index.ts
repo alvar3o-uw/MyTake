@@ -225,7 +225,7 @@ async function getShowSeasons(tmdbId: number, signal: AbortSignal) {
   return { seasons: showSeasons(row.seasons), fetchedAt };
 }
 
-function compactSeason(value: unknown, seasonNumber: number, fetchedAt: Date) {
+function compactSeason(value: unknown, seasonNumber: number, fetchedAt: Date, summaryId?: number) {
   const season = object(value);
   if (season.season_number !== seasonNumber) throw new TmdbError("unavailable");
   const episodes = list(season.episodes).map((value) => {
@@ -240,7 +240,7 @@ function compactSeason(value: unknown, seasonNumber: number, fetchedAt: Date) {
     };
   });
   return {
-    id: tmdbInteger(season.id),
+    id: summaryId ?? tmdbInteger(season.id),
     seasonNumber,
     fetchedAt,
     episodes: episodes.sort((a, b) => a.episodeNumber - b.episodeNumber),
@@ -275,11 +275,7 @@ async function fetchSeasonBatch(tmdbId: number, seasons: ShowSeason[], signal: A
     path: `/3/tv/${tmdbId}`, params: { append_to_response: keys.join(",") },
   }, "library", signal));
   if (body.id !== tmdbId) throw new TmdbError("unavailable");
-  return seasons.map(({ id, seasonNumber }, index) => {
-    const season = compactSeason(body[keys[index]], seasonNumber, fetchedAt);
-    if (season.id !== id) throw new TmdbError("unavailable");
-    return season;
-  });
+  return seasons.map(({ id, seasonNumber }, index) => compactSeason(body[keys[index]], seasonNumber, fetchedAt, id));
 }
 
 async function fetchShowCatalog(tmdbId: number, throughSeason: number) {

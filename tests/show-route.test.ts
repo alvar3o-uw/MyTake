@@ -65,10 +65,10 @@ test("AC1 next start returns raw 404 for denied shows, a sign-in redirect, and 2
           throw new Error("Unexpected outbound fetch");
         }
         const summary = { id: 401, season_number: 1, name: "Season 1", air_date: "2001-01-01", episode_count: 1 };
-        const season = { ...summary, episodes: [
+        const season = { season_number: summary.season_number, episodes: [
           { id: 501, season_number: 1, episode_number: 1, name: "Pilot", air_date: summary.air_date },
         ] };
-        if (url.pathname.endsWith("/season/1")) return Response.json(season);
+        if (url.pathname.endsWith("/season/1")) return Response.json({ ...summary, ...season });
         return Response.json({ id: 301, seasons: [summary], "season/1": season });
       };
     `;

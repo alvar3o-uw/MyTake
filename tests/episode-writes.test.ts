@@ -71,7 +71,7 @@ function tmdbReply(input: Parameters<typeof fetch>[0]) {
   const appended = url.searchParams.get("append_to_response")?.split(",") ?? [];
   const details = Object.fromEntries(seasonList
     .filter(({ season_number }) => appended.includes(`season/${season_number}`))
-    .map((data) => [`season/${data.season_number}`, data]));
+    .map(({ season_number, episodes }) => [`season/${season_number}`, { season_number, episodes }]));
   return Response.json({
     id, original_name: "Paper Maze", original_language: "ja", first_air_date: past,
     genres: [{ id: 16 }], origin_country: ["JP"], translations: { translations: [] },
@@ -219,6 +219,15 @@ test("AC5 mark season and tick up to here take only aired regular episodes and a
   expect(await dal.tickUpToHere({ id, seasonNumber: 1, tmdbEpisodeId: 1101 })).toEqual(invalid);
   expect(await dal.markSeasonWatched({ id, seasonNumber: 0, tmdbSeasonId: 500 })).toEqual(invalid);
   expect(await tickNumbers(id)).toEqual(aired.slice(0, 3));
+});
+
+test("R9 marking a partially ticked show Watched fills every aired tick from id-less appended seasons", async () => {
+  const { id } = await add();
+  expect(await dal.tickEpisode({ id, ...first })).toMatchObject({ ok: true });
+
+  expect(await actions.updateEntryAction(form({ id, status: "watched" })))
+    .toMatchObject({ ok: true, entry: { status: "watched", progressRevision: 2 } });
+  expect((await ticks(id)).map(({ tmdbEpisodeId }) => tmdbEpisodeId)).toEqual([1100, 1102, 1200, 1201]);
 });
 
 test("AC6 add and edit as Watched fill aired ticks, and an already Watched edit does no TMDB work", async () => {

@@ -49,9 +49,10 @@ function catalog(seasons: ReturnType<typeof season>[], failedSeason?: number) {
       genres: [{ id: 16 }], origin_country: ["JP"], poster_path: "/signal.jpg",
       translations: { translations: [] }, alternative_titles: { results: [] },
       seasons: seasons.map((list) => ({ ...list, episodes: undefined })),
-      ...Object.fromEntries(seasons.flatMap((list) => {
-        const key = `season/${list.season_number}`;
-        return appended.includes(key) && list.season_number !== failedSeason ? [[key, list]] : [];
+      ...Object.fromEntries(seasons.flatMap(({ season_number, episodes, air_date, name }) => {
+        const key = `season/${season_number}`;
+        return appended.includes(key) && season_number !== failedSeason
+          ? [[key, { season_number, episodes, air_date, name }]] : [];
       })),
     });
   });
@@ -132,6 +133,17 @@ test("AC1 owner-scoped show and season reads reject foreign, movie and unknown e
   viewer = other;
   catalog([season(1, [episode(11, 1, 1)])]);
   expect(await dal.getShow(foreign)).toMatchObject({ header: { id: foreign, title: { name: "Signal" } } });
+});
+
+test("getShow opens episodes from an id-less appended season with its summary ID", async () => {
+  const id = await entry();
+  catalog([season(1, [episode(11, 1, 1)], past, 702)]);
+
+  expect(await dal.getShow(id)).toMatchObject({
+    unavailable: false,
+    seasons: [{ id: 702, seasonNumber: 1 }],
+    openSeason: { seasonNumber: 1, episodes: [{ id: 11, name: "Episode 11", aired: true }], unavailable: false },
+  });
 });
 
 test("AC1 header, current season, exact aired count and on-demand episodes with tick state", async () => {
@@ -261,6 +273,23 @@ test("AC12/AC15 outage shows fresh copied numbers and hides expired or purged co
   });
   outage();
   expect(await dal.getShow(id)).toMatchObject({ unavailable: true, progress: "S2E2", tickedCount: 3 });
+});
+
+test("title sweep corrects stored episode and rating copies from id-less appended seasons", async () => {
+  const id = await entry();
+  const old = daysAgo(31);
+  await tick(id, 210, 2, 1, old);
+  await rate(id, 702, 2, old);
+  await db.update(titles).set({ refreshedAt: daysAgo(8), checkedAt: daysAgo(8) });
+  catalog([season(1, [episode(210, 1, 13)], past, 702)]);
+
+  await dal.sweepTitles();
+  expect.soft(await db.select().from(episodeTicks)).toMatchObject([
+    { entryId: id, tmdbEpisodeId: 210, seasonNumber: 1, episodeNumber: 13 },
+  ]);
+  expect.soft(await db.select().from(seasonRatings)).toMatchObject([
+    { entryId: id, tmdbSeasonId: 702, seasonNumber: 1, rating: 75 },
+  ]);
 });
 
 test("AC15 title sweep renews old copies for both owners using at most two TMDB calls", async () => {
