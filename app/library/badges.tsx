@@ -13,6 +13,17 @@ export const statuses: { value: Status; label: string }[] = [
   { value: "watched", label: "Watched" },
 ];
 
+export const RATING_ERROR = "Use 0.0 to 10.0 with one decimal";
+const RATING_TEXT = /^(?:\d+(?:\.\d)?)?$/; // the server's own rule (lib/entry-input.ts)
+
+/** A typed rating's problem, if any: blank (no rating) or 0.0 to 10.0 with at most one decimal. */
+export function ratingProblem(text: string) {
+  const value = text.trim();
+  if (!RATING_TEXT.test(value)) return RATING_ERROR;
+  const [whole, tenth = "0"] = value.split(".");
+  return value && Number(whole) * 10 + Number(tenth) > 100 ? RATING_ERROR : undefined;
+}
+
 /** 75 → "7.5", 80 → "8.0": ratings are whole tenths, always shown with one decimal. */
 export function formatRating(tenths: number) {
   return `${Math.floor(tenths / 10)}.${tenths % 10}`;
@@ -89,14 +100,21 @@ export function QuoteMark({ className }: { className?: string }) {
   );
 }
 
-/** An entry's words beside its poster: title, year · medium, status chip, score ring and the take bubble. */
-export function EntryBody({ item }: { item: Pick<LibraryItem, "status" | "rating" | "take" | "title"> }) {
+/** An entry's words beside its poster: title, year · medium, a show's progress or "New season" hint, status chip,
+ *  score ring and the take bubble. */
+export function EntryBody({ item }: {
+  item: Pick<LibraryItem, "status" | "rating" | "take" | "title" | "progress" | "newSeason">;
+}) {
   const { title } = item;
   return (
     <span className="lib-body">
       <span className="lib-title">{title?.name ?? UNAVAILABLE}</span>
       <span className="lib-details">
         {title && <span className="lib-meta">{titleMeta(title)}</span>}
+        {item.status === "watching" && item.progress && (
+          <span className="lib-progress">Watched up to {item.progress}</span>
+        )}
+        {item.status === "watched" && item.newSeason && <span className="lib-new-season">New season</span>}
         <span className="lib-badges">
           <StatusChip status={item.status} />
           <ScoreRing rating={item.rating} />

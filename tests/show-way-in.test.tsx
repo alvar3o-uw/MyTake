@@ -1,0 +1,233 @@
+// The show page's way in (F5 slice 5): the library card's progress line and hint (R8, AC9), the edit panel's
+// "Open show" handle with its three double bounces (contract Motion 1), the page slide (Motion 2) and the panel's
+// Watchlist confirm (AC7).
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi, type Mock } from "vitest";
+import { updateEntryAction } from "@/app/actions/entries";
+import { HANDLE_BOUNCE } from "@/app/library/show-handle";
+import type { LibraryItem } from "@/app/library/types";
+import { ShowSlideHost } from "@/app/shows/slide";
+import { copperKite, paperMaze, renderLibrary } from "./library-fixtures";
+
+vi.mock("@/app/actions/entries", () => ({
+  addEntryAction: vi.fn(), updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
+}));
+vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
+const push = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }),
+  usePathname: () => "/library",
+}));
+// A plain anchor that shows the prefetch setting it was given.
+vi.mock("next/link", () => ({
+  default: ({ href, prefetch, children, ...props }: { href: string; prefetch?: boolean | null; children: React.ReactNode }) => (
+    <a href={href} data-prefetch={String(prefetch)} {...props}>{children}</a>
+  ),
+}));
+
+const update = vi.mocked(updateEntryAction);
+
+const watchingShow: LibraryItem = { ...paperMaze, progress: "S2E5", newSeason: false };
+const longShow: LibraryItem = {
+  ...paperMaze, id: "0b6c9a52-6f0e-4d7c-9a51-5d0f2f4f0a05", tmdbId: 98124005, progress: "Ep 1071", newSeason: false,
+  title: { ...paperMaze.title!, id: 98124005, name: "Long Voyage", medium: "Anime" },
+};
+const watchedShow: LibraryItem = {
+  ...paperMaze, id: "0b6c9a52-6f0e-4d7c-9a51-5d0f2f4f0a06", tmdbId: 98124006, status: "watched", rating: 85,
+  progress: null, newSeason: true, title: { ...paperMaze.title!, id: 98124006, name: "Quiet Lake" },
+};
+const film: LibraryItem = { ...copperKite, progress: null, newSeason: false };
+
+type FakeAnimation = { pause: Mock; play: Mock; cancel: Mock };
+let animations: { element: Element; keyframes: Keyframe[]; timing: KeyframeAnimationOptions; animation: FakeAnimation }[];
+
+beforeEach(() => {
+  update.mockReset();
+  push.mockReset();
+  animations = [];
+  HTMLElement.prototype.animate = vi.fn(function (this: Element, keyframes: Keyframe[], timing: KeyframeAnimationOptions) {
+    const animation = { pause: vi.fn(), play: vi.fn(), cancel: vi.fn() };
+    animations.push({ element: this, keyframes, timing, animation });
+    return animation as unknown as Animation;
+  }) as unknown as typeof HTMLElement.prototype.animate;
+});
+
+afterEach(() => {
+  delete (HTMLElement.prototype as { animate?: unknown }).animate;
+  delete (document as { startViewTransition?: unknown }).startViewTransition;
+  delete document.documentElement.dataset.showSlide;
+});
+
+const card = (name: string) => screen.getByRole("link", { name: new RegExp(`^${name}`), hidden: true });
+const handleBounces = () => animations.filter(({ element }) => element.matches(".lib-handle"));
+
+async function openByPointer(item: LibraryItem, others: LibraryItem[] = []) {
+  const user = await renderLibrary([item, ...others]);
+  await user.click(card(item.title!.name));
+  const dialog = await screen.findByRole("dialog", { name: item.title!.name });
+  return { user, dialog };
+}
+
+test("cards: Watched up to S2E5, Ep 1071 for a one-season show, New season on a Watched show (R8, AC9)", async () => {
+  await renderLibrary([watchingShow, longShow, watchedShow, film]);
+
+  expect(within(card("Paper Maze")).getByText("Watched up to S2E5")).toBeTruthy();
+  expect(within(card("Long Voyage")).getByText("Watched up to Ep 1071")).toBeTruthy();
+  expect(within(card("Quiet Lake")).getByText("New season")).toBeTruthy();
+  expect(within(card("Quiet Lake")).queryByText(/Watched up to/)).toBeNull();
+  expect(within(card("Copper Kite")).queryByText(/Watched up to|New season/)).toBeNull();
+});
+
+test("a Watching card with no ticks shows nothing extra", async () => {
+  await renderLibrary([{ ...watchingShow, progress: null }]);
+
+  expect(within(card("Paper Maze")).queryByText(/Watched up to|New season/)).toBeNull();
+});
+
+test("the edit panel of a show has the Open show handle, a link with prefetch off; films and adds don't", async () => {
+  const { dialog } = await openByPointer(watchingShow, [film]);
+
+  const handle = within(dialog).getByRole("link", { name: "Open show" });
+  expect(handle.getAttribute("href")).toBe(`/shows/${watchingShow.id}`);
+  expect(handle.getAttribute("data-prefetch")).toBe("false");
+});
+
+test("no handle on a film's panel", async () => {
+  const { dialog } = await openByPointer(film);
+
+  expect(within(dialog).queryByRole("link", { name: "Open show" })).toBeNull();
+});
+
+test("the handle bounces three times, 2 s apart from 0.4 s, all motion over within 5 s (Motion 1, WCAG 2.2.2)", async () => {
+  await openByPointer(watchingShow);
+
+  const [bounce] = handleBounces();
+  expect(handleBounces()).toHaveLength(1);
+  const { keyframes, timing } = bounce;
+  const delay = Number(timing.delay);
+  const duration = Number(timing.duration);
+  const iterations = Number(timing.iterations);
+  const starts = Array.from({ length: Math.ceil(iterations) }, (_, index) => delay + index * duration);
+  expect(starts).toEqual([400, 2400, 4400]);
+  // Each cycle moves only in its first 600 ms (−6px, back, −3px, back), then rests.
+  const lastMove = Math.max(...keyframes.filter((frame) => frame.transform !== "translateX(0px)").map((frame) => Number(frame.offset)));
+  expect(lastMove * duration).toBeLessThan(600);
+  expect(keyframes.map((frame) => frame.transform)).toEqual(expect.arrayContaining(["translateX(-6px)", "translateX(-3px)"]));
+  expect(starts.at(-1)! + 600).toBeLessThanOrEqual(5000);
+  expect(delay + iterations * duration).toBeLessThanOrEqual(5000);
+  expect(HANDLE_BOUNCE).toEqual({ delay, duration, iterations });
+});
+
+test("the bounce pauses while the pointer is on the handle or a field has focus, and stops when the panel closes", async () => {
+  const { user, dialog } = await openByPointer(watchingShow);
+  const [{ animation }] = handleBounces();
+  const handle = within(dialog).getByRole("link", { name: "Open show" });
+
+  fireEvent.pointerEnter(handle);
+  expect(animation.pause).toHaveBeenCalledTimes(1);
+  fireEvent.pointerLeave(handle);
+  expect(animation.play).toHaveBeenCalledTimes(1);
+
+  await user.click(within(dialog).getByRole("textbox", { name: "Rating" }));
+  expect(animation.pause).toHaveBeenCalledTimes(2);
+  fireEvent.pointerEnter(handle);
+  fireEvent.pointerLeave(handle);
+  expect(animation.play).toHaveBeenCalledTimes(1); // the field still has focus
+  await user.click(within(dialog).getByRole("button", { name: "Watching" }));
+  expect(animation.play).toHaveBeenCalledTimes(2);
+
+  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(animation.cancel).toHaveBeenCalled());
+});
+
+test("no bounce when the panel opened from the keyboard", async () => {
+  const user = await renderLibrary([watchingShow]);
+  card("Paper Maze").focus();
+  await user.keyboard("{Enter}");
+  await screen.findByRole("dialog", { name: "Paper Maze" });
+  expect(handleBounces()).toHaveLength(0);
+});
+
+test("no bounce when the panel opened by the URL", async () => {
+  window.history.replaceState(null, "", `/library?entry=${watchingShow.id}`);
+  await renderLibrary([watchingShow]);
+  await screen.findByRole("dialog", { name: "Paper Maze" });
+  expect(handleBounces()).toHaveLength(0);
+});
+
+test("no bounce under reduced motion", async () => {
+  const matchMedia = window.matchMedia;
+  window.matchMedia = (query: string) => ({ ...matchMedia(query), matches: query.includes("reduce") || query.includes("min-width") });
+  await openByPointer(watchingShow);
+  expect(handleBounces()).toHaveLength(0);
+  window.matchMedia = matchMedia;
+});
+
+test("a pointer click on the handle starts the page slide and the navigation at once (Motion 2)", async () => {
+  const transition = vi.fn((change: () => void) => {
+    change();
+    return { finished: new Promise(() => {}), ready: Promise.resolve(), updateCallbackDone: Promise.resolve(), skipTransition() {} };
+  });
+  Object.assign(document, { startViewTransition: transition });
+  render(<ShowSlideHost />); // lives in the root layout, so the arriving page outlasts the library
+  const { user, dialog } = await openByPointer(watchingShow);
+
+  await user.click(within(dialog).getByRole("link", { name: "Open show" }));
+  expect(push).toHaveBeenCalledWith(`/shows/${watchingShow.id}`);
+  expect(transition).toHaveBeenCalledTimes(1);
+  expect(push.mock.invocationCallOrder[0]).toBeLessThan(transition.mock.invocationCallOrder[0]);
+  expect(document.documentElement.dataset.showSlide).toBe("in");
+  expect(document.querySelector(".show-arriving")).toBeTruthy(); // the page's loading state rides in
+});
+
+test("Enter on the handle navigates without the slide", async () => {
+  const transition = vi.fn();
+  Object.assign(document, { startViewTransition: transition });
+  const { dialog } = await openByPointer(watchingShow);
+  const handle = within(dialog).getByRole("link", { name: "Open show" });
+
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 });
+  act(() => { handle.dispatchEvent(click); });
+  expect(transition).not.toHaveBeenCalled();
+  expect(push).not.toHaveBeenCalled(); // the link itself navigates
+});
+
+test("the panel's Watchlist confirm: both counts, OK resubmits with the revision, a stale one asks again (AC7)", async () => {
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 14, seasonRatingCount: 2, progressRevision: 3 });
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 15, seasonRatingCount: 2, progressRevision: 4 });
+  update.mockResolvedValueOnce({ ok: true, entry: { ...watchingShow, status: "watchlist", rating: null, userId: "u1",
+    progressRevision: 5, createdAt: new Date(), updatedAt: new Date() } });
+  const { user, dialog } = await openByPointer(watchingShow);
+
+  await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  expect(Object.fromEntries(update.mock.calls[0][0]).progressRevision).toBeUndefined();
+  let confirm = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
+  expect(within(confirm).getByText("This deletes 14 ticked episodes and 2 season ratings.")).toBeTruthy();
+
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  await user.click(within(confirm).getByRole("button", { name: "Move to Watchlist" }));
+  expect(Object.fromEntries(update.mock.calls[1][0])).toMatchObject({ status: "watchlist", progressRevision: "3" });
+  confirm = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
+  expect(await within(confirm).findByText("Your progress changed. Check the numbers and confirm again.")).toBeTruthy();
+  expect(within(confirm).getByText("This deletes 15 ticked episodes and 2 season ratings.")).toBeTruthy();
+
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  await user.click(within(confirm).getByRole("button", { name: "Move to Watchlist" }));
+  expect(Object.fromEntries(update.mock.calls[2][0]).progressRevision).toBe("4");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Paper Maze" })).toBeNull());
+});
+
+test("Cancel on the panel's confirm keeps the panel open and saves nothing", async () => {
+  update.mockResolvedValue({ ok: false, error: "confirm-needed", tickCount: 1, seasonRatingCount: 0, progressRevision: 3 });
+  const { user, dialog } = await openByPointer(watchingShow);
+
+  await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  const confirm = await screen.findByRole("alertdialog");
+  expect(within(confirm).getByText("This deletes 1 ticked episode and no season ratings.")).toBeTruthy();
+  await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("dialog", { name: "Paper Maze" })).toBeTruthy();
+});

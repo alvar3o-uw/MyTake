@@ -107,8 +107,10 @@ test("AC1 next start returns raw 404 for denied shows, a sign-in redirect, and 2
     expect(anonymous.status).toBe(307);
     expect(new URL(anonymous.headers.get("location")!, origin).pathname).toBe("/sign-in");
     expect(signedIn.status, output.join("")).toBe(200);
-    expect(body).toMatch(/<h1>Local Show<\/h1>/);
-    expect(body).not.toMatch(/Owner-only take|Pilot/);
+    // The owner's page (slice 5) shows the show and the owner's own take and episodes.
+    expect(body).toMatch(/<h1[^>]*>Local Show<\/h1>/);
+    expect(body).toMatch(/Owner-only take/);
+    expect(body).toMatch(/Pilot/);
     expect(output.join("")).not.toMatch(/Show test fetch (?!\/3\/tv\/301\b)/);
     expect(relay.errors).toEqual([]);
   } finally {

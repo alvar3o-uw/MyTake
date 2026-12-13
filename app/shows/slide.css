@@ -1,0 +1,81 @@
+/* Motion 2 (DESIGN.md): the show page slides in from the right over a still of the library, and back out. The page's
+   loading state (.show-arriving) is what rides in; the root's new state stays hidden until the slide is over, so the
+   route can change underneath at any moment. Loaded on every page through the root layout's host. */
+.show-arriving {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  overflow: hidden;
+  background: var(--mt-bg);
+  box-shadow: var(--mt-slide-shadow);
+  view-transition-name: show-arriving;
+}
+
+.show-arriving-bar {
+  display: flex;
+  align-items: center;
+  min-height: 72px;
+  /* The top bar's wordmark position: the gutter inside the 1280px content max. */
+  padding: 0 max(var(--mt-gutter), calc((100vw - var(--mt-content)) / 2 + var(--mt-gutter)));
+  border-bottom: 1px solid var(--mt-line);
+}
+
+html[data-show-slide="in"]::view-transition-old(root),
+html[data-show-slide="fade-in"]::view-transition-old(root) {
+  animation: none;
+}
+
+html[data-show-slide="in"]::view-transition-new(root),
+html[data-show-slide="fade-in"]::view-transition-new(root) {
+  animation: none;
+  opacity: 0;
+}
+
+html[data-show-slide="in"]::view-transition-new(show-arriving) {
+  animation: show-slide-in var(--mt-slide-in) var(--mt-ease) both;
+}
+
+html[data-show-slide="fade-in"]::view-transition-new(show-arriving) {
+  animation: show-fade-in var(--mt-fade) linear both;
+}
+
+/* Back: the page's still leaves to the right (or fades) over the library, live underneath. */
+html[data-show-slide="out"]::view-transition-new(root),
+html[data-show-slide="fade-out"]::view-transition-new(root) {
+  animation: none;
+}
+
+html[data-show-slide="out"]::view-transition-old(root) {
+  z-index: 1;
+  box-shadow: var(--mt-slide-shadow);
+  animation: show-slide-out var(--mt-slide-out) var(--mt-ease) both;
+}
+
+html[data-show-slide="fade-out"]::view-transition-old(root) {
+  z-index: 1;
+  animation: show-fade-out var(--mt-fade) linear both;
+}
+
+@keyframes show-slide-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes show-slide-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes show-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes show-fade-out {
+  to {
+    opacity: 0;
+  }
+}

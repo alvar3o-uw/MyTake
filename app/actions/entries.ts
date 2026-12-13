@@ -2,8 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import {
-  addEntry, deleteEntry, entryPage, markSeasonWatched, rateSeason, tickEpisode, tickUpToHere, untickEpisode,
-  updateEntry, type UpdateEntryResult,
+  addEntry, deleteEntry, entryPage, getShowSeason, markSeasonWatched, rateSeason, tickEpisode, tickUpToHere,
+  untickEpisode, updateEntry, type UpdateEntryResult,
 } from "../../lib/dal";
 import { databaseErrorCode } from "../../lib/db/errors";
 import { parseLibraryQuery, type LibrarySearchParams } from "../../lib/library-query";
@@ -53,4 +53,9 @@ export async function tickUpToHereAction(form: FormData) {
 
 export async function rateSeasonAction(form: FormData) {
   return refreshLibrary(await rateSeason(Object.fromEntries(form)), true);
+}
+
+/** A season the show page opens: getShowSeason checks the session, ownership and input itself. */
+export async function loadShowSeasonAction(id: string, seasonNumber: number) {
+  return getShowSeason(id, seasonNumber);
 }

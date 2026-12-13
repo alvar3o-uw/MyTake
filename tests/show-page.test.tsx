@@ -1,0 +1,471 @@
+// The show page (F5 slice 5): every state in the contract's States list, the tick, untick and bulk writes (optimistic,
+// rolled back with an error line), the season rating, the Watchlist confirm (AC7), keyboard reach, "Next" and the
+// slide back to the library.
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  loadShowSeasonAction, markSeasonWatchedAction, rateSeasonAction, tickEpisodeAction, tickUpToHereAction,
+  untickEpisodeAction, updateEntryAction,
+} from "@/app/actions/entries";
+import { ShowScreen, ShowSkeleton } from "@/app/shows/[id]/show-screen";
+import type { ShowView } from "@/app/shows/[id]/types";
+import {
+  finished, oneSeason, seasonOne, SHOW_ID, specialsList, tmdbDown, watchedNewSeason, watching, watchlist,
+} from "./show-fixtures";
+
+vi.mock("@/app/actions/entries", () => ({
+  tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), tickUpToHereAction: vi.fn(),
+  markSeasonWatchedAction: vi.fn(), rateSeasonAction: vi.fn(), updateEntryAction: vi.fn(),
+  loadShowSeasonAction: vi.fn(), addEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
+}));
+vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
+const push = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }),
+  usePathname: () => `/shows/${SHOW_ID}`,
+}));
+
+const tick = vi.mocked(tickEpisodeAction);
+const untick = vi.mocked(untickEpisodeAction);
+const upTo = vi.mocked(tickUpToHereAction);
+const markSeason = vi.mocked(markSeasonWatchedAction);
+const rate = vi.mocked(rateSeasonAction);
+const update = vi.mocked(updateEntryAction);
+const loadSeason = vi.mocked(loadShowSeasonAction);
+
+const entry = (status: "watchlist" | "watching" | "watched" = "watching") => ({
+  id: SHOW_ID, userId: "u1", mediaType: "tv" as const, tmdbId: 98124002, status, rating: 91, take: null,
+  progressRevision: 1, createdAt: new Date(), updatedAt: new Date(),
+});
+
+beforeEach(() => {
+  for (const action of [tick, untick, upTo, markSeason, rate, update, loadSeason]) action.mockReset();
+  push.mockReset();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+async function renderShow(show: ShowView) {
+  const user = userEvent.setup();
+  const view = await act(async () => render(<ShowScreen show={show} />));
+  return { user, ...view };
+}
+
+const box = (name: string | RegExp) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
+const seasonToggle = (name: string) => screen.getByRole("button", { name });
+const held = <T,>() => {
+  let settle: (value: T) => void = () => {};
+  const promise = new Promise<T>((resolve) => { settle = resolve; });
+  return { promise, settle };
+};
+
+test("Watching, partly ticked: header, progress, the open season, folded seasons, unaired and specials", async () => {
+  await renderShow(watching);
+
+  expect(screen.getByRole("heading", { level: 1, name: "Paper Maze" })).toBeTruthy();
+  expect(screen.getByText("2022 · TV · 3 seasons")).toBeTruthy();
+  const status = screen.getByRole("group", { name: "Status" });
+  expect(within(status).getByRole("button", { name: "Watching" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText("9.1")).toBeTruthy();
+  expect(screen.getByText("Office satire that turns into a thriller.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Edit rating and take" }).getAttribute("href")).toBe(`/library?entry=${SHOW_ID}`);
+
+  expect(screen.getByRole("heading", { level: 2, name: "Watched up to S2E2" })).toBeTruthy();
+  expect(screen.getByText("5 of 6 aired episodes · specials not counted")).toBeTruthy();
+  const bar = screen.getByRole("progressbar", { name: "Episodes watched" });
+  expect([bar.getAttribute("aria-valuenow"), bar.getAttribute("aria-valuemax")]).toEqual(["5", "6"]);
+  expect(screen.getByRole("button", { name: "Next: S2E3 Attic Window" })).toBeTruthy();
+
+  expect(seasonToggle("Season 1").getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByText("3 of 3 watched · 2022")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Season 1 rating 8\.8/ })).toBeTruthy();
+  expect(screen.getByText("All watched")).toBeTruthy();
+  expect(seasonToggle("Season 2").getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("2 of 4 watched · 2025")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Rate season 2" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Mark season 2 watched" })).toBeTruthy();
+  expect(box("S2E1 · Second Draft").checked).toBe(true);
+  expect(box("S2E3 · Attic Window").checked).toBe(false);
+  expect(screen.getByText("Jan 30, 2025")).toBeTruthy();
+  expect(screen.getByText("Next")).toBeTruthy(); // the next episode's tag
+  const unaired = box("S2E4 · Margins");
+  expect(unaired.disabled).toBe(true);
+  expect(screen.getByText("Airs Feb 6, 2027")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Tick up to here, S2E3" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Tick up to here, S2E4" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: /^S1E/ })).toBeNull(); // folded: not loaded yet
+
+  expect(screen.getByRole("heading", { name: "Season 3" })).toBeTruthy();
+  expect(screen.getByText("Not aired yet · no episodes listed")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Rate season 3" })).toBeNull();
+
+  expect(screen.getByRole("heading", { level: 2, name: "Specials" })).toBeTruthy();
+  expect(screen.getByText("Extras outside the seasons. They don't count toward your progress.")).toBeTruthy();
+});
+
+test("specials open as a list without ticks (R11)", async () => {
+  loadSeason.mockResolvedValue({ seasonNumber: 0, episodes: specialsList, unavailable: false });
+  const { user } = await renderShow(watching);
+
+  await user.click(screen.getByRole("button", { name: "Specials" }));
+  expect(loadSeason).toHaveBeenCalledWith(SHOW_ID, 0);
+  expect(await screen.findByText("S0E1 · Behind the Folds")).toBeTruthy();
+  expect(screen.queryByRole("checkbox", { name: /S0E1/ })).toBeNull();
+});
+
+test("Watched with a new season shows the hint", async () => {
+  await renderShow(watchedNewSeason);
+
+  expect(screen.getByRole("heading", { level: 2, name: "Watched up to S1E3" })).toBeTruthy();
+  expect(screen.getByText("New season")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Next: S2E1 Second Draft" })).toBeTruthy();
+});
+
+test("Watchlist: nothing ticked yet, no season ratings (R6)", async () => {
+  await renderShow(watchlist);
+
+  expect(screen.getByRole("heading", { level: 2, name: "Not started yet" })).toBeTruthy();
+  expect(screen.getByText("0 of 6 aired episodes · specials not counted")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Rate season|rating/ })).toBeNull();
+  expect(screen.queryByText("New season")).toBeNull();
+});
+
+test("a fully watched ended show has no Next button", async () => {
+  await renderShow(finished);
+
+  expect(screen.getByRole("heading", { level: 2, name: "Watched up to Ep 3" })).toBeTruthy();
+  expect(screen.getByText("3 of 3 aired episodes · specials not counted")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Next:/ })).toBeNull();
+});
+
+test("a one-season show reads Ep 3, and a show with no specials has no Specials section", async () => {
+  await renderShow(oneSeason);
+
+  expect(screen.getByRole("heading", { level: 2, name: "Watched up to Ep 3" })).toBeTruthy();
+  expect(screen.getByText("2022 · TV · 1 season")).toBeTruthy();
+  expect(screen.getByText("3 of 4 aired episodes")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Specials" })).toBeNull();
+});
+
+test("TMDB down: the ticks with their copied numbers, the unavailable line, tick controls disabled (AC12)", async () => {
+  await renderShow(tmdbDown);
+
+  expect(screen.getByText("Episode list unavailable right now")).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "Watched up to S2E2" })).toBeTruthy();
+  expect(screen.getByText("5 episodes ticked")).toBeTruthy();
+  const ticks = screen.getAllByRole("checkbox");
+  expect(ticks).toEqual(["S1E1", "S1E2", "S1E3", "S2E1", "S2E2"].map((name) => screen.getByRole("checkbox", { name })));
+  expect(ticks.every((one) => (one as HTMLInputElement).disabled && (one as HTMLInputElement).checked)).toBe(true);
+  expect(screen.queryByRole("button", { name: /^Next:|Mark season|Rate season|Tick up to/ })).toBeNull();
+});
+
+test("loading: season skeleton rows that don't pulse", () => {
+  const { container } = render(<ShowSkeleton />);
+
+  expect(screen.getByText("Loading the show")).toBeTruthy();
+  const skeletons = container.querySelectorAll('[data-slot="skeleton"]');
+  expect(skeletons.length).toBeGreaterThan(4);
+  expect(container.querySelectorAll(".show-skeleton-row").length).toBeGreaterThanOrEqual(3);
+  expect(container.innerHTML).not.toMatch(/animate-pulse/);
+});
+
+test("a tick saves at once and rolls back with an error line when the save fails", async () => {
+  const save = held<Awaited<ReturnType<typeof tickEpisodeAction>>>();
+  tick.mockReturnValue(save.promise);
+  const { user } = await renderShow(watching);
+
+  await user.click(box("S2E3 · Attic Window"));
+  expect(Object.fromEntries(tick.mock.calls[0][0])).toEqual({ id: SHOW_ID, seasonNumber: "2", tmdbEpisodeId: "1203" });
+  expect(box("S2E3 · Attic Window").checked).toBe(true);
+  expect(screen.getByRole("heading", { level: 2, name: "Watched up to S2E3" })).toBeTruthy();
+  expect(screen.getByText("6 of 6 aired episodes · specials not counted")).toBeTruthy();
+
+  await act(async () => save.settle({ ok: false, error: "title-unavailable" }));
+  expect(box("S2E3 · Attic Window").checked).toBe(false);
+  expect(screen.getByRole("heading", { level: 2, name: "Watched up to S2E2" })).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toBe("Couldn't save S2E3. TMDB isn't answering, try again in a minute.");
+});
+
+test("a tick that throws rolls back with the connection error", async () => {
+  tick.mockRejectedValue(new Error("Failed to fetch"));
+  const { user } = await renderShow(watching);
+
+  await user.click(box("S2E3 · Attic Window"));
+  await waitFor(() => expect(box("S2E3 · Attic Window").checked).toBe(false));
+  expect(screen.getByRole("alert").textContent).toBe("Couldn't save S2E3. Check your connection and try again.");
+});
+
+test("ticking a Watchlist show moves it to Watching (R1); unticking a Watched show too (R10)", async () => {
+  const save = held<Awaited<ReturnType<typeof tickEpisodeAction>>>();
+  tick.mockReturnValue(save.promise);
+  const first = await renderShow(watchlist);
+  await first.user.click(box("S1E1 · Pilot Light"));
+  const status = () => screen.getByRole("group", { name: "Status" });
+  expect(within(status()).getByRole("button", { name: "Watching" }).getAttribute("aria-pressed")).toBe("true");
+  await act(async () => save.settle({ ok: true, entry: entry("watching") }));
+  first.unmount();
+
+  const unsave = held<Awaited<ReturnType<typeof untickEpisodeAction>>>();
+  untick.mockReturnValue(unsave.promise);
+  const second = await renderShow(finished);
+  await second.user.click(box("S1E2 · Folded Corners"));
+  expect(Object.fromEntries(untick.mock.calls[0][0])).toEqual({ id: SHOW_ID, seasonNumber: "1", tmdbEpisodeId: "1102" });
+  expect(box("S1E2 · Folded Corners").checked).toBe(false);
+  expect(within(status()).getByRole("button", { name: "Watching" }).getAttribute("aria-pressed")).toBe("true");
+  // Settle the held save: React keeps later transitions waiting on an action that never ends.
+  await act(async () => unsave.settle({ ok: true, entry: entry("watching") }));
+});
+
+test("a save that succeeds keeps the change until the refreshed page has it", async () => {
+  tick.mockResolvedValue({ ok: true, entry: entry() });
+  const { user, rerender } = await renderShow(watching);
+
+  await user.click(box("S2E3 · Attic Window"));
+  await waitFor(() => expect(tick).toHaveBeenCalled());
+  expect(box("S2E3 · Attic Window").checked).toBe(true);
+  const refreshed: ShowView = {
+    ...watching,
+    ticks: [...watching.ticks, { tmdbEpisodeId: 1203, seasonNumber: 2, episodeNumber: 3 }],
+    progress: "S2E3", tickedCount: 6, nextEpisode: null,
+  };
+  await act(async () => rerender(<ShowScreen show={refreshed} />));
+  expect(box("S2E3 · Attic Window").checked).toBe(true);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("Tick up to here ticks every aired episode before it, and rolls back on failure", async () => {
+  const save = held<Awaited<ReturnType<typeof tickUpToHereAction>>>();
+  upTo.mockReturnValue(save.promise);
+  const { user } = await renderShow(watchlist);
+
+  await user.click(screen.getByRole("button", { name: "Tick up to here, S1E2" }));
+  expect(Object.fromEntries(upTo.mock.calls[0][0])).toEqual({ id: SHOW_ID, seasonNumber: "1", tmdbEpisodeId: "1102" });
+  expect([box("S1E1 · Pilot Light").checked, box("S1E2 · Folded Corners").checked, box("S1E3 · Paper Trail").checked])
+    .toEqual([true, true, false]);
+
+  await act(async () => save.settle({ ok: false, error: "entry-not-found" }));
+  expect([box("S1E1 · Pilot Light").checked, box("S1E2 · Folded Corners").checked]).toEqual([false, false]);
+  expect(screen.getByRole("alert").textContent).toBe("Couldn't save S1E2. This show is no longer in your library.");
+});
+
+test("Mark season watched ticks the season's aired episodes, and rolls back on failure", async () => {
+  const save = held<Awaited<ReturnType<typeof markSeasonWatchedAction>>>();
+  markSeason.mockReturnValue(save.promise);
+  const { user } = await renderShow(watching);
+
+  const mark = screen.getByRole("button", { name: "Mark season 2 watched" });
+  await user.click(mark);
+  expect(Object.fromEntries(markSeason.mock.calls[0][0])).toEqual({ id: SHOW_ID, seasonNumber: "2", tmdbSeasonId: "702" });
+  expect(box("S2E3 · Attic Window").checked).toBe(true);
+  expect(box("S2E4 · Margins").checked).toBe(false); // unaired (R5)
+
+  await act(async () => save.settle({ ok: false, error: "title-unavailable" }));
+  expect(box("S2E3 · Attic Window").checked).toBe(false);
+  expect(screen.getByRole("alert").textContent).toBe("Couldn't mark season 2 watched. TMDB isn't answering, try again in a minute.");
+});
+
+test("opening another season loads its episodes, with skeleton rows meanwhile", async () => {
+  const load = held<Awaited<ReturnType<typeof loadShowSeasonAction>>>();
+  loadSeason.mockReturnValue(load.promise);
+  const { user } = await renderShow(watching);
+
+  await user.click(seasonToggle("Season 1"));
+  expect(loadSeason).toHaveBeenCalledWith(SHOW_ID, 1);
+  expect(seasonToggle("Season 1").getAttribute("aria-expanded")).toBe("true");
+  const season = screen.getByRole("region", { name: "Season 1" });
+  expect(season.getAttribute("aria-busy")).toBe("true");
+  expect(season.querySelectorAll(".show-skeleton-row").length).toBeGreaterThan(0);
+
+  await act(async () => load.settle({ seasonNumber: 1, episodes: seasonOne, unavailable: false }));
+  expect(box("S1E1 · Pilot Light").checked).toBe(true);
+  expect(season.getAttribute("aria-busy")).toBeNull();
+
+  await user.click(seasonToggle("Season 1"));
+  expect(seasonToggle("Season 1").getAttribute("aria-expanded")).toBe("false");
+  await user.click(seasonToggle("Season 1"));
+  expect(loadSeason).toHaveBeenCalledTimes(1); // kept once loaded
+});
+
+test("a season that can't load says so and offers Try again", async () => {
+  loadSeason.mockRejectedValueOnce(new Error("Failed to fetch"));
+  loadSeason.mockResolvedValueOnce({ seasonNumber: 1, episodes: seasonOne, unavailable: false });
+  const { user } = await renderShow(watching);
+
+  await user.click(seasonToggle("Season 1"));
+  expect(await screen.findByText("Couldn't load this season. Check your connection and try again.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("checkbox", { name: "S1E1 · Pilot Light" })).toBeTruthy();
+});
+
+test("rating a season: the 0.0–10.0 check, then pending, then saved", async () => {
+  const save = held<Awaited<ReturnType<typeof rateSeasonAction>>>();
+  rate.mockReturnValue(save.promise);
+  const { user } = await renderShow(watching);
+
+  await user.click(screen.getByRole("button", { name: "Rate season 2" }));
+  const field = screen.getByRole("textbox", { name: "Season 2 rating" }) as HTMLInputElement;
+  expect(document.activeElement).toBe(field);
+  expect(field.getAttribute("inputmode")).toBe("decimal");
+  await user.type(field, "11{Enter}");
+  expect(screen.getByText("Use 0.0 to 10.0 with one decimal")).toBeTruthy();
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(rate).not.toHaveBeenCalled();
+
+  await user.clear(field);
+  await user.type(field, "8.7{Enter}");
+  expect(Object.fromEntries(rate.mock.calls[0][0])).toEqual({
+    id: SHOW_ID, seasonNumber: "2", tmdbSeasonId: "702", rating: "8.7",
+  });
+  const saveButton = screen.getByRole("button", { name: "Save" });
+  expect(saveButton.getAttribute("aria-busy")).toBe("true");
+
+  await act(async () => save.settle({ ok: true, entry: entry() }));
+  expect(screen.getByRole("button", { name: /Season 2 rating 8\.7/ })).toBeTruthy();
+});
+
+test("a season rating's save failure keeps the box open with the error", async () => {
+  rate.mockResolvedValue({ ok: false, error: "invalid-input" });
+  const { user } = await renderShow(watching);
+
+  await user.click(screen.getByRole("button", { name: /Season 1 rating 8\.8/ }));
+  const field = screen.getByRole("textbox", { name: "Season 1 rating" }) as HTMLInputElement;
+  expect(field.value).toBe("8.8");
+  await user.clear(field); // clearing removes the rating
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(Object.fromEntries(rate.mock.calls[0][0]).rating).toBe("");
+  expect(await screen.findByText("Couldn't save the rating. Check your connection and try again.")).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Season 1 rating" })).toBeTruthy();
+});
+
+test("the Watchlist confirm gives both counts; Cancel changes nothing; OK resubmits; a stale confirm asks again (AC7)", async () => {
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, progressRevision: 7 });
+  const { user } = await renderShow(watching);
+  const status = screen.getByRole("group", { name: "Status" });
+
+  await user.click(within(status).getByRole("button", { name: "Watchlist" }));
+  expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({
+    id: SHOW_ID, status: "watchlist", take: "Office satire that turns into a thriller.",
+  });
+  let dialog = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
+  expect(within(dialog).getByText("This deletes 5 ticked episodes and 1 season rating.")).toBeTruthy();
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(within(status).getByRole("button", { name: "Watching" }).getAttribute("aria-pressed")).toBe("true");
+
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, progressRevision: 7 });
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 6, seasonRatingCount: 1, progressRevision: 8 });
+  update.mockResolvedValueOnce({ ok: true, entry: entry("watchlist") });
+  await user.click(within(status).getByRole("button", { name: "Watchlist" }));
+  dialog = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
+  await new Promise((resolve) => setTimeout(resolve, 450)); // the confirm ignores clicks for its first 400 ms
+  await user.click(within(dialog).getByRole("button", { name: "Move to Watchlist" }));
+  expect(Object.fromEntries(update.mock.calls[2][0]).progressRevision).toBe("7");
+  expect(await within(dialog).findByText("Your progress changed. Check the numbers and confirm again.")).toBeTruthy();
+  expect(within(dialog).getByText("This deletes 6 ticked episodes and 1 season rating.")).toBeTruthy();
+
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  await user.click(within(dialog).getByRole("button", { name: "Move to Watchlist" }));
+  expect(Object.fromEntries(update.mock.calls[3][0]).progressRevision).toBe("8");
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(within(status).getByRole("button", { name: "Watchlist" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+test("the confirm ignores a click in its first 400 ms (craft.md's double-click Ban)", async () => {
+  update.mockResolvedValue({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, progressRevision: 7 });
+  const { user } = await renderShow(watching);
+
+  await user.click(within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Watchlist" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).getByText("This deletes 5 ticked episodes and no season ratings.")).toBeTruthy();
+  await user.click(within(dialog).getByRole("button", { name: "Move to Watchlist" }));
+  expect(update).toHaveBeenCalledTimes(1);
+});
+
+test("keyboard: Tab reaches the status, Next, a season, its tools and the ticks; Space ticks", async () => {
+  tick.mockResolvedValue({ ok: false, error: "title-unavailable" });
+  const { user } = await renderShow(watching);
+
+  const reached = new Set<Element>();
+  for (let i = 0; i < 40; i++) {
+    await user.tab();
+    if (document.activeElement) reached.add(document.activeElement);
+  }
+  for (const control of [
+    within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Watching" }),
+    screen.getByRole("button", { name: "Next: S2E3 Attic Window" }),
+    seasonToggle("Season 1"),
+    screen.getByRole("button", { name: "Rate season 2" }),
+    screen.getByRole("button", { name: "Mark season 2 watched" }),
+    box("S2E3 · Attic Window"),
+    screen.getByRole("button", { name: "Tick up to here, S2E3" }),
+  ]) {
+    expect(reached.has(control), control.textContent ?? "").toBe(true);
+  }
+
+  box("S2E3 · Attic Window").focus();
+  await user.keyboard(" ");
+  expect(tick).toHaveBeenCalledTimes(1);
+});
+
+test("Next scrolls to its row and focuses its tick", async () => {
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  const { user } = await renderShow(watching);
+
+  await user.click(screen.getByRole("button", { name: "Next: S2E3 Attic Window" }));
+  expect(document.activeElement).toBe(box("S2E3 · Attic Window"));
+  expect(scroll.mock.contexts.at(-1)).toBe(box("S2E3 · Attic Window").closest("li"));
+  scroll.mockRestore();
+});
+
+test("Next in a folded season opens and loads it first", async () => {
+  loadSeason.mockResolvedValue({ seasonNumber: 2, episodes: watchedNewSeason.openSeason!.episodes, unavailable: false });
+  const show: ShowView = { ...watchedNewSeason, openSeason: { seasonNumber: 1, unavailable: false, episodes: seasonOne } };
+  const { user } = await renderShow(show);
+
+  expect(seasonToggle("Season 2").getAttribute("aria-expanded")).toBe("false");
+  await user.click(screen.getByRole("button", { name: "Next: S2E1 Second Draft" }));
+  await waitFor(() => expect(document.activeElement).toBe(box("S2E1 · Second Draft")));
+  expect(seasonToggle("Season 2").getAttribute("aria-expanded")).toBe("true");
+});
+
+// Motion 2's way back: "← Library" slides the page out to the right (a pointer click only), never delaying the
+// navigation; Enter on it, and reduced motion, get no slide.
+test("Library slides the page back out on a pointer click, without delaying the navigation", async () => {
+  const transition = vi.fn((update: () => void | Promise<void>) => {
+    void update();
+    return { finished: new Promise(() => {}), ready: Promise.resolve(), updateCallbackDone: Promise.resolve(), skipTransition() {} };
+  });
+  vi.stubGlobal("document", Object.assign(document, { startViewTransition: transition }));
+  const { user } = await renderShow(watching);
+
+  const back = screen.getByRole("link", { name: "Library" });
+  expect(back.getAttribute("href")).toBe("/library");
+  await user.click(back);
+  expect(transition).toHaveBeenCalledTimes(1);
+  expect(push).toHaveBeenCalledWith("/library");
+  expect(document.documentElement.dataset.showSlide).toBe("out");
+  delete (document as { startViewTransition?: unknown }).startViewTransition;
+  delete document.documentElement.dataset.showSlide;
+});
+
+test("reduced motion: the way back fades instead of sliding", async () => {
+  const transition = vi.fn((update: () => void | Promise<void>) => {
+    void update();
+    return { finished: new Promise(() => {}), ready: Promise.resolve(), updateCallbackDone: Promise.resolve(), skipTransition() {} };
+  });
+  Object.assign(document, { startViewTransition: transition });
+  const matchMedia = window.matchMedia;
+  window.matchMedia = (query: string) => ({ ...matchMedia(query), matches: query.includes("reduce") || query.includes("min-width") });
+  const { user } = await renderShow(watching);
+
+  await user.click(screen.getByRole("link", { name: "Library" }));
+  expect(document.documentElement.dataset.showSlide).toBe("fade-out");
+  window.matchMedia = matchMedia;
+  delete (document as { startViewTransition?: unknown }).startViewTransition;
+  delete document.documentElement.dataset.showSlide;
+});
+

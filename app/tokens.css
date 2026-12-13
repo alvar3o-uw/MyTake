@@ -17,6 +17,7 @@
   --mt-on-accent: #1c1006;
   --mt-accent-soft: rgb(255 138 61 / 0.14);
   --mt-accent-line: rgb(255 138 61 / 0.5);
+  --mt-accent-hover: rgb(255 138 61 / 0.22); /* the show handle's fill on hover */
   --mt-accent-2: #2ec4b6; /* teal: takes only */
   --mt-accent-2-tint: #243130; /* teal at about 9% over surface-2 */
   --mt-on-accent-2: #04201d;
@@ -39,6 +40,8 @@
   --mt-size-title: 20px;
   --mt-size-wordmark: 21px;
   --mt-size-score: 25px;
+  --mt-size-score-compact: 22px; /* the show page's rating ring below 768px */
+  --mt-size-progress-narrow: 27px; /* the show page's "Watched up to" below 768px */
   --mt-size-head-narrow: 31px;
   --mt-size-head: 36px;
 
@@ -68,12 +71,17 @@
   --mt-panel: 440px;
   --mt-target: 44px;
 
-  /* Motion: feedback only */
+  /* Motion: feedback, plus the show page's effects */
   --mt-ease: cubic-bezier(0.2, 0, 0, 1);
   --mt-hover: 200ms;
   --mt-press: 120ms;
   --mt-state: 250ms;
   --mt-exit: 170ms;
+  /* The show page's slide (DESIGN.md Motion, show page 2): in, back out, and the reduced-motion fade */
+  --mt-slide-in: 480ms;
+  --mt-slide-out: 420ms;
+  --mt-fade: 200ms;
+  --mt-slide-shadow: -24px 0 48px rgb(0 0 0 / 0.5);
 
   /* Focus */
   --mt-focus: 2px solid var(--mt-accent);

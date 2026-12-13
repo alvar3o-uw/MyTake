@@ -69,6 +69,25 @@ const addAndWait = (name) => [
   { click: 'role=textbox[name="Rating"]' }, { press: "Enter" }, { wait: 3000 },
 ];
 
+// F5 slice 5's helpers: the show page, reached the way a person does: a show's card, its panel, then the "Open show"
+// handle (the page slides in). Run through tools/ui-session.mjs started with --seed shows (six real TMDB shows with
+// ticks: Severance Watching up to S2E5 with S1 rated, Arcane Watched with only S1 ticked, Mushi-Shi on the Watchlist,
+// Breaking Bad fully watched, Chernobyl Watching up to E3, Stranger Things Watching up to S1E8). The page's writes post
+// to /shows/<entry id> (no query), its route loads with a query (?_rsc=…), so a pattern on the bare path catches only
+// the writes.
+const showCard = (name) => `main li > [data-slot="entry-card"]:has-text("${name}")`;
+const openShow = (name) => [settle, { click: showCard(name) }, settle, { click: "a.lib-handle" }, { wait: 1200 }];
+const showWrites = /\/shows\/[0-9a-f-]{36}$/;
+const showRoute = /\/shows\/[0-9a-f-]{36}\?/;
+const nextTick = "main li.show-ep-next input.show-tick";
+// A server action's reply as next dev streams it: the move to Watchlist answered with "confirm-needed".
+const staleConfirm = [
+  '0:{"a":"$@1","q":"","i":true,"b":"development"}',
+  '1:{"ok":false,"error":"confirm-needed","tickCount":15,"seasonRatingCount":1,"progressRevision":1}',
+  "",
+].join("\n");
+const statusPick = (label) => `main .show-status [role="group"] button:has-text("${label}")`;
+
 const states = [
   {
     name: "library",
@@ -383,6 +402,85 @@ const states = [
     mock: [json({ results: [title("movie", 597, "Titanic", 1997, "Film")] })],
     steps: addAndWait("Titanic"),
     ready: { text: "of all titles" },
+  },
+
+  // ---- F5 slice 5, signed in through tools/ui-session.mjs --seed shows (port 3100): the show page's states, its way
+  // in from the edit panel, and the library cards' progress lines. show-tmdb-down runs against an app started with a
+  // wrong TMDB key (the seed still reads TMDB with the right one). ----
+  {
+    name: "show",
+    route: "/library",
+    steps: openShow("Severance"),
+    ready: { selector: nextTick },
+    probe: { selector: nextTick, hover: [150, 250], press: [100, 150], state: [200, 300] },
+  },
+  {
+    name: "show-loading",
+    route: "/library",
+    mock: [{ url: showRoute, hold: true }], // the page never arrives: its loading state stays in place
+    steps: [settle, { click: showCard("Severance") }, settle, { click: "a.lib-handle" }, { wait: 800 }],
+    ready: { selector: ".show-arriving .show-skeleton-row:first-child" },
+  },
+  {
+    name: "show-season-loading",
+    route: "/library",
+    mock: [{ url: showWrites, hold: true }],
+    steps: [...openShow("Severance"), { click: 'main button[aria-expanded="false"]:has-text("Season 1")' }],
+    ready: { selector: 'main section[aria-busy="true"] .show-skeleton-row:first-child' },
+  },
+  { name: "show-new-season", route: "/library", steps: openShow("Arcane"), ready: { selector: "main .show-progress .show-tag" } },
+  { name: "show-watchlist", route: "/library", steps: openShow("Mushi-Shi"), ready: { text: "Not started yet" } },
+  { name: "show-finished", route: "/library", steps: openShow("Breaking Bad"), ready: { text: "62 of 62 aired episodes" } },
+  {
+    name: "show-one-season",
+    route: "/library",
+    steps: openShow("Chernobyl"),
+    ready: { selector: 'main .show-progress-title:has-text("Ep 3")' },
+  },
+  {
+    name: "show-no-specials",
+    route: "/library",
+    steps: openShow("Stranger Things"),
+    ready: { selector: 'main .show-progress-title:has-text("S1E8")' },
+  },
+  { name: "show-tmdb-down", route: "/library", steps: openShow("Severance"), ready: { text: "Episode list unavailable right now" } },
+  {
+    name: "show-tick-failed",
+    route: "/library",
+    mock: [{ url: showWrites, status: 500, body: "Internal Server Error", contentType: "text/plain" }],
+    steps: [...openShow("Severance"), { click: nextTick }],
+    ready: { text: "Couldn't save S2E6. Check your connection and try again." },
+  },
+  {
+    name: "show-confirm",
+    route: "/library",
+    steps: [...openShow("Severance"), { click: statusPick("Watchlist") }], // the server answers with the counts
+    ready: { selector: '[role="alertdialog"]' },
+  },
+  {
+    name: "show-confirm-stale",
+    route: "/library",
+    // Every move to Watchlist answers "confirm-needed" (as when a second tab ticked meanwhile), so OK asks again.
+    mock: [{ url: showWrites, status: 200, body: staleConfirm, contentType: "text/x-component" }],
+    steps: [...openShow("Severance"), { click: statusPick("Watchlist") }, { wait: 600 },
+      { click: '[role="alertdialog"] button:has-text("Move to Watchlist")' }],
+    ready: { text: "Your progress changed. Check the numbers and confirm again." },
+  },
+  {
+    name: "show-rating-error",
+    route: "/library",
+    steps: [...openShow("Severance"), { click: 'role=button[name="Rate season 2"]' },
+      { fill: ['role=textbox[name="Season 2 rating"]', "11"] }, { press: "Enter" }],
+    ready: { text: "Use 0.0 to 10.0 with one decimal" },
+  },
+  { name: "library-show-progress", route: "/library", steps: [settle], ready: { text: "Watched up to S2E5" } },
+  { name: "library-show-one-season", route: "/library", steps: [settle], ready: { text: "Watched up to Ep 3" } },
+  { name: "library-show-new-season", route: "/library", steps: [settle], ready: { text: "New season" } },
+  {
+    name: "edit-panel-show",
+    route: "/library",
+    steps: [settle, { click: showCard("Severance") }, settle],
+    ready: { selector: "a.lib-handle" },
   },
 
   // ---- The themed Sort (fix/themed-sort-and-accents): the library with the Sort list open, its pick checked. ----

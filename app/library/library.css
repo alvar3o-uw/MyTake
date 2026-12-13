@@ -723,6 +723,26 @@ a.lib-entry:active:not(:focus-visible) {
   font-weight: 600;
 }
 
+/* A show's place (R8): "Watched up to S2E5" on Watching cards, "New season" on Watched ones (R7). */
+.lib-progress {
+  margin-top: var(--mt-space-1);
+  color: var(--mt-text-2);
+  font-size: var(--mt-size-meta);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-new-season {
+  align-self: flex-start;
+  margin-top: var(--mt-space-2);
+  padding: var(--mt-space-1) 10px;
+  border-radius: var(--mt-radius-pill);
+  background: var(--mt-accent-soft);
+  color: var(--mt-accent);
+  font: 800 var(--mt-size-chip) / 1.2 var(--mt-body);
+  white-space: nowrap;
+}
+
 .lib-badges {
   margin-top: auto;
   padding-top: var(--mt-space-3);
@@ -934,6 +954,69 @@ a.lib-entry:active:not(:focus-visible) {
   .lib-close:hover {
     background: var(--mt-surface-2);
   }
+}
+
+/* ---------- The "Open show" handle (Motion 1): down the panel's right edge on shows ---------- */
+/* The panel's content moves left to make room; the close button sits centred over the handle. */
+.lib-panel[data-handle] {
+  padding-right: calc(60px + var(--mt-space-3) + var(--mt-space-3));
+}
+
+.lib-panel[data-handle] .lib-panel-head {
+  padding-right: 0;
+}
+
+.lib-panel[data-handle] .lib-close {
+  right: calc(var(--mt-space-3) + 8px);
+}
+
+.lib-handle {
+  position: absolute;
+  top: calc(var(--mt-space-3) + var(--mt-target) + var(--mt-space-4));
+  right: var(--mt-space-3);
+  bottom: var(--mt-space-5);
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mt-space-3);
+  width: 60px;
+  border-radius: 30px;
+  background: var(--mt-accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--mt-accent-line);
+  color: var(--mt-accent);
+  text-decoration: none;
+  transition: background-color var(--mt-hover) var(--mt-ease);
+}
+
+.lib-handle svg {
+  width: 24px;
+  height: 24px;
+}
+
+.lib-handle-label {
+  writing-mode: vertical-rl;
+  font: 800 var(--mt-size-body) / 1 var(--mt-body);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lib-handle:hover {
+    background: var(--mt-accent-hover);
+  }
+}
+
+.lib-handle:active:not(:focus-visible) {
+  transform: scale(0.98);
+  transition: transform var(--mt-press) var(--mt-ease);
+}
+
+/* The Watchlist confirm's "Your progress changed…" line: what changed, in the text colour, above the new counts. */
+.lib-confirm-stale {
+  margin: 0;
+  color: var(--mt-text);
+  font-size: var(--mt-size-body);
+  font-weight: 700;
 }
 
 /* A panel opened from the keyboard (or by the URL) appears and leaves without the slide or fade. */
