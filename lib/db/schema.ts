@@ -140,6 +140,7 @@ export const episodeTicks = pgTable(
     episodeNumber: integer("episode_number"),
     tickedAt: timestamp("ticked_at").defaultNow().notNull(),
     verifiedAt: timestamp("verified_at"),
+    missingAt: timestamp("missing_at"),
   },
   (table) => [
     unique("episode_ticks_entry_episode_unique").on(table.entryId, table.tmdbEpisodeId),

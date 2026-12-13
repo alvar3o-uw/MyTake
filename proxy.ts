@@ -1,5 +1,6 @@
 import { getSessionCookie } from "better-auth/cookies";
 import { NextResponse, type NextRequest } from "next/server";
+import { hasOwnedShow } from "./lib/dal";
 import { readSession } from "./lib/session";
 
 export async function proxy(request: NextRequest) {
@@ -10,17 +11,30 @@ export async function proxy(request: NextRequest) {
     return sessionCookie ? NextResponse.next() : NextResponse.redirect(new URL("/sign-in", request.url));
   }
 
-  if (sessionCookie) {
-    const session = await readSession({
-      headers: request.headers,
-      query: { disableCookieCache: true, disableRefresh: true },
-    });
-    if (session) return NextResponse.redirect(new URL("/library", request.url));
+  const session = sessionCookie && await readSession({
+    headers: request.headers,
+    query: { disableCookieCache: true, disableRefresh: true },
+  });
+  if (pathname.startsWith("/shows/")) {
+    if (!session) return NextResponse.redirect(new URL("/sign-in", request.url));
+
+    // Cache Components can commit the status before a page's notFound() reaches the response.
+    let id = "";
+    try {
+      id = decodeURIComponent(pathname.slice("/shows/".length));
+    } catch {
+      // A malformed path cannot identify an entry.
+    }
+    if (!await hasOwnedShow(session.user.id, id)) {
+      return new NextResponse("Not Found", { status: 404, headers: { "Cache-Control": "private, no-store" } });
+    }
+    return NextResponse.next();
   }
 
+  if (session) return NextResponse.redirect(new URL("/library", request.url));
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/", "/sign-in", "/sign-up", "/library", "/account"],
+  matcher: ["/", "/sign-in", "/sign-up", "/library", "/account", "/shows/:id"],
 };
