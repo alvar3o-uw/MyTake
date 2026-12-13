@@ -48,7 +48,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await pg.exec("TRUNCATE entries, titles");
+  await pg.exec("TRUNCATE entries, titles CASCADE");
   vi.stubEnv("CRON_SECRET", secret);
   vi.useFakeTimers({ toFake: ["Date", "performance"] });
   getDb.mockClear();

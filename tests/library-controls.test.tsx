@@ -23,7 +23,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => router }));
 const add = vi.mocked(addEntryAction);
 const update = vi.mocked(updateEntryAction);
 const remove = vi.mocked(deleteEntryAction);
-const stamps = { userId: "u1", createdAt: new Date(), updatedAt: new Date() };
+const stamps = { userId: "u1", progressRevision: 0, createdAt: new Date(), updatedAt: new Date() };
 
 // Two more made-up entries, so a page can lose one and keep others.
 const harborWatching: LibraryItem = { ...quietHarbor, status: "watching" };

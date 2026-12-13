@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { entries } from "./db/schema";
 
-const rating = z.string().trim().regex(/^(?:\d+(?:\.\d)?)?$/).nullish()
+const rating = z.string().trim().regex(/^(?:\d+(?:\.\d)?)?$/).nullable()
   .transform((value) => {
     if (!value) return null;
     const [whole, tenth = "0"] = value.split(".");
@@ -15,7 +15,7 @@ const take = z.string().nullish()
 
 const entryFields = z.object({
   status: z.enum(entries.status.enumValues),
-  rating,
+  rating: rating.optional().transform((value) => value ?? null),
   take,
 }).transform((fields) => ({
   ...fields,
@@ -23,13 +23,28 @@ const entryFields = z.object({
 }));
 
 export const entryKey = z.object({ id: z.uuid() });
+const formInteger = z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)]);
+const positiveInteger = formInteger.pipe(z.number().int().min(1).max(2_147_483_647));
+
 export const addEntryInput = z.object({
   mediaType: z.enum(entries.mediaType.enumValues),
-  tmdbId: z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
-    .pipe(z.number().int().min(1).max(2_147_483_647)),
+  tmdbId: positiveInteger,
 }).and(entryFields);
 
-export const updateEntryInput = entryKey.and(entryFields);
+const entryRevision = entryKey.extend({
+  progressRevision: formInteger.pipe(z.number().int().min(0).max(2_147_483_647)).optional(),
+});
+export const updateEntryInput = entryRevision.and(entryFields);
+export const showStatusInput = entryRevision.extend({ status: z.enum(entries.status.enumValues) });
+
+const episodeKey = entryKey.extend({ seasonNumber: positiveInteger, tmdbEpisodeId: positiveInteger });
+const seasonKey = entryKey.extend({ seasonNumber: positiveInteger, tmdbSeasonId: positiveInteger });
+export const showProgressInput = z.discriminatedUnion("operation", [
+  z.object({ operation: z.enum(["tick", "untick", "tick-up-to"]), input: episodeKey }),
+  z.object({ operation: z.literal("mark-season"), input: seasonKey }),
+  z.object({ operation: z.literal("rate-season"), input: seasonKey.extend({ rating }) }),
+]);
+export type ShowProgressInput = z.output<typeof showProgressInput>;
 
 export const searchQuery = z.string().trim().refine((query) => {
   const length = Array.from(query).length;

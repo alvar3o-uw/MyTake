@@ -1,0 +1,40 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { connection } from "next/server";
+import { Suspense } from "react";
+import { getShow, verifySession } from "@/lib/dal";
+import { ShowFrame } from "./frame";
+import { ShowScreen } from "./show-screen";
+import { ShowSkeleton } from "./show-skeleton";
+import type { ShowView } from "./types";
+
+export const metadata: Metadata = {
+  title: "Show · MyTake",
+};
+
+// Proxy gates the HTTP response. The DAL checks ownership again for the page read.
+export const instant = false;
+
+type ShowParams = PageProps<"/shows/[id]">["params"];
+
+async function SignedInShow({ params }: { params: ShowParams }) {
+  await connection();
+  await verifySession();
+  const { id } = await params;
+  const show = await getShow(id);
+  if (!show) notFound();
+
+  // Only what the screen shows of the entry goes to the browser.
+  const { id: entryId, mediaType, tmdbId, status, rating, take, title, progressRevision } = show.header;
+  const view: ShowView = { ...show, header: { id: entryId, mediaType, tmdbId, status, rating, take, title, progressRevision } };
+  return <ShowScreen show={view} />;
+}
+
+// The page's loading state (season skeleton rows) streams first, inside the same frame.
+export default function ShowPage({ params }: PageProps<"/shows/[id]">) {
+  return (
+    <Suspense fallback={<ShowFrame><ShowSkeleton /></ShowFrame>}>
+      <SignedInShow params={params} />
+    </Suspense>
+  );
+}

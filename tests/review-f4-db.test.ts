@@ -14,7 +14,7 @@ import { neonRelay } from "./helpers/neon-relay";
 const { getDb, auth } = vi.hoisted(() => ({ getDb: vi.fn(), auth: { owner: "" } }));
 vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
-vi.mock("next/cache", () => ({ cacheLife: vi.fn() }));
+vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn() }));
 vi.mock("../lib/auth", () => ({ getAuth: () => ({ api: {
   getSession: async () => ({ user: { id: auth.owner } }),
 } }) }));
@@ -35,7 +35,7 @@ beforeAll(async () => {
   relay = await neonRelay(pg);
 });
 beforeEach(async () => {
-  await pg.exec("TRUNCATE entries, titles");
+  await pg.exec("TRUNCATE entries, titles CASCADE");
   pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 250 });
   pool.on("error", () => {});
   getDb.mockReturnValue(neonDrizzle(pool));

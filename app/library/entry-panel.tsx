@@ -14,9 +14,14 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { Entry } from "@/lib/dal";
 import type { CatalogTitle } from "@/lib/tmdb";
 import { cn } from "@/lib/utils";
-import { formatRating, Poster, QuoteMark, StatusIcon, statuses, titleMeta, UNAVAILABLE, type Status } from "./badges";
+import {
+  formatRating, Poster, QuoteMark, RATING_ERROR, ratingProblem, StatusIcon, statuses, titleMeta, UNAVAILABLE,
+  type Status,
+} from "./badges";
 import { useDelayedFlag, useWide } from "./hooks";
+import { ShowHandle } from "./show-handle";
 import type { LibraryItem } from "./types";
+import { WatchlistConfirm, type ConfirmAsk } from "./watchlist-confirm";
 
 export type PanelContent = { kind: "add"; title: CatalogTitle } | { kind: "edit"; item: LibraryItem };
 /** Where an added title landed: its page in the current view, or (`hidden`) in every title under the same sort. */
@@ -28,25 +33,17 @@ type SaveResult =
 
 const TAKE_LIMIT = 500;
 const CONFIRM_ARM_MS = 400; // "Yes, delete" ignores clicks this long (craft.md's double-click Ban)
-const RATING_TEXT = /^(?:\d+(?:\.\d)?)?$/; // the server's own rule (lib/entry-input.ts)
 
 const messages = {
-  rating: "Use 0.0 to 10.0 with one decimal",
+  rating: RATING_ERROR,
   take: "Keep it under 500 characters",
   "save-failed": "Couldn't save. Check your connection and try again.",
   "delete-failed": "Couldn't delete. Check your connection and try again.",
-  "invalid-input": "Use 0.0 to 10.0 with one decimal",
+  "invalid-input": RATING_ERROR,
   "title-unavailable": "TMDB isn't answering, so this title can't be checked. Try again in a minute.",
   "title-not-found": "TMDB no longer has this title.",
   "entry-not-found": "This entry was deleted. Close the panel to refresh.",
 } as const;
-
-function ratingProblem(text: string) {
-  const value = text.trim();
-  if (!RATING_TEXT.test(value)) return messages.rating;
-  const [whole, tenth = "0"] = value.split(".");
-  return value && Number(whole) * 10 + Number(tenth) > 100 ? messages.rating : undefined;
-}
 
 const TABBABLE = "button, input, textarea, select, a[href], [tabindex]";
 
@@ -91,15 +88,23 @@ export function EntryPanel({ open, content, instant, returnFocus, onClose, onSav
         finalFocus={() => returnFocus() ?? true}
       >
         {content && (
-          <EntryForm key={contentKey(content)} content={content} onSaved={onSaved} onDeleted={onDeleted} search={search} />
+          <EntryForm
+            key={contentKey(content)}
+            content={content}
+            instant={instant}
+            onSaved={onSaved}
+            onDeleted={onDeleted}
+            search={search}
+          />
         )}
       </DrawerContent>
     </Drawer>
   );
 }
 
-function EntryForm({ content, onSaved, onDeleted, search }: {
+function EntryForm({ content, instant, onSaved, onDeleted, search }: {
   content: PanelContent;
+  instant: boolean;
   onSaved: (entry: Entry, content: PanelContent, placement: Placement | null) => void;
   onDeleted: (id: string) => void;
   search?: LibrarySearchParams;
@@ -112,6 +117,7 @@ function EntryForm({ content, onSaved, onDeleted, search }: {
   const [take, setTake] = useState(editing?.take ?? "");
   const [errors, setErrors] = useState<{ rating?: string; take?: string; form?: string }>({});
   const [saving, startSave] = useTransition();
+  const [ask, setAsk] = useState<ConfirmAsk | null>(null); // the Watchlist confirm's counts (AC7)
   const showSpinner = useDelayedFlag(saving);
   const ratingRef = useRef<HTMLInputElement>(null);
   const takeRef = useRef<HTMLTextAreaElement>(null);
@@ -135,17 +141,7 @@ function EntryForm({ content, onSaved, onDeleted, search }: {
     if (problems.rating) return ratingRef.current?.focus();
     if (problems.take) return takeRef.current?.focus();
 
-    const form = new FormData();
-    if (content.kind === "add") {
-      form.set("mediaType", content.title.mediaType);
-      form.set("tmdbId", String(content.title.id));
-    } else {
-      form.set("id", content.item.id);
-    }
-    form.set("status", status);
-    if (status !== "watchlist") form.set("rating", rating.trim());
-    form.set("take", take);
-
+    const form = fields();
     startSave(async () => {
       let result: SaveResult;
       try {
@@ -158,12 +154,37 @@ function EntryForm({ content, onSaved, onDeleted, search }: {
       // failure joins the transition (updates after an await join it only when wrapped), so the error and the button
       // leaving its busy state show together.
       if (result.ok) return onSaved(result.entry, content, result.placement ?? null);
+      if (result.error === "confirm-needed") {
+        const { tickCount, seasonRatingCount, progressRevision } = result;
+        return startSave(() => setAsk({ tickCount, seasonRatingCount, progressRevision }));
+      }
       startSave(() => setErrors({ form: messages[result.error] }));
     });
   }
 
+  function fields() {
+    const form = new FormData();
+    if (content.kind === "add") {
+      form.set("mediaType", content.title.mediaType);
+      form.set("tmdbId", String(content.title.id));
+    } else {
+      form.set("id", content.item.id);
+    }
+    form.set("status", status);
+    if (status !== "watchlist") form.set("rating", rating.trim());
+    form.set("take", take);
+    return form;
+  }
+
+  /** The confirmed move to Watchlist, sent with the revision its counts belong to. */
+  function sendConfirmed(progressRevision: number) {
+    const form = fields();
+    form.set("progressRevision", String(progressRevision));
+    return updateEntryAction(form);
+  }
+
   return (
-    <form className="lib-panel" onSubmit={submit} noValidate>
+    <form className="lib-panel" onSubmit={submit} noValidate data-handle={editing?.mediaType === "tv" || undefined}>
       <DrawerClose
         render={<Button variant="ghost" size="icon" className="lib-close" aria-label="Close" />}
       >
@@ -260,6 +281,16 @@ function EntryForm({ content, onSaved, onDeleted, search }: {
         </Button>
         {editing && <DeleteControl id={editing.id} locked={saving} onDeleted={onDeleted} />}
       </div>
+
+      {editing?.mediaType === "tv" && <ShowHandle id={editing.id} bounce={!instant} />}
+      {editing && (
+        <WatchlistConfirm
+          ask={ask}
+          send={sendConfirmed}
+          onSaved={(entry) => onSaved(entry, content, null)}
+          onClose={() => setAsk(null)}
+        />
+      )}
     </form>
   );
 }

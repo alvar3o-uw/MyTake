@@ -7,7 +7,7 @@ import { requestTmdb } from "../lib/tmdb/request";
 import manifest from "../package.json";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ cacheLife: vi.fn() }));
+vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn() }));
 vi.mock("../lib/tmdb/request", { spy: true });
 
 const detail = {
@@ -35,7 +35,10 @@ const title = {
   stillUrl: null,
 };
 
-afterEach(() => vi.resetAllMocks());
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.unstubAllEnvs();
+});
 
 test("AC4 cachedTitle declares the remote cache directive", () => {
   const text = readFileSync(new URL("../lib/tmdb/index.ts", import.meta.url), "utf8");
@@ -49,6 +52,7 @@ test("AC4 cachedTitle declares the remote cache directive", () => {
 });
 
 test("AC4 getTitleDetails returns a catalog title with a one-day revalidate and 30-day expiry", async () => {
+  vi.stubEnv("TMDB_READ_ACCESS_TOKEN", "local-fixture");
   vi.mocked(requestTmdb).mockResolvedValueOnce(detail);
 
   await expect(getTitleDetails("movie", detail.id)).resolves.toEqual(title);
@@ -56,6 +60,7 @@ test("AC4 getTitleDetails returns a catalog title with a one-day revalidate and 
 });
 
 test("AC4 searchTitles returns catalog titles when a hit needs cached details", async () => {
+  vi.stubEnv("TMDB_READ_ACCESS_TOKEN", "local-fixture");
   vi.mocked(requestTmdb)
     .mockResolvedValueOnce({
       results: [{

@@ -83,6 +83,12 @@ Open `http://127.0.0.1:3000`.
 - `./check` — runs the Gitleaks secret scan, ESLint, Next.js production build, a `next start` probe that injects a database failure and checks that no session token reaches server output, and the Vitest suite (against in-process PGlite), printing one `PASS` or `FAIL` line per gate.
 - `./deploy` — validates a clean commit, applies Drizzle migrations to production, deploys a staged Vercel production build, and promotes it once verified.
 
+### Purge TMDB data
+
+1. Remove `TMDB_READ_ACCESS_TOKEN` and switch serving instances to the updated environment. Drain any instances and in-flight refreshes that still have the token before proceeding.
+2. Send an authenticated `POST /api/cron/titles` with the existing `Authorization: Bearer <CRON_SECRET>` header. Wait for HTTP `204`, which confirms expiration of the TMDB tag in the catalog and season-summary caches.
+3. Run `scripts/purge-tmdb.sql` against the intended database. It removes title copies and clears copied episode and season numbers while keeping user records and their TMDB IDs.
+
 ## How it was built
 
 I led MyTake's product, technical and design decisions and directed AI coding agents to build it:

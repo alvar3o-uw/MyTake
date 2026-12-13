@@ -10,7 +10,7 @@ import { parseLibraryQuery } from "../lib/library-query";
 
 const { auth, getDb } = vi.hoisted(() => ({ auth: { userId: "" }, getDb: vi.fn() }));
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ cacheLife: vi.fn() }));
+vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("../lib/auth", () => ({ getAuth: () => ({ api: {
   getSession: async () => ({ user: { id: auth.userId } }),
@@ -42,7 +42,7 @@ beforeAll(async () => {
   await db.insert(user).values({ id: owner, email: "fixture@example.test", name: "Fixture" });
 });
 beforeEach(async () => {
-  await pg.exec("TRUNCATE entries, titles");
+  await pg.exec("TRUNCATE entries, titles CASCADE");
   auth.userId = owner;
   getDb.mockReset().mockReturnValue(db);
   schedule.mockClear();

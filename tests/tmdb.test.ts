@@ -3,7 +3,7 @@ import { cacheLife } from "next/cache";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ cacheLife: vi.fn() }));
+vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn() }));
 
 const film = {
   id: 98123001,
@@ -37,6 +37,12 @@ const tvDetail = {
   translations: { translations: [{ iso_639_1: "en", iso_3166_1: "US", data: { name: tv.name } }] },
   alternative_titles: { results: [{ iso_3166_1: "JP", title: "Kami no Kajuen", type: "Romaji" }] },
 };
+const seasonSummary = { id: 310, season_number: 1, name: "Season 1", episode_count: 1, air_date: "2024-07-01" };
+const appendedSeason = {
+  _id: "6151f0ae784452002a7cd8e3", season_number: 1, name: "Season 1", air_date: "2024-07-01",
+  networks: [], overview: "", poster_path: null, vote_average: 0,
+  episodes: [{ id: 311, season_number: 1, episode_number: 1, name: "Pilot", air_date: "2024-07-01" }],
+};
 const unavailable = { code: "unavailable", message: "TMDB unavailable" };
 const notFound = { code: "not-found", message: "TMDB title not found" };
 const fetchStub = vi.fn<typeof fetch>();
@@ -62,6 +68,33 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+const episodeLists = [{
+  id: 310, seasonNumber: 1, fetchedAt: expect.any(Date),
+  episodes: [{ id: 311, seasonNumber: 1, episodeNumber: 1, name: "Pilot", airDate: "2024-07-01" }],
+}];
+
+test.each([
+  ["getShowCatalog", { lists: episodeLists }],
+  ["getShowEpisodeLists", episodeLists],
+] as const)("%s uses the summary season ID for an id-less appended season", async (read, expected) => {
+  fetchStub
+    .mockResolvedValueOnce(Response.json({ id: tv.id, seasons: [seasonSummary] }))
+    .mockResolvedValueOnce(Response.json({ id: tv.id, "season/1": appendedSeason }));
+
+  await expect(catalog[read](tv.id)).resolves.toMatchObject(expected);
+});
+
+test.each([
+  ["missing", undefined],
+  ["misnumbered", { ...appendedSeason, season_number: 2, episodes: [] }],
+])("getShowEpisodeLists rejects a %s appended season", async (_label, season) => {
+  fetchStub
+    .mockResolvedValueOnce(Response.json({ id: tv.id, seasons: [seasonSummary] }))
+    .mockResolvedValueOnce(Response.json({ id: tv.id, "season/1": season }));
+
+  await expect(catalog.getShowEpisodeLists(tv.id)).rejects.toMatchObject(unavailable);
 });
 
 test("search keeps only films and shows, up to eight in TMDB order", async () => {
@@ -446,4 +479,11 @@ test.each([
   await vi.advanceTimersByTimeAsync(1);
   await expect(catalog.searchTitles("orchard")).resolves.toMatchObject([{ id: tv.id }]);
   expect(fetchStub).toHaveBeenCalledTimes(10);
+});
+
+test("C2 a supplied appended season ID must match its summary", async () => {
+  fetchStub
+    .mockResolvedValueOnce(Response.json({ id: tv.id, seasons: [seasonSummary] }))
+    .mockResolvedValueOnce(Response.json({ id: tv.id, "season/1": { ...appendedSeason, id: 999 } }));
+  await expect(catalog.getShowEpisodeLists(tv.id)).rejects.toMatchObject(unavailable);
 });

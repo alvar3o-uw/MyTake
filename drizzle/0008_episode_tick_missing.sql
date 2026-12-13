@@ -1,0 +1,1 @@
+ALTER TABLE "episode_ticks" ADD COLUMN "missing_at" timestamp;

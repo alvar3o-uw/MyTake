@@ -251,7 +251,12 @@ export function LibraryScreen({ library, search }: {
   function saved(entry: Entry, content: PanelContent, placement: Placement | null) {
     const { id, mediaType, tmdbId, status, rating, take } = entry;
     const title = content.kind === "add" ? content.title : content.item.title;
-    const item: LibraryItem = { id, mediaType, tmdbId, status, rating, take, title };
+    // A show's progress and hint stay with an unchanged status until the refreshed page has them (a status change
+    // clears the hint, and progress shows on Watching only).
+    const before = content.kind === "edit" && content.item.status === status ? content.item : null;
+    const item: LibraryItem = {
+      id, mediaType, tmdbId, status, rating, take, title, progress: before?.progress ?? null, newSeason: !!before?.newSeason,
+    };
     setAdded((items) => [...items.filter((other) => other.id !== id), item]);
     if (content.kind === "add") {
       setNotice({ name: content.title.name, placement, at: serializeLibraryQuery(query) });

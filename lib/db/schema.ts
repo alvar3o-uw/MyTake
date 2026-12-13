@@ -110,6 +110,7 @@ export const entries = pgTable(
     status: text("status", { enum: ["watchlist", "watching", "watched"] }).notNull(),
     rating: smallint("rating"),
     take: text("take"),
+    progressRevision: integer("progress_revision").default(0).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
   },
@@ -128,6 +129,51 @@ export const entries = pgTable(
   ],
 );
 
+export const episodeTicks = pgTable(
+  "episode_ticks",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    entryId: text("entry_id").notNull().references(() => entries.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    tmdbEpisodeId: integer("tmdb_episode_id").notNull(),
+    seasonNumber: integer("season_number"),
+    episodeNumber: integer("episode_number"),
+    tickedAt: timestamp("ticked_at").defaultNow().notNull(),
+    verifiedAt: timestamp("verified_at"),
+    missingAt: timestamp("missing_at"),
+  },
+  (table) => [
+    unique("episode_ticks_entry_episode_unique").on(table.entryId, table.tmdbEpisodeId),
+    index("episode_ticks_entry_numbers_idx").on(table.entryId, table.seasonNumber, table.episodeNumber),
+    check("episode_ticks_tmdb_episode_id_check", sql`${table.tmdbEpisodeId} > 0`),
+    check("episode_ticks_season_number_check", sql`${table.seasonNumber} >= 1`),
+    check("episode_ticks_episode_number_check", sql`${table.episodeNumber} >= 1`),
+    check("episode_ticks_copy_check", sql`(${table.seasonNumber} IS NULL) = (${table.episodeNumber} IS NULL)
+      AND (${table.seasonNumber} IS NULL) = (${table.verifiedAt} IS NULL)`),
+  ],
+);
+
+export const seasonRatings = pgTable(
+  "season_ratings",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    entryId: text("entry_id").notNull().references(() => entries.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    tmdbSeasonId: integer("tmdb_season_id").notNull(),
+    seasonNumber: integer("season_number"),
+    verifiedAt: timestamp("verified_at"),
+    rating: smallint("rating").notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
+  },
+  (table) => [
+    unique("season_ratings_entry_season_unique").on(table.entryId, table.tmdbSeasonId),
+    check("season_ratings_tmdb_season_id_check", sql`${table.tmdbSeasonId} > 0`),
+    check("season_ratings_season_number_check", sql`${table.seasonNumber} >= 1`),
+    check("season_ratings_copy_check", sql`(${table.seasonNumber} IS NULL) = (${table.verifiedAt} IS NULL)`),
+    check("season_ratings_rating_check", sql`${table.rating} BETWEEN 0 AND 100`),
+  ],
+);
+
 export const titles = pgTable(
   "titles",
   {
@@ -140,6 +186,8 @@ export const titles = pgTable(
     year: smallint("year"),
     medium: text("medium", { enum: ["Film", "TV", "Anime"] }),
     posterPath: text("poster_path"),
+    lastAiredSeason: smallint("last_aired_season"),
+    seasonCount: smallint("season_count"),
     refreshedAt: timestamp("refreshed_at"),
     checkedAt: timestamp("checked_at"),
   },
@@ -155,6 +203,10 @@ export const titles = pgTable(
       OR (${table.medium} = 'Film' AND ${table.mediaType} = 'movie')
       OR (${table.medium} = 'TV' AND ${table.mediaType} = 'tv')`),
     check("titles_poster_path_check", sql`${table.posterPath} ~* '^/[a-z0-9_.-]+[.](jpe?g|png|webp)$'`),
+    check("titles_last_aired_season_check", sql`${table.lastAiredSeason} >= 1`),
+    check("titles_season_count_check", sql`${table.seasonCount} >= 0`),
+    check("titles_season_summary_check", sql`(${table.mediaType} = 'tv' AND ${table.state} = 'ok')
+      OR (${table.lastAiredSeason} IS NULL AND ${table.seasonCount} IS NULL)`),
     check("titles_payload_check", sql`(
       ${table.state} = 'ok' AND ${table.name} IS NOT NULL AND ${table.name} !~ '^[[:space:]]*$'
       AND ${table.sortName} IS NOT NULL AND ${table.isRomaji} IS NOT NULL AND ${table.medium} IS NOT NULL

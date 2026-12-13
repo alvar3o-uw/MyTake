@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { getEntry, listLibrary, verifySession, type LibraryEntry } from "@/lib/dal";
+import { getEntry, listLibrary, verifySession, type LibraryEntry, type LibraryListItem } from "@/lib/dal";
 import { parseLibraryQuery, type LibrarySearchParams } from "@/lib/library-query";
 import { LibraryScreen } from "./library-screen";
 import type { LibraryItem } from "./types";
@@ -12,8 +12,11 @@ export const metadata: Metadata = {
 
 type LibrarySearch = Promise<LibrarySearchParams>;
 
-function toItem({ id, mediaType, tmdbId, status, rating, take, title }: LibraryEntry): LibraryItem {
-  return { id, mediaType, tmdbId, status, rating, take, title };
+function toItem(entry: LibraryEntry | LibraryListItem): LibraryItem {
+  const { id, mediaType, tmdbId, status, rating, take, title } = entry;
+  const progress = "progress" in entry ? entry.progress : null;
+  const newSeason = "newSeason" in entry && entry.newSeason;
+  return { id, mediaType, tmdbId, status, rating, take, title, progress, newSeason };
 }
 
 // The list streams after the top bar so search and add work while missing titles load.

@@ -11,7 +11,7 @@ const { auth, getDb, revalidatePath } = vi.hoisted(() => ({
   auth: { userId: "" }, getDb: vi.fn(), revalidatePath: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ cacheLife: vi.fn(), revalidatePath }));
+vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn(), revalidatePath }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("../lib/auth", () => ({ getAuth: () => ({ api: {
   getSession: async () => ({ user: { id: auth.userId } }),

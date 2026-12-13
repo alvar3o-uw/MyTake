@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), refres
 const add = vi.mocked(addEntryAction);
 const update = vi.mocked(updateEntryAction);
 const remove = vi.mocked(deleteEntryAction);
-const saved = { userId: "u1", createdAt: new Date(), updatedAt: new Date() };
+const saved = { userId: "u1", progressRevision: 0, createdAt: new Date(), updatedAt: new Date() };
 
 beforeEach(() => {
   vi.unstubAllGlobals();

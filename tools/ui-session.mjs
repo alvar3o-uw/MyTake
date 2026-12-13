@@ -1,8 +1,10 @@
 // Start a signed-in proxy for ui-check with MyTake running locally and the dev DATABASE_URL in .env.
-// node --env-file=.env tools/ui-session.mjs --app http://127.0.0.1:3000 --port 3100 [--seed sample|many|none]
+// node --env-file=.env tools/ui-session.mjs --app http://127.0.0.1:3000 --port 3100 [--seed sample|many|none|shows]
 // --seed many: the 12 sample entries plus 48 more (60 across films, TV and anime and every status, some Watching and
 // Watched with no rating), for paging and the filters; it loads the library until every title is stored (none
 // pending), so the first capture shows them all.
+// --seed shows: six real TMDB shows for the show page's states (F5), with episode ticks and a season rating copied
+// from TMDB's own episode lists (read with TMDB_READ_ACCESS_TOKEN, never printed).
 
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -28,6 +30,39 @@ const moreTitles = [
   ["movie", 872585], ["tv", 119051], ["tv", 30991], ["movie", 545611], ["movie", 4935], ["movie", 8392],
 ];
 
+// --seed shows: each show's status and which aired regular episodes are ticked ("all", or season → last episode).
+const shows = [
+  // Watching, partly ticked (the main state): S1 complete, S2 up to E5; S1 rated 8.8; S3 not aired; one special.
+  { tmdbId: 95396, status: "watching", rating: 91, take: "Office satire that turns into a thriller. The finale had me shouting at the screen.",
+    ticks: { 1: Infinity, 2: 5 }, seasonRating: [1, 88] },
+  // Watched with a new season: only S1 ticked, S2 aired since.
+  { tmdbId: 94605, status: "watched", rating: 90, take: "The rare adaptation that made me care about a game I've never played.",
+    ticks: { 1: Infinity } },
+  // Watchlist, no ticks.
+  { tmdbId: 26867, status: "watchlist", rating: null, take: "Everyone says to watch it slowly, one episode a night.", ticks: {} },
+  // An ended show, fully watched.
+  { tmdbId: 1396, status: "watched", rating: 95, take: null, ticks: "all" },
+  // One season ("Ep 3"), no specials.
+  { tmdbId: 87108, status: "watching", rating: 88, take: null, ticks: { 1: 3 } },
+  // Several seasons and no specials.
+  { tmdbId: 66732, status: "watching", rating: 80, take: null, ticks: { 1: Infinity } },
+];
+
+/** A show's regular seasons from TMDB: ids, numbers and air dates of every episode. */
+async function tmdbSeasons(tmdbId) {
+  const headers = { Authorization: `Bearer ${process.env.TMDB_READ_ACCESS_TOKEN}` };
+  const show = await (await fetch(`https://api.themoviedb.org/3/tv/${tmdbId}`, { headers })).json();
+  const numbers = show.seasons.map((season) => season.season_number).filter((number) => number >= 1);
+  const body = await (await fetch(
+    `https://api.themoviedb.org/3/tv/${tmdbId}?append_to_response=${numbers.map((n) => `season/${n}`).join(",")}`,
+    { headers },
+  )).json();
+  // An appended season's own id isn't reliable; the show's season list carries it.
+  return numbers.map((number) => ({
+    ...body[`season/${number}`], id: show.seasons.find((season) => season.season_number === number).id,
+  }));
+}
+
 /** Statuses in turn; every sixth Watching or Watched title has no rating, the rest 4.0 to 10.0. */
 function moreEntries() {
   return moreTitles.map(([mediaType, tmdbId], index) => {
@@ -47,7 +82,7 @@ function proxyHeaders(headers) {
   return forwarded;
 }
 
-let failure = "Expected --app <loopback HTTP(S) origin> --port <port> [--seed sample|many|none] with DATABASE_URL set";
+let failure = "Expected --app <loopback HTTP(S) origin> --port <port> [--seed sample|many|none|shows] with DATABASE_URL set";
 try {
   const { values } = parseArgs({
     options: {
@@ -60,16 +95,20 @@ try {
   const port = Number(values.port);
   if (!app || !["http:", "https:"].includes(app.protocol) ||
       !["127.0.0.1", "localhost", "[::1]"].includes(app.hostname) || app.href !== `${app.origin}/` ||
-      !Number.isInteger(port) || port < 1 || port > 65535 || !["sample", "many", "none"].includes(values.seed)) {
+      !Number.isInteger(port) || port < 1 || port > 65535 || !["sample", "many", "none", "shows"].includes(values.seed)) {
     throw new Error();
   }
 
   const { DATABASE_URL } = process.env;
   failure = "DATABASE_URL must point to the dev database for both seed modes";
   if (!DATABASE_URL) throw new Error();
-  const { user, entries, titles } = createRequire(import.meta.url)("../lib/db/schema.ts");
+  const { user, entries, titles, episodeTicks, seasonRatings } = createRequire(import.meta.url)("../lib/db/schema.ts");
   let sample = [];
-  if (values.seed !== "none") {
+  if (values.seed === "shows") {
+    failure = "TMDB_READ_ACCESS_TOKEN must be set for --seed shows";
+    if (!process.env.TMDB_READ_ACCESS_TOKEN) throw new Error();
+    sample = shows.map(({ tmdbId, status, rating, take }) => ({ mediaType: "tv", tmdbId, status, rating, take }));
+  } else if (values.seed !== "none") {
     failure = "Could not read the sample library";
     ({ entries: sample } = JSON.parse(await readFile(new URL("../fixtures/sample-library.json", import.meta.url), "utf8")));
   }
@@ -111,7 +150,30 @@ try {
   if (sample.length) {
     failure = "Could not insert the sample library";
     const db = drizzle(neon(DATABASE_URL));
-    await db.insert(entries).values(sample.map((entry) => ({ ...entry, userId })));
+    const inserted = await db.insert(entries).values(sample.map((entry) => ({ ...entry, userId })))
+      .returning({ id: entries.id, tmdbId: entries.tmdbId });
+
+    if (values.seed === "shows") {
+      failure = "Could not seed the shows' ticks from TMDB";
+      const today = new Date().toISOString().slice(0, 10);
+      const verifiedAt = new Date();
+      for (const show of shows) {
+        const entryId = inserted.find(({ tmdbId }) => tmdbId === show.tmdbId).id;
+        const seasons = await tmdbSeasons(show.tmdbId);
+        const ticks = seasons.flatMap((season) => season.episodes
+          .filter(({ season_number: s, episode_number: e, air_date: aired }) => aired && aired <= today
+            && (show.ticks === "all" || e <= (show.ticks[s] ?? 0)))
+          .map(({ id, season_number: seasonNumber, episode_number: episodeNumber }) => ({
+            entryId, userId, tmdbEpisodeId: id, seasonNumber, episodeNumber, verifiedAt,
+          })));
+        if (ticks.length) await db.insert(episodeTicks).values(ticks);
+        if (show.seasonRating) {
+          const [seasonNumber, rating] = show.seasonRating;
+          const season = seasons.find(({ season_number: number }) => number === seasonNumber);
+          await db.insert(seasonRatings).values({ entryId, userId, tmdbSeasonId: season.id, seasonNumber, verifiedAt, rating });
+        }
+      }
+    }
 
     // 60 titles can outrun a view's 2.5 s fill budget: views fill what's left after their reply, 8 at a time, so
     // load the library until none of this account's titles is missing or pending.

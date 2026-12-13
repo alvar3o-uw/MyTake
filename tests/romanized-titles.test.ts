@@ -1,14 +1,13 @@
 import { PGlite } from "@electric-sql/pglite";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { drizzle, PgliteSession } from "drizzle-orm/pglite";
+import { PgliteSession } from "drizzle-orm/pglite";
 import { expect, test, vi } from "vitest";
-import { titles } from "../lib/db/schema";
 import { checkTitle } from "../lib/tmdb";
 import { requestTmdb } from "../lib/tmdb/request";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ cacheLife: vi.fn() }));
+vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn() }));
 vi.mock("../lib/tmdb/request", { spy: true });
 
 test.each([
@@ -35,7 +34,6 @@ test.each([
 test("the migration makes ok romaji copies due while keeping them readable", async () => {
   const pg = new PGlite();
   try {
-    const db = drizzle(pg);
     const config = { migrationsFolder: "drizzle" };
     const migrations = readMigrationFiles(config);
     const dialect = new PgDialect();
@@ -46,26 +44,27 @@ test("the migration makes ok romaji copies due while keeping them readable", asy
     const now = Date.now();
     const recent = new Date(now - 3 * day);
     const nearExpiry = new Date(now - 145 * day);
-    const copy = { mediaType: "tv", state: "ok", medium: "TV", checkedAt: recent } as const;
-    await db.insert(titles).values([
-      { ...copy, tmdbId: 1, name: "Iroha", sortName: "iroha", isRomaji: true, refreshedAt: recent },
-      { ...copy, tmdbId: 2, name: "Other show", sortName: "other show", isRomaji: false, refreshedAt: recent },
-      { mediaType: "tv", tmdbId: 3, state: "gone", checkedAt: recent },
-      { ...copy, tmdbId: 4, name: "Haiku", sortName: "haiku", isRomaji: true, refreshedAt: nearExpiry, checkedAt: nearExpiry },
-    ]);
-    const before = await db.select().from(titles).orderBy(titles.tmdbId);
+    await pg.query(`
+      INSERT INTO titles (media_type, tmdb_id, state, medium, checked_at, name, sort_name, is_romaji, refreshed_at)
+      VALUES ('tv', 1, 'ok', 'TV', $1, 'Iroha', 'iroha', true, $1),
+             ('tv', 2, 'ok', 'TV', $1, 'Other show', 'other show', false, $1),
+             ('tv', 3, 'gone', NULL, $1, NULL, NULL, NULL, NULL),
+             ('tv', 4, 'ok', 'TV', $2, 'Haiku', 'haiku', true, $2)
+    `, [recent.toISOString(), nearExpiry.toISOString()]);
+    const read = async () => (await pg.query<{ refreshed_at: Date | null }>("SELECT * FROM titles ORDER BY tmdb_id")).rows;
+    const before = await read();
 
     await dialect.migrate(migrations.slice(6, 7), session, config);
 
-    const after = await db.select().from(titles).orderBy(titles.tmdbId);
+    const after = await read();
     expect(after).toEqual([
-      { ...before[0], refreshedAt: expect.any(Date) },
+      { ...before[0], refreshed_at: expect.any(Date) },
       before[1],
       before[2],
-      { ...before[3], refreshedAt: expect.any(Date) },
+      { ...before[3], refreshed_at: expect.any(Date) },
     ]);
     for (const row of [after[0], after[3]]) {
-      const refreshed = row.refreshedAt!.getTime();
+      const refreshed = row.refreshed_at!.getTime();
       expect(refreshed).toBeLessThan(now - 30 * day);
       expect(refreshed).toBeGreaterThan(now - 150 * day);
     }
