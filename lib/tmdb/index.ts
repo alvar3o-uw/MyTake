@@ -50,6 +50,19 @@ function positiveId(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
+function tmdbInteger(value: unknown, minimum = 1): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < minimum || value > 2_147_483_647) {
+    throw new TmdbError("unavailable");
+  }
+  return value;
+}
+
+function airDate(value: unknown) {
+  const date = string(value ?? "");
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new TmdbError("unavailable");
+  return date || null;
+}
+
 function titleFields(mediaType: MediaType, row: Record<string, unknown>) {
   const { id } = row;
   const keys = titleKeys[mediaType];
@@ -152,17 +165,17 @@ async function cachedTitle(mediaType: MediaType, id: number, priority: "library"
   return title;
 }
 
-async function getCachedTitle(mediaType: MediaType, id: number, priority: "library" | "interactive") {
-  try {
-    return await cachedTitle(mediaType, id, priority);
-  } catch (error) {
-    // React can serialize errors crossing the cache boundary with only their digest.
-    if (error instanceof Error && "digest" in error) {
-      if (error.digest === "MYTAKE_TMDB_not-found") throw new TmdbError("not-found");
-      if (error.digest === "MYTAKE_TMDB_unavailable") throw new TmdbError("unavailable");
-    }
-    throw error;
+function restoreTmdbError(error: unknown): never {
+  // React can serialize errors crossing the cache boundary with only their digest.
+  if (error instanceof Error && "digest" in error) {
+    if (error.digest === "MYTAKE_TMDB_not-found") throw new TmdbError("not-found");
+    if (error.digest === "MYTAKE_TMDB_unavailable") throw new TmdbError("unavailable");
   }
+  throw error;
+}
+
+function getCachedTitle(mediaType: MediaType, id: number, priority: "library" | "interactive") {
+  return cachedTitle(mediaType, id, priority).catch(restoreTmdbError);
 }
 
 export function getTitleDetails(mediaType: MediaType, id: number) {
@@ -176,6 +189,99 @@ export async function checkTitle(mediaType: MediaType, id: number, signal?: Abor
 
 export function fetchTitleForRefresh(mediaType: MediaType, id: number, signal: AbortSignal) {
   return fetchTitle(mediaType, id, "library", signal);
+}
+
+export async function getShowSeasons(tmdbId: number, signal?: AbortSignal) {
+  tmdbInteger(tmdbId);
+  const row = object(await requestTmdb({ path: `/3/tv/${tmdbId}`, params: {} }, "library", signal));
+  if (row.id !== tmdbId) throw new TmdbError("unavailable");
+  const seasons = list(row.seasons).map((value) => {
+    const season = object(value);
+    return {
+      id: tmdbInteger(season.id),
+      seasonNumber: tmdbInteger(season.season_number, 0),
+      episodeCount: tmdbInteger(season.episode_count, 0),
+      airDate: airDate(season.air_date),
+    };
+  });
+  if (new Set(seasons.map((season) => season.seasonNumber)).size !== seasons.length) {
+    throw new TmdbError("unavailable");
+  }
+  return seasons.sort((a, b) => a.seasonNumber - b.seasonNumber);
+}
+
+function compactSeason(value: unknown, seasonNumber: number, fetchedAt: Date) {
+  const season = object(value);
+  if (season.season_number !== seasonNumber) throw new TmdbError("unavailable");
+  const episodes = list(season.episodes).map((value) => {
+    const episode = object(value);
+    if (episode.season_number !== seasonNumber) throw new TmdbError("unavailable");
+    return {
+      id: tmdbInteger(episode.id),
+      seasonNumber,
+      episodeNumber: tmdbInteger(episode.episode_number),
+      name: string(episode.name),
+      airDate: airDate(episode.air_date),
+    };
+  });
+  return {
+    id: tmdbInteger(season.id),
+    seasonNumber,
+    fetchedAt,
+    episodes: episodes.sort((a, b) => a.episodeNumber - b.episodeNumber),
+  };
+}
+
+export type SeasonEpisodes = ReturnType<typeof compactSeason>;
+
+async function cachedSeasonEpisodes(tmdbId: number, seasonNumber: number) {
+  "use cache: remote";
+  cacheLife({ revalidate: 86400, expire: 2592000 });
+  const season = await requestTmdb({
+    path: `/3/tv/${tmdbId}/season/${seasonNumber}`, params: {}, title: true,
+  }, "library");
+  return compactSeason(season, seasonNumber, new Date());
+}
+
+export async function getSeasonEpisodes(tmdbId: number, seasonNumber: number) {
+  tmdbInteger(tmdbId);
+  tmdbInteger(seasonNumber, 0);
+  return cachedSeasonEpisodes(tmdbId, seasonNumber).catch(restoreTmdbError);
+}
+
+const EPISODE_LIST_BUDGET_MS = 10_000;
+const TMDB_APPEND_LIMIT = 20;
+
+export async function getShowEpisodeLists(tmdbId: number, throughSeason = Infinity) {
+  const deadline = performance.now() + EPISODE_LIST_BUDGET_MS;
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(EPISODE_LIST_BUDGET_MS)]);
+  try {
+    const seasons = (await getShowSeasons(tmdbId, signal))
+      .filter(({ seasonNumber }) => seasonNumber >= 1 && seasonNumber <= throughSeason);
+    const batches = [];
+    for (let start = 0; start < seasons.length; start += TMDB_APPEND_LIMIT) {
+      const batch = seasons.slice(start, start + TMDB_APPEND_LIMIT);
+      const keys = batch.map(({ seasonNumber }) => `season/${seasonNumber}`);
+      batches.push(requestTmdb({
+        path: `/3/tv/${tmdbId}`, params: { append_to_response: keys.join(",") },
+      }, "library", signal).then((value) => {
+        const fetchedAt = new Date();
+        const body = object(value);
+        if (body.id !== tmdbId) throw new TmdbError("unavailable");
+        return batch.map(({ id, seasonNumber }, index) => {
+          const season = compactSeason(body[keys[index]], seasonNumber, fetchedAt);
+          if (season.id !== id) throw new TmdbError("unavailable");
+          return season;
+        });
+      }));
+    }
+    const lists = (await Promise.all(batches)).flat();
+    if (signal.aborted || performance.now() >= deadline) throw new TmdbError("unavailable");
+    return lists;
+  } finally {
+    controller.abort();
+  }
 }
 
 export async function searchTitles(query: string): Promise<CatalogTitle[]> {

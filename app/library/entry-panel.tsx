@@ -158,6 +158,7 @@ function EntryForm({ content, onSaved, onDeleted, search }: {
       // failure joins the transition (updates after an await join it only when wrapped), so the error and the button
       // leaving its busy state show together.
       if (result.ok) return onSaved(result.entry, content, result.placement ?? null);
+      if (result.error === "confirm-needed") return; // The Watchlist confirmation UI lands with the show page.
       startSave(() => setErrors({ form: messages[result.error] }));
     });
   }

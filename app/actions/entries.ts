@@ -1,12 +1,18 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { addEntry, deleteEntry, entryPage, updateEntry, type EntryResult } from "../../lib/dal";
+import {
+  addEntry, deleteEntry, entryPage, markSeasonWatched, rateSeason, tickEpisode, tickUpToHere, untickEpisode,
+  updateEntry, type UpdateEntryResult,
+} from "../../lib/dal";
 import { databaseErrorCode } from "../../lib/db/errors";
 import { parseLibraryQuery, type LibrarySearchParams } from "../../lib/library-query";
 
-function refreshLibrary(result: EntryResult) {
-  if (result.ok) revalidatePath("/library");
+function refreshLibrary<Result extends UpdateEntryResult>(result: Result, refreshShow = false) {
+  if (result.ok) {
+    revalidatePath("/library");
+    if (refreshShow && result.entry.mediaType === "tv") revalidatePath(`/shows/${result.entry.id}`);
+  }
   return result;
 }
 
@@ -22,9 +28,29 @@ export async function addEntryAction(form: FormData, search?: LibrarySearchParam
 }
 
 export async function updateEntryAction(form: FormData) {
-  return refreshLibrary(await updateEntry(Object.fromEntries(form)));
+  return refreshLibrary(await updateEntry(Object.fromEntries(form)), true);
 }
 
 export async function deleteEntryAction(form: FormData) {
   return refreshLibrary(await deleteEntry(Object.fromEntries(form)));
+}
+
+export async function tickEpisodeAction(form: FormData) {
+  return refreshLibrary(await tickEpisode(Object.fromEntries(form)), true);
+}
+
+export async function untickEpisodeAction(form: FormData) {
+  return refreshLibrary(await untickEpisode(Object.fromEntries(form)), true);
+}
+
+export async function markSeasonWatchedAction(form: FormData) {
+  return refreshLibrary(await markSeasonWatched(Object.fromEntries(form)), true);
+}
+
+export async function tickUpToHereAction(form: FormData) {
+  return refreshLibrary(await tickUpToHere(Object.fromEntries(form)), true);
+}
+
+export async function rateSeasonAction(form: FormData) {
+  return refreshLibrary(await rateSeason(Object.fromEntries(form)), true);
 }
