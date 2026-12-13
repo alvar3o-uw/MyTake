@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 
+# Local UI session credentials
+/.ui-session/
+
 # macOS
 .DS_Store
 
