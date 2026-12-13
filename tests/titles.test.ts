@@ -114,7 +114,9 @@ test("AC2 makes one attempt per key and sorts unavailable titles last", async ()
 
   const first = await listed();
   expect(first[0]).toMatchObject({ ...seeded[2], title: { name: "Paper Beacon" } });
-  expect(first.slice(1)).toEqual(expect.arrayContaining(seeded.slice(0, 2).map((entry) => ({ ...entry, title: null }))));
+  expect(first.slice(1)).toEqual(expect.arrayContaining(seeded.slice(0, 2).map((entry) => ({
+    ...entry, title: null, progress: null, newSeason: false,
+  }))));
   expect(fetchCatalog).toHaveBeenCalledTimes(3);
   expect(await listed()).toEqual(first);
   expect(await getEntry(seeded[0].id)).toMatchObject({ title: null });

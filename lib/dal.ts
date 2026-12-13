@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, count, desc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
@@ -74,7 +74,8 @@ async function requireUserId() {
 
 export type Entry = typeof entries.$inferSelect;
 export type LibraryEntry = Entry & { title: CatalogTitle | null };
-export type LibraryListing<Item = LibraryEntry> = { items: Item[]; total: number; page: number; pageCount: number };
+export type LibraryListItem = LibraryEntry & { progress: string | null; newSeason: boolean };
+export type LibraryListing<Item = LibraryListItem> = { items: Item[]; total: number; page: number; pageCount: number };
 type StoredTitle = typeof titles.$inferSelect;
 type SampleEntry = Pick<Entry, "mediaType" | "tmdbId" | "status" | "rating" | "take">;
 type TitleReference = Pick<Entry, "mediaType" | "tmdbId">;
@@ -445,16 +446,35 @@ async function availableFromTmdb<T>(load: Promise<T>) {
   }
 }
 
+function visibleTickFilter(entry: Pick<Entry, "id" | "userId"> | Pick<typeof entries, "id" | "userId">, cutoff: Date) {
+  return and(
+    eq(episodeTicks.entryId, entry.id), eq(episodeTicks.userId, entry.userId),
+    gte(episodeTicks.verifiedAt, cutoff), isNull(episodeTicks.missingAt),
+    gte(episodeTicks.seasonNumber, 1), isNotNull(episodeTicks.episodeNumber),
+  );
+}
+
 async function visibleTicks(db: Pick<ReturnType<typeof getDb>, "select">, entry: Entry, cutoff: Date) {
   const ticks = await db.select({
     tmdbEpisodeId: episodeTicks.tmdbEpisodeId, seasonNumber: episodeTicks.seasonNumber,
     episodeNumber: episodeTicks.episodeNumber,
-  }).from(episodeTicks).where(and(
-    eq(episodeTicks.entryId, entry.id), eq(episodeTicks.userId, entry.userId),
-    gte(episodeTicks.verifiedAt, cutoff), isNull(episodeTicks.missingAt),
-  )).orderBy(episodeTicks.seasonNumber, episodeTicks.episodeNumber, episodeTicks.tmdbEpisodeId);
+  }).from(episodeTicks).where(visibleTickFilter(entry, cutoff))
+    .orderBy(episodeTicks.seasonNumber, episodeTicks.episodeNumber, episodeTicks.tmdbEpisodeId);
   return ticks.flatMap(({ tmdbEpisodeId, seasonNumber, episodeNumber }) =>
     seasonNumber === null || episodeNumber === null ? [] : [{ tmdbEpisodeId, seasonNumber, episodeNumber }]);
+}
+
+function showProgress(
+  status: Entry["status"],
+  latest: Pick<typeof episodeTicks.$inferSelect, "seasonNumber" | "episodeNumber"> | null,
+  summary: Pick<StoredTitle, "seasonCount" | "lastAiredSeason"> | null,
+) {
+  if (latest?.seasonNumber == null || latest.episodeNumber === null) return { progress: null, newSeason: false };
+  const { seasonNumber, episodeNumber } = latest;
+  return {
+    progress: summary?.seasonCount === 1 ? `Ep ${episodeNumber}` : `S${seasonNumber}E${episodeNumber}`,
+    newSeason: status === "watched" && summary?.lastAiredSeason != null && summary.lastAiredSeason > seasonNumber,
+  };
 }
 
 function hasAired(date: string | null, today: string) {
@@ -513,13 +533,9 @@ export async function getShow(id: string): Promise<ShowRead | null> {
     const useTitleSummary = header.title && row.title?.refreshedAt
       && (!catalogue || row.title.refreshedAt > catalogue.fetchedAt);
     const seasonCount = useTitleSummary ? row.title?.seasonCount ?? seasons.length : seasons.length;
-    const lastAiredSeason = useTitleSummary ? row.title?.lastAiredSeason : latestAired;
+    const lastAiredSeason = useTitleSummary ? row.title?.lastAiredSeason ?? null : latestAired;
     const latest = ticks.at(-1);
-    const progress = latest
-      ? seasonCount === 1 ? `Ep ${latest.episodeNumber}` : `S${latest.seasonNumber}E${latest.episodeNumber}`
-      : null;
-    const newSeason = header.status === "watched" && !!latest && lastAiredSeason != null
-      && lastAiredSeason > latest.seasonNumber;
+    const { progress, newSeason } = showProgress(header.status, latest ?? null, { seasonCount, lastAiredSeason });
 
     const tickById = new Map(ticks.map((tick) => [tick.tmdbEpisodeId, tick]));
     const aired = catalogue?.lists.flatMap(({ episodes }) => episodes.filter(({ airDate }) => hasAired(airDate, today)));
@@ -618,9 +634,19 @@ export async function listLibrary(query: LibraryQuery, schedule: Scheduler = aft
     const [{ total }] = await tx.select({ total: count() }).from(entries).leftJoin(titles, titleJoin).where(where);
     const pageCount = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(query.page, pageCount);
-    const rows = await tx.select(libraryColumns).from(entries).leftJoin(titles, titleJoin).where(where)
+    const latest = tx.select({ seasonNumber: episodeTicks.seasonNumber, episodeNumber: episodeTicks.episodeNumber })
+      .from(episodeTicks).where(and(eq(entries.mediaType, "tv"), visibleTickFilter(entries, cutoff)))
+      .orderBy(desc(episodeTicks.seasonNumber), desc(episodeTicks.episodeNumber)).limit(1).as("latest_tick");
+    const rows = await tx.select({
+      ...libraryColumns, latest: { seasonNumber: latest.seasonNumber, episodeNumber: latest.episodeNumber },
+    }).from(entries).leftJoin(titles, titleJoin).leftJoinLateral(latest, sql`true`).where(where)
       .orderBy(...libraryOrder(query.sort, cutoff)).limit(pageSize).offset((page - 1) * pageSize);
-    return { items: rows.map((row) => libraryEntry(row, cutoff)), total, page, pageCount };
+    const items = rows.map((row) => {
+      const item = libraryEntry(row, cutoff);
+      const { progress, newSeason } = showProgress(item.status, row.latest, item.title ? row.title : null);
+      return { ...item, progress: item.status === "watching" ? progress : null, newSeason };
+    });
+    return { items, total, page, pageCount };
   }, { readOnlySnapshot: true });
   refreshTitles(userId, schedule, deferMissing);
   return listing;
