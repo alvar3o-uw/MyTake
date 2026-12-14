@@ -37,9 +37,10 @@ const shows = [
   // Watching, partly ticked (the main state): S1 complete, S2 up to E5; S1 rated 8.8; S3 not aired; one special.
   { tmdbId: 95396, status: "watching", rating: 91, take: "Office satire that turns into a thriller. The finale had me shouting at the screen.",
     ticks: { 1: Infinity, 2: 5 }, seasonRating: [1, 88] },
-  // Watched with a new season: only S1 ticked, S2 aired since.
-  { tmdbId: 94605, status: "watched", rating: 90, take: "The rare adaptation that made me care about a game I've never played.",
-    ticks: { 1: Infinity } },
+  // A new season: only S1 ticked, S2 aired since, so the nightly job moved it back from Watched to Watching with its
+  // New Season notice.
+  { tmdbId: 94605, status: "watching", sweepNewSeason: true, rating: 90,
+    take: "The rare adaptation that made me care about a game I've never played.", ticks: { 1: Infinity } },
   // Watchlist, no ticks.
   { tmdbId: 26867, status: "watchlist", rating: null, take: null, ticks: {} },
   // An ended show, fully watched.
@@ -116,7 +117,8 @@ async function run() {
   if (values.seed === "shows") {
     failure = "TMDB_READ_ACCESS_TOKEN must be set for --seed shows";
     if (!process.env.TMDB_READ_ACCESS_TOKEN) throw new Error();
-    sample = shows.map(({ tmdbId, status, rating, take }) => ({ mediaType: "tv", tmdbId, status, rating, take }));
+    sample = shows.map(({ tmdbId, status, sweepNewSeason = null, rating, take }) =>
+      ({ mediaType: "tv", tmdbId, status, sweepNewSeason, rating, take }));
   } else if (values.seed !== "none") {
     failure = "Could not read the sample library";
     ({ entries: sample } = JSON.parse(await readFile(new URL("../fixtures/sample-library.json", import.meta.url), "utf8")));

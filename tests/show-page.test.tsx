@@ -74,7 +74,8 @@ test("Watching, partly ticked: header, progress, the open season, folded seasons
   expect(within(status).getByRole("button", { name: "Watching" }).getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByText("9.1")).toBeTruthy();
   expect(screen.getByText("Office satire that turns into a thriller.")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Edit rating and take" }).getAttribute("href")).toBe(`/library?entry=${SHOW_ID}`);
+  // The rating and take edit in place (AC11d, tests/show-header.test.tsx), so the old link to the panel is gone.
+  expect(screen.queryByRole("link", { name: /Edit rating and take/i })).toBeNull();
 
   expect(screen.getByRole("heading", { level: 2, name: "Watched up to S2E2" })).toBeTruthy();
   expect(screen.getByText("5 of 6 aired episodes · specials not counted")).toBeTruthy();
@@ -642,16 +643,18 @@ test("Mark season watched on a folded season that fails: the inline error, and t
   await act(async () => save.settle({ ok: false, error: "title-unavailable" }));
 });
 
-test("no motion on ticks: the bar jumps, the tick doesn't scale; the colour fill stays (S-6)", async () => {
+// F5b's Q31 replaced S-6's jumping bar: the fill eases to its new width (250ms); a tick still doesn't scale when
+// pressed (only Watched's one-off pop does, AC11k).
+test("a single tick doesn't scale; the bar eases 250ms; the colour fill stays (S-6, Q31)", async () => {
   const sheet = addShowStyles();
   await renderShow(watching);
 
   const fill = screen.getByRole("progressbar", { name: "Episodes watched" }).querySelector("i")!;
-  expect(getComputedStyle(fill).transitionProperty || "none").not.toContain("transform");
-  expect(getComputedStyle(fill).transition || "none").not.toContain("transform");
+  expect(getComputedStyle(fill).transitionProperty).toBe("transform");
+  expect(getComputedStyle(fill).transitionDuration).toMatch(/^(0\.25s|250ms)$/);
   const tickRules = [...sheet.cssRules].filter((rule): rule is CSSStyleRule =>
-    rule instanceof CSSStyleRule && /\.show-tick\b/.test(rule.selectorText));
-  expect(tickRules.some((rule) => rule.style.transform && rule.style.transform !== "none")).toBe(false);
+    rule instanceof CSSStyleRule && /\.show-tick\b/.test(rule.selectorText) && !rule.selectorText.includes("[data-pop]"));
+  expect(tickRules.some((rule) => (rule.style.transform && rule.style.transform !== "none") || rule.style.animation)).toBe(false);
   const tickStyle = getComputedStyle(box("S2E3 · Attic Window"));
   expect(tickStyle.transitionProperty).toContain("background-color");
   expect(tickStyle.transitionDuration).toMatch(/^(0\.2s|200ms)\b/); // the 200ms colour fill stays

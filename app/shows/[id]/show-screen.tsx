@@ -1,25 +1,25 @@
 "use client";
 
-import { ArrowDown, Check, ChevronDown, Ellipsis } from "lucide-react";
-import Link from "next/link";
+import { ArrowDown, Check, ChevronDown, Ellipsis, Pencil } from "lucide-react";
 import {
   useEffect, useId, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type FormEvent,
-  type MouseEvent, type ReactNode, type Ref,
+  type CSSProperties, type MouseEvent, type ReactNode, type Ref,
 } from "react";
 import {
-  loadShowSeasonAction, markSeasonWatchedAction, rateSeasonAction, setShowStatusAction, tickEpisodeAction,
-  tickUpToHereAction, tickUpToSeasonAction, untickEpisodeAction, untickFromHereAction,
+  loadShowSeasonAction, markSeasonWatchedAction, rateSeasonAction, saveEntryFieldAction, setShowStatusAction,
+  tickEpisodeAction, tickUpToHereAction, tickUpToSeasonAction, untickEpisodeAction, untickFromHereAction,
 } from "@/app/actions/entries";
 import {
-  CAUGHT_UP_ERROR, formatRating, Poster, QuoteMark, ratingProblem, ScoreRing, StatusIcon, statuses, titleMeta, UNAVAILABLE,
-  type Status,
+  CAUGHT_UP_ERROR, formatRating, Poster, QuoteMark, RATING_ERROR, ratingProblem, StatusIcon, statuses, titleMeta,
+  UNAVAILABLE, type Status,
 } from "@/app/library/badges";
 import { useDelayedFlag, useNoHover } from "@/app/library/hooks";
 import { WatchlistConfirm, type ConfirmAsk } from "@/app/library/watchlist-confirm";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { ShowFrame } from "./frame";
@@ -40,7 +40,7 @@ type Change =
   | { kind: "tick"; episodes: Tick[] }
   | { kind: "untick"; episode: Tick }
   | { kind: "untick-from"; from: Tick }
-  | { kind: "status"; status: Status; cleared?: boolean };
+  | { kind: "status"; status: Status; cleared?: boolean; episodes?: Tick[] };
 
 /** A change this tab saved, with the progress revision the server gave it. */
 type Saved = { change: Change; revision: number };
@@ -52,14 +52,28 @@ type Loaded = { state: "loading" } | { state: "failed" } | { state: "ready"; lis
 // under the pointer (craft.md's double-click Ban).
 const SCROLL_GUARD_MS = 400;
 const SPECIALS = 0;
+// "Next" outlines its row this long, then the outline fades (AC11e).
+const OUTLINE_MS = 1500;
+// Watched's pop (AC11k): each tick pops for 200ms, the last starting 100ms after the first, so 300ms in all; the rows
+// keep the attribute a little longer, then lose it, so a season folded and opened later doesn't pop again.
+const POP_SPREAD_MS = 100;
+const POP_CLEAR_MS = 400;
+// A label fades out over this long before it leaves the page (the CSS's 200ms).
+const FADE_MS = 200;
+const TAKE_LIMIT = 500;
 
 const SAVE_FAILED: Record<string, string> = {
   "title-unavailable": "TMDB isn't answering, try again in a minute.",
   "entry-not-found": "This show is no longer in your library.",
   "title-not-found": "TMDB no longer has this show.",
   "invalid-input": "Reload the page and try again.",
+  "on-watchlist": "This show is on your Watchlist now. Reload the page.",
 };
 const CONNECTION = "Check your connection and try again.";
+const LABELS = { "Caught up": "Caught Up", "New episode": "New Episode", "New season": "New Season" } as const;
+type Label = (typeof LABELS)[keyof typeof LABELS];
+
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function failure(prefix: string, result: WriteResult | Awaited<ReturnType<typeof setShowStatusAction>> | null) {
   if (result && !result.ok && result.error === "caught-up") return CAUGHT_UP_ERROR;
@@ -69,7 +83,10 @@ function failure(prefix: string, result: WriteResult | Awaited<ReturnType<typeof
 
 function apply(progress: Progress, change: Change): Progress {
   if (change.kind === "status") {
-    return { status: change.status, ticks: change.cleared ? new Map() : progress.ticks };
+    const ticks = change.cleared ? new Map<number, Tick>() : new Map(progress.ticks);
+    // Watched ticks every aired episode (AC11k): the ones this page has show at once.
+    for (const episode of change.episodes ?? []) ticks.set(episode.id, episode);
+    return { status: change.status, ticks };
   }
   const ticks = new Map(progress.ticks);
   if (change.kind === "untick" || change.kind === "untick-from") {
@@ -135,6 +152,8 @@ export function ShowScreen({ show }: { show: ShowView }) {
   // What this tab saved wins until the refreshed page arrives; from then on the server's page wins.
   const [saved, setSaved] = useState<Saved[]>([]);
   const [ratings, setRatings] = useState<Record<number, number | null>>({});
+  // The show's rating and take as this tab saved them, until the refreshed page has them.
+  const [entrySaved, setEntrySaved] = useState<{ rating?: number | null; take?: string | null }>({});
   const [seen, setSeen] = useState(show);
   const [loaded, setLoaded] = useState<Record<number, Loaded>>({});
   if (show !== seen) {
@@ -148,6 +167,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
     setSeen(show);
     setSaved([]);
     setRatings({});
+    setEntrySaved({});
   }
 
   // The page's ticks, then, in revision order, this tab's saves and any season read since that is newer than the
@@ -180,6 +200,8 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const [turning, setTurning] = useState<number | null>(null);
   const focusTarget = useRef<number | null>(null); // "Next"'s episode, until its row is on the page
   const ticksIgnoredUntil = useRef(0);
+  const [outlined, setOutlined] = useState<number | null>(null); // "Next"'s row, outlined for OUTLINE_MS
+  const [popping, setPopping] = useState<ReadonlyMap<number, number> | null>(null); // Watched's pop delays, by episode
 
   const listOf = (seasonNumber: number): Loaded | undefined =>
     show.openSeason?.seasonNumber === seasonNumber
@@ -209,15 +231,28 @@ export function ShowScreen({ show }: { show: ShowView }) {
     : known.find((episode) => episode.aired && !progress.ticks.has(episode.id) && after(episode))
       ?? (show.nextEpisode && !progress.ticks.has(show.nextEpisode.id) && after(show.nextEpisode) ? show.nextEpisode : null);
 
-  // "Next" (and a season opened for it) focuses its row's tick once the row is on the page.
+  // "Next" (and a season opened for it) scrolls to its row once it's on the page (smoothly, or at once under reduced
+  // motion) and focuses its tick (AC11e).
   useEffect(() => {
-    if (focusTarget.current === null) return;
-    const tick = document.getElementById(`show-ep-${focusTarget.current}`);
+    const id = focusTarget.current;
+    if (id === null) return;
+    const tick = document.getElementById(`show-ep-${id}`);
     if (!tick) return;
     focusTarget.current = null;
-    tick.closest("li")?.scrollIntoView({ block: "center" });
+    tick.closest("li")?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "instant" : "smooth" });
     tick.focus({ preventScroll: true });
   });
+  // Its outline clears OUTLINE_MS after the row is on the page (its season may still be loading when Next is pressed).
+  useEffect(() => {
+    if (outlined === null || !document.getElementById(`show-ep-${outlined}`)) return;
+    const timer = setTimeout(() => setOutlined(null), OUTLINE_MS);
+    return () => clearTimeout(timer);
+  }, [outlined, loaded]);
+  useEffect(() => {
+    if (!popping) return;
+    const timer = setTimeout(() => setPopping(null), POP_CLEAR_MS);
+    return () => clearTimeout(timer);
+  }, [popping]);
 
   function setError(key: string, message: string | null) {
     setErrors((all) => {
@@ -257,6 +292,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
     if (!next) return;
     ticksIgnoredUntil.current = Date.now() + SCROLL_GUARD_MS;
     focusTarget.current = next.id;
+    setOutlined(next.id);
     setTurning(null);
     open(next.seasonNumber); // re-renders, so the effect above finds the row (now, or once its season loads)
   }
@@ -350,10 +386,15 @@ export function ShowScreen({ show }: { show: ShowView }) {
       });
   }
 
-  // Status only (C1): the server keeps the entry's current rating and take.
+  // Status only (C1): the server keeps the entry's current rating and take. Watched ticks the remaining aired
+  // episodes this page has at once, each with a staggered pop (AC11k).
   function changeStatus(status: Status) {
     if (status === progress.status) return;
-    const optimistic: Change = { kind: "status", status };
+    const episodes = status === "watched"
+      ? known.filter((episode) => episode.aired && !progress.ticks.has(episode.id)).map(asTick) : [];
+    const optimistic: Change = { kind: "status", status, episodes };
+    const step = POP_SPREAD_MS / Math.max(1, episodes.length - 1);
+    if (episodes.length) setPopping(new Map(episodes.map((episode, index) => [episode.id, Math.round(index * step)])));
     setError("status", null);
     startStatus(async () => {
       change(optimistic);
@@ -361,7 +402,9 @@ export function ShowScreen({ show }: { show: ShowView }) {
       startStatus(() => {
         if (result?.ok) {
           const { status: now, progressRevision: revision } = result.entry;
-          setSaved((all) => [...all, { change: { kind: "status", status: now, cleared: status === "watchlist" }, revision }]);
+          const kept = now === "watched" ? episodes : undefined;
+          setSaved((all) => [...all,
+            { change: { kind: "status", status: now, cleared: status === "watchlist", episodes: kept }, revision }]);
         } else if (result?.error === "confirm-needed") {
           const { tickCount, seasonRatingCount, progressRevision } = result;
           setAsk({ tickCount, seasonRatingCount, progressRevision });
@@ -393,7 +436,18 @@ export function ShowScreen({ show }: { show: ShowView }) {
     untickFrom: episode.aired && !!ticks.length && byAiring(ticks.at(-1)!, episode) >= 0,
   });
   const rated = progress.status !== "watchlist";
-  const headerRating = progress.status === "watchlist" ? null : header.rating;
+  const headerRating = "rating" in entrySaved ? entrySaved.rating ?? null : header.rating;
+  const headerTake = "take" in entrySaved ? entrySaved.take ?? null : header.take;
+  const refused = errors.status === CAUGHT_UP_ERROR;
+
+  // The label getShow derived (P4), while this page still agrees with it: Caught Up while Watched; New Episode and
+  // New Season while Watching, until the next tick change.
+  const ticksChanged = progress.ticks.size !== show.ticks.length
+    || show.ticks.some(({ tmdbEpisodeId }) => !progress.ticks.has(tmdbEpisodeId));
+  const serverLabel = show.unavailable || !show.progressLabel ? null : LABELS[show.progressLabel];
+  const label = serverLabel === "Caught Up"
+    ? (progress.status === "watched" ? serverLabel : null)
+    : progress.status === "watching" && !ticksChanged ? serverLabel : null;
 
   return (
     <ShowFrame>
@@ -402,7 +456,11 @@ export function ShowScreen({ show }: { show: ShowView }) {
           <div className="show-head-top">
             <Poster url={title?.posterUrl} name={title?.name} className="show-poster" />
             <div className="show-title-block">
-              <div className="show-title-row">
+              <HeaderRating
+                rating={rated ? headerRating : undefined}
+                showId={id}
+                onSaved={(rating) => setEntrySaved((all) => ({ ...all, rating }))}
+              >
                 <div>
                   <h1 id="show-title" className="show-title">{title?.name ?? UNAVAILABLE}</h1>
                   {title && (
@@ -412,14 +470,14 @@ export function ShowScreen({ show }: { show: ShowView }) {
                     </p>
                   )}
                 </div>
-                <ScoreRing rating={headerRating} />
-              </div>
+              </HeaderRating>
               <div className="show-status">
                 <ToggleGroup
                   aria-label="Status"
                   value={[progress.status]}
                   onValueChange={(value) => { if (value[0]) changeStatus(value[0] as Status); }}
                   className="lib-segments show-segments"
+                  data-refused={refused || undefined}
                   spacing={1}
                   disabled={statusSaving}
                 >
@@ -435,27 +493,26 @@ export function ShowScreen({ show }: { show: ShowView }) {
                     </ToggleGroupItem>
                   ))}
                 </ToggleGroup>
-                {errors.status && <p role="alert" className="show-error">{errors.status}</p>}
+                {errors.status && (
+                  <p role="alert" className={cn("show-error", refused && "show-refusal")}>{errors.status}</p>
+                )}
               </div>
             </div>
           </div>
-          {header.take && (
-            <p className="show-take">
-              <QuoteMark className="lib-quote" />
-              {header.take}
-            </p>
+          {rated && (
+            <HeaderTake take={headerTake} showId={id} onSaved={(take) => setEntrySaved((all) => ({ ...all, take }))} />
           )}
-          <Link className={cn(buttonVariants({ variant: "outline" }), "show-edit")} href={`/library?entry=${id}`}>
-            Edit rating and take
-          </Link>
         </section>
 
         <div className="show-main">
           <section className="show-progress" aria-labelledby="show-progress">
             <div className="show-progress-text">
-              <h2 id="show-progress" className="show-progress-title">
-                {progressText ? `Watched up to ${progressText}` : "Not started yet"}
-              </h2>
+              <div className="show-progress-head">
+                <h2 id="show-progress" className="show-progress-title">
+                  {progressText ? `Watched up to ${progressText}` : "Not started yet"}
+                </h2>
+                <ProgressLabel label={label} />
+              </div>
               <p className="show-progress-line">
                 {show.unavailable || show.airedCount === null
                   ? plural(tickedCount, "episode ticked", "episodes ticked")
@@ -494,6 +551,8 @@ export function ShowScreen({ show }: { show: ShowView }) {
                 expanded={expanded.has(season.seasonNumber)}
                 isTicked={(episode) => progress.ticks.has(episode.id)}
                 nextId={next?.id ?? null}
+                outlinedId={outlined}
+                popDelay={(episode) => popping?.get(episode.id)}
                 rating={rated && season.aired ? rating(season) : undefined}
                 error={errors[`season-${season.seasonNumber}`]}
                 rowError={(episode) => errors[`ep-${episode.id}`]}
@@ -540,6 +599,247 @@ export function ShowScreen({ show }: { show: ShowView }) {
   );
 }
 
+type FieldResult = Awaited<ReturnType<typeof saveEntryFieldAction>> | null;
+
+/** Why a rating or take save failed: the field's own message for bad input, else what to do. */
+function fieldFailure(result: FieldResult, invalid: string) {
+  if (result && !result.ok && result.error === "invalid-input") return invalid;
+  const reason = result && !result.ok ? SAVE_FAILED[result.error] : undefined;
+  return `Couldn't save. ${reason ?? CONNECTION}`;
+}
+
+/** Hands focus back to `target` once an editor closed by Escape, Cancel or a save has left the page. */
+function useFocusBack(open: boolean) {
+  const target = useRef<HTMLButtonElement>(null);
+  const pending = useRef(false);
+  useEffect(() => {
+    if (open || !pending.current) return;
+    pending.current = false;
+    target.current?.focus();
+  }, [open]);
+  return { target, focusBack: () => { pending.current = true; } };
+}
+
+/** The title row with the show's score ring, which is the rating editor (AC11d): click it to type a rating, Enter
+ *  saves only the rating, Escape cancels, clicking away closes it without saving. "Rate" when unrated; no ring on
+ *  Watchlist (`rating` undefined). Pending: the box keeps its value, locked, the spinner after 200ms; a failed save
+ *  keeps it open with the value and the error. */
+function HeaderRating({ rating, showId, onSaved, children }: {
+  rating: number | null | undefined;
+  showId: string;
+  onSaved: (rating: number | null) => void;
+  children: ReactNode;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startSave] = useTransition();
+  const showSpinner = useDelayedFlag(pending);
+  const { target, focusBack } = useFocusBack(editing);
+  const closed = useRef(false); // closed already, so the box's blur as it leaves does nothing
+  const hintId = useId();
+  const errorId = useId();
+
+  function open() {
+    closed.current = false;
+    setText(rating == null ? "" : formatRating(rating));
+    setError(null);
+    setEditing(true);
+  }
+
+  function close(refocus: boolean) {
+    closed.current = true;
+    if (refocus) focusBack();
+    setEditing(false);
+  }
+
+  function save() {
+    if (pending) return;
+    const problem = ratingProblem(text);
+    if (problem) return setError(problem);
+    const value = text.trim();
+    setError(null);
+    startSave(async () => {
+      const result = await saveEntryFieldAction(showId, "rating", value || null).catch(() => null);
+      startSave(() => {
+        if (!result?.ok) return setError(fieldFailure(result, RATING_ERROR));
+        const [whole, tenth = "0"] = value.split(".");
+        onSaved(value ? Number(whole) * 10 + Number(tenth) : null);
+        close(true);
+      });
+    });
+  }
+
+  return (
+    <div className="show-title-area">
+      <div className="show-title-row">
+        {children}
+        {rating !== undefined && (editing ? (
+          <span className="show-ring-edit">
+            <Input
+              aria-label="Your Rating"
+              // The box opens from a click on the ring, so focus goes into it, its value selected.
+              autoFocus
+              onFocus={(event) => event.currentTarget.select()}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="8.7"
+              value={text}
+              readOnly={pending}
+              aria-busy={pending || undefined}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") { event.preventDefault(); save(); }
+                if (event.key === "Escape" && !pending) close(true);
+              }}
+              onBlur={() => { if (!pending && !closed.current) close(false); }}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? `${hintId} ${errorId}` : hintId}
+              className="show-ring-input"
+            />
+            {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} className="show-ring-spinner" />}
+          </span>
+        ) : rating === null ? (
+          <button ref={target} type="button" className="lib-score show-ring show-ring-empty" onClick={open}>Rate</button>
+        ) : (
+          <button
+            ref={target}
+            type="button"
+            className="lib-score show-ring"
+            aria-label={`Your Rating, ${formatRating(rating)}. Edit Rating`}
+            onClick={open}
+          >
+            <span>{formatRating(rating)}</span>
+            <span className="show-ring-pencil" aria-hidden="true"><Pencil strokeWidth={2.4} /></span>
+          </button>
+        ))}
+      </div>
+      {editing && <p id={hintId} className="show-ring-hint">0.0–10.0, Enter to save, Esc to cancel</p>}
+      {editing && error && <p id={errorId} role="alert" className="show-error show-ring-error">{error}</p>}
+    </div>
+  );
+}
+
+/** The take bubble, which is the take editor (AC11d): click it for a textarea with Save and Cancel; Save sends only
+ *  the take; Escape or Cancel closes it unsaved; clicking away leaves it open with the draft. "Add Your Take" when
+ *  there's none. Pending: the box locked, Save busy with its label, the spinner after 200ms; a failed save keeps it open
+ *  with the draft and the error. */
+function HeaderTake({ take, showId, onSaved }: {
+  take: string | null;
+  showId: string;
+  onSaved: (take: string | null) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startSave] = useTransition();
+  const showSpinner = useDelayedFlag(pending);
+  const { target, focusBack } = useFocusBack(editing);
+  const countId = useId();
+  const errorId = useId();
+  const length = Array.from(text).length;
+  const tooLong = "Keep it under 500 characters";
+
+  function open() {
+    setText(take ?? "");
+    setError(null);
+    setEditing(true);
+  }
+
+  function close() {
+    focusBack();
+    setEditing(false);
+  }
+
+  function save() {
+    if (pending) return;
+    if (length > TAKE_LIMIT || text.includes("\0")) return setError(tooLong);
+    setError(null);
+    startSave(async () => {
+      const result = await saveEntryFieldAction(showId, "take", text).catch(() => null);
+      startSave(() => {
+        if (!result?.ok) return setError(fieldFailure(result, tooLong));
+        onSaved(text.trim() ? text : null);
+        close();
+      });
+    });
+  }
+
+  if (!editing) {
+    return take ? (
+      <button ref={target} type="button" className="show-take show-take-btn" aria-label={`Your Take: ${take} Edit Take`} onClick={open}>
+        <QuoteMark className="lib-quote" />
+        {take}
+        <span className="show-take-edit" aria-hidden="true"><Pencil strokeWidth={2.4} />Edit</span>
+      </button>
+    ) : (
+      <button ref={target} type="button" className="show-take show-take-empty" onClick={open}>
+        <QuoteMark className="lib-quote" />
+        Add Your Take
+      </button>
+    );
+  }
+
+  return (
+    <div className="show-take-form">
+      <div className="lib-take-box">
+        <QuoteMark className="lib-take-quote" />
+        <Textarea
+          aria-label="Your Take"
+          // The editor opens from a click on the take, so focus goes into it.
+          autoFocus
+          placeholder="What stayed with you?"
+          value={text}
+          readOnly={pending}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Escape" && !pending) close(); }}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${countId} ${errorId}` : countId}
+          className="lib-take-input"
+        />
+      </div>
+      <div className="show-take-actions">
+        <Button type="button" disabled={pending} aria-busy={pending || undefined} onClick={save}>
+          {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
+          Save
+        </Button>
+        <Button type="button" variant="outline" disabled={pending} onClick={close}>Cancel</Button>
+        <span id={countId} className="lib-counter" data-over={length > TAKE_LIMIT || undefined}>{length}/{TAKE_LIMIT}</span>
+      </div>
+      {error && <p id={errorId} role="alert" className="show-error">{error}</p>}
+    </div>
+  );
+}
+
+/** Caught Up (the calm "All watched" look) or New Episode / New Season (the orange tint), beside the progress headline.
+ *  On a state change it fades in or out (200ms); on load it's simply there (AC11i, AC11k). */
+function ProgressLabel({ label }: { label: Label | null }) {
+  const [shown, setShown] = useState(label);
+  const [entering, setEntering] = useState(false);
+  if (label && label !== shown) {
+    setShown(label);
+    setEntering(true);
+  }
+  useEffect(() => {
+    if (label || !shown) return;
+    const timer = setTimeout(() => setShown(null), FADE_MS);
+    return () => clearTimeout(timer);
+  }, [label, shown]);
+  if (!shown) return null;
+  const leaving = !label;
+  return (
+    <span
+      className={cn("show-label", shown === "Caught Up" ? "show-label-calm" : "show-label-new")}
+      data-enter={entering || undefined}
+      data-leaving={leaving || undefined}
+      aria-hidden={leaving || undefined}
+    >
+      {shown === "Caught Up" && <span className="show-dot"><Check aria-hidden="true" strokeWidth={3.2} /></span>}
+      {shown}
+    </span>
+  );
+}
+
 /** A season's list area: skeleton rows while it loads, the failure with Try again, or the rows. */
 function SeasonBody({ list, onRetry, children }: {
   list: Loaded | undefined;
@@ -563,7 +863,7 @@ function SeasonBody({ list, onRetry, children }: {
 }
 
 function SeasonCard({
-  season, ticked, list, expanded, isTicked, nextId, rating, error, rowError, marking, upToSeason, tickingUpTo, rowActions,
+  season, ticked, list, expanded, isTicked, nextId, outlinedId, popDelay, rating, error, rowError, marking, upToSeason, tickingUpTo, rowActions,
   touch, turning, onToggle, onRetry, onTick, onTickUpTo, onUntickFrom, onTickUpToSeason, onMark, onRated, ignoreClick,
   showId,
 }: {
@@ -573,6 +873,10 @@ function SeasonCard({
   expanded: boolean;
   isTicked: (episode: Episode) => boolean;
   nextId: number | null;
+  /** "Next"'s row, outlined for a moment (AC11e). */
+  outlinedId: number | null;
+  /** An episode's delay in Watched's staggered pop (ms), while it pops (AC11k). */
+  popDelay: (episode: Episode) => number | undefined;
   /** The season's rating, or undefined when it can't be rated (Watchlist, or nothing aired yet). */
   rating: number | null | undefined;
   error: string | undefined;
@@ -716,6 +1020,8 @@ function SeasonCard({
                     episode={episode}
                     ticked={isTicked(episode)}
                     next={episode.id === nextId}
+                    outlined={episode.id === outlinedId}
+                    pop={popDelay(episode)}
                     error={rowError(episode)}
                     actions={rowActions(episode, episodes)}
                     touch={touch}
@@ -750,10 +1056,15 @@ type Actions = { tickUpTo: boolean; untickFrom: boolean };
  *  change something (Q34). On a fine pointer they fade in on hover or focus within the row, in a column as wide as
  *  the longest, so nothing moves when they swap; once a pointer lands one, they stay hidden until it leaves, so the
  *  action that replaces it never sits under the pointer (craft.md's double-click Ban). On touch, a "⋯" menu. */
-function EpisodeRow({ episode, ticked, next, error, actions, touch, onTick, onTickUpTo, onUntickFrom, ignoreClick }: {
+function EpisodeRow({
+  episode, ticked, next, outlined, pop, error, actions, touch, onTick, onTickUpTo, onUntickFrom, ignoreClick,
+}: {
   episode: Episode;
   ticked: boolean;
   next: boolean;
+  outlined: boolean;
+  /** Its delay in Watched's pop (ms), while it pops. */
+  pop: number | undefined;
   error: string | undefined;
   actions: Actions;
   touch: boolean;
@@ -792,6 +1103,9 @@ function EpisodeRow({ episode, ticked, next, error, actions, touch, onTick, onTi
       className={cn("show-ep", "show-ep-media", ticked && "show-ep-done", next && "show-ep-next",
         !episode.aired && "show-ep-unaired")}
       data-quiet={quiet || undefined}
+      data-outlined={outlined || undefined}
+      data-pop={pop === undefined ? undefined : ""}
+      style={pop ? { "--show-pop-delay": `${pop}ms` } as CSSProperties : undefined}
       onPointerLeave={() => setQuiet(false)}
     >
       {/* The tick's 44px target: a click beside the circle ticks it too (the input itself takes the keyboard). */}

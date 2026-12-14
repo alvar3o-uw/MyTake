@@ -71,7 +71,8 @@ const addAndWait = (name) => [
 
 // F5 slice 5's helpers: the show page, reached the way a person does: a show's card, its panel, then the "Open show"
 // handle (the page slides in). Run through tools/ui-session.mjs started with --seed shows (six real TMDB shows with
-// ticks: Severance Watching up to S2E5 with S1 rated, Arcane Watched with only S1 ticked, Mushi-Shi on the Watchlist,
+// ticks: Severance Watching up to S2E5 with S1 rated, Arcane Watching with only S1 ticked (the nightly job moved it
+// back from Watched when S2 aired: New Season), Mushi-Shi on the Watchlist,
 // Breaking Bad fully watched, Chernobyl Watching up to E3, Stranger Things Watching up to S1E8). The page's writes post
 // to /shows/<entry id> (no query), its route loads with a query (?_rsc=…), so a pattern on the bare path catches only
 // the writes.
@@ -87,6 +88,12 @@ const staleConfirm = [
   "",
 ].join("\n");
 const statusPick = (label) => `main .show-status [role="group"] button:has-text("${label}")`;
+// F5b slice U2's helpers: a server action's reply streamed as next dev does (as staleConfirm): the rating saved alone,
+// and Watching refused on a caught-up show. Mocked, so the seeded shows stay as they are.
+const actionReply = (body) => ['0:{"a":"$@1","q":"","i":true,"b":"development"}', `1:${JSON.stringify(body)}`, ""].join("\n");
+const fieldSaved = actionReply({ ok: true, entry: { id: "00000000-0000-4000-8000-000000000000", mediaType: "tv", status: "watching", rating: null, take: null } });
+const caughtUp = actionReply({ ok: false, error: "caught-up" });
+const ring = "main button.show-ring";
 
 const states = [
   {
@@ -435,8 +442,19 @@ const states = [
     steps: [...openShow("Severance"), { click: 'main button.show-season-toggle[aria-expanded="false"]:has-text("Season 1")' }],
     ready: { selector: 'main section[aria-busy="true"] .show-skeleton-row:first-child' },
   },
-  { name: "show-new-season", route: "/library", steps: openShow("Arcane"), ready: { selector: "main .show-progress .show-tag" } },
-  { name: "show-watchlist", route: "/library", steps: openShow("Mushi-Shi"), ready: { text: "Not started yet" } },
+  {
+    name: "show-new-season",
+    route: "/library",
+    steps: openShow("Arcane"),
+    ready: { selector: 'main .show-progress .show-label:has-text("New Season")' },
+  },
+  // Nothing to edit on the Watchlist: no ring, no take (AC11d).
+  {
+    name: "show-watchlist",
+    route: "/library",
+    steps: openShow("Mushi-Shi"),
+    ready: { selector: 'main .show-head:not(:has(.show-ring, .show-take)) .show-segments' },
+  },
   { name: "show-finished", route: "/library", steps: openShow("Breaking Bad"), ready: { text: "62 of 62 aired episodes" } },
   {
     name: "show-one-season",
@@ -451,6 +469,34 @@ const states = [
     ready: { selector: 'main .show-progress-title:has-text("S1E8")' },
   },
   { name: "show-tmdb-down", route: "/library", steps: openShow("Severance"), ready: { text: "Episode list unavailable right now" } },
+  // F5b slice U2: the rating and take edited in place (AC11d) and Watching refused on a caught-up show (AC11j).
+  {
+    name: "show-rating-editing",
+    route: "/library",
+    steps: [...openShow("Severance"), { click: ring }],
+    ready: { selector: "main input.show-ring-input:focus" },
+  },
+  {
+    name: "show-take-editing",
+    route: "/library",
+    steps: [...openShow("Severance"), { click: "main button.show-take-btn" }],
+    ready: { selector: "main .show-take-form textarea:focus" },
+  },
+  {
+    // Chernobyl has no take; its rating is cleared through a mocked save, so "Rate" and "Add Your Take" both show.
+    name: "show-empty-rating-take",
+    route: "/library",
+    mock: [{ url: showWrites, status: 200, body: fieldSaved, contentType: "text/x-component" }],
+    steps: [...openShow("Chernobyl"), { click: ring }, { fill: ["main input.show-ring-input", ""] }, { press: "Enter" }, { wait: 400 }],
+    ready: { selector: "main .show-head:has(button.show-take-empty) button.show-ring-empty" },
+  },
+  {
+    name: "show-refusal",
+    route: "/library",
+    mock: [{ url: showWrites, status: 200, body: caughtUp, contentType: "text/x-component" }],
+    steps: [...openShow("Breaking Bad"), { click: statusPick("Watching") }, { wait: 400 }],
+    ready: { selector: 'main .show-refusal:has-text("Untick an episode to move back to Watching")' },
+  },
   {
     name: "show-tick-failed",
     route: "/library",
