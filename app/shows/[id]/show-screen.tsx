@@ -122,6 +122,9 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const id = header.id;
   const title = header.title;
   const [, startWrite] = useTransition();
+  // A status save locks the status buttons until its reply is in, as the library panel does: a quick second press
+  // would race the first (Alvaro's preview, Dec 13).
+  const [statusSaving, startStatus] = useTransition();
 
   // What this tab saved wins until the refreshed page arrives; from then on the server's page wins.
   const [saved, setSaved] = useState<Saved[]>([]);
@@ -312,10 +315,10 @@ export function ShowScreen({ show }: { show: ShowView }) {
     if (status === progress.status) return;
     const optimistic: Change = { kind: "status", status };
     setError("status", null);
-    startWrite(async () => {
+    startStatus(async () => {
       change(optimistic);
       const result = await setShowStatusAction(id, status).catch(() => null);
-      startWrite(() => {
+      startStatus(() => {
         if (result?.ok) {
           const { status: now, progressRevision: revision } = result.entry;
           setSaved((all) => [...all, { change: { kind: "status", status: now, cleared: status === "watchlist" }, revision }]);
@@ -362,6 +365,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
                   onValueChange={(value) => { if (value[0]) changeStatus(value[0] as Status); }}
                   className="lib-segments show-segments"
                   spacing={1}
+                  disabled={statusSaving}
                 >
                   {statuses.map(({ value, label }) => (
                     <ToggleGroupItem
