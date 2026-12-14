@@ -128,7 +128,8 @@ test("the saved values win until the refreshed list has them, then the list wins
   expect(field(dialog, "Rating").value).toBe("8.5");
 });
 
-test("a refreshed list never resets the fields while the panel is open", async () => {
+// F5b review M5 (Dec 13): what was typed stays; a field nobody edited follows the refreshed entry.
+test("a refreshed list never resets a typed field while the panel is open", async () => {
   const { user, refresh } = await renderScreen([copperKite, paperMaze]);
 
   await user.click(card("Copper Kite"));
@@ -137,7 +138,7 @@ test("a refreshed list never resets the fields while the panel is open", async (
   await refresh([{ ...copperKite, rating: 85, take: "Changed elsewhere." }, paperMaze]);
   expect(screen.getByRole("dialog", { name: "Copper Kite" })).toBe(dialog);
   expect(field(dialog, "Rating").value).toBe("7.7");
-  expect(field(dialog, "Your take").value).toBe(copperKite.take);
+  expect(field(dialog, "Your take").value).toBe("Changed elsewhere.");
 });
 
 // ---- F3: the search's "logged" counts once the list is in (AC4, AC6) ----

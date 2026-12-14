@@ -426,3 +426,69 @@ test("an unsaved status pick, and an open Watchlist confirm, survive a status ch
   await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
   expect(Object.fromEntries(update.mock.calls[1][0])).toEqual({ id: paperMaze.id, status: "watchlist", progressRevision: "3" });
 });
+
+// The Dec 13 closing verify (V-1) and fresh review (M5): the panel follows every field it hasn't been edited in, keeps
+// what was typed or picked, and the Watchlist confirm always sends Watchlist.
+async function openShow(show: typeof paperMaze) {
+  const user = userEvent.setup();
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(<LibraryScreen library={libraryView([copperKite, show])} />);
+  });
+  await user.click(card("Paper Maze"));
+  const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
+  const refresh = (next: Partial<typeof paperMaze>) => act(async () => {
+    view.rerender(<LibraryScreen library={libraryView([copperKite, { ...show, ...next }])} />);
+  });
+  return { user, dialog, refresh };
+}
+
+test("an open Watchlist confirm sends Watchlist after two status changes from elsewhere", async () => {
+  const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, progressRevision: 3 });
+  update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watchlist", rating: null, take: null } });
+  const { user, dialog, refresh } = await openShow(show);
+
+  await user.click(inPanel(dialog, "Watchlist"));
+  await user.click(inPanel(dialog, "Save changes"));
+  const confirm = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
+  await refresh({ status: "watchlist", rating: null, take: null });
+  await refresh({ status: "watching", rating: null, take: null });
+
+  await act(() => new Promise((resolve) => setTimeout(resolve, 450))); // the confirm arms after 400 ms
+  await user.click(within(confirm).getByRole("button", { name: "Move to Watchlist" }));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+  expect(Object.fromEntries(update.mock.calls[1][0])).toEqual({ id: paperMaze.id, status: "watchlist", progressRevision: "3" });
+});
+
+test("a rating and take cleared elsewhere stay cleared in an open panel", async () => {
+  const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
+  update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching", rating: null, take: null } });
+  const { user, dialog, refresh } = await openShow(show);
+
+  await refresh({ status: "watchlist", rating: null, take: null }); // moved to Watchlist on the show page
+  await user.click(inPanel(dialog, "Watching"));
+  expect(field(dialog, "Rating").value).toBe("");
+  expect(field(dialog, "Your take").value).toBe("");
+  await user.click(inPanel(dialog, "Save changes"));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+  expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: paperMaze.id, status: "watching", rating: "", take: "" });
+});
+
+test("an unsaved status pick and a typed rating survive status changes from elsewhere that pass through them", async () => {
+  const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
+  update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching", rating: 70 } });
+  const { user, dialog, refresh } = await openShow(show);
+
+  await user.click(inPanel(dialog, "Watching"));
+  await user.clear(field(dialog, "Rating"));
+  await user.type(field(dialog, "Rating"), "7");
+  await refresh({ status: "watching" });
+  await refresh({ status: "watched" });
+  expect(inPanel(dialog, "Watching").getAttribute("aria-pressed")).toBe("true");
+  expect(field(dialog, "Rating").value).toBe("7");
+  expect(field(dialog, "Your take").value).toBe("Saved take");
+  await user.click(inPanel(dialog, "Save changes"));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+  expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: paperMaze.id, status: "watching", rating: "7", take: "Saved take" });
+});
