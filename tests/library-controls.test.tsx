@@ -86,7 +86,7 @@ async function pickSort(user: ReturnType<typeof userEvent.setup>, name: string) 
 }
 const pager = () => screen.queryByRole("navigation", { name: "Pages" });
 const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-const armDelay = () => act(() => new Promise((resolve) => setTimeout(resolve, 450))); // "Yes, delete" arms after 400 ms
+const armDelay = () => act(() => new Promise((resolve) => setTimeout(resolve, 450))); // "Yes, Delete" arms after 400 ms
 
 // ---- AC8: the controls row and the head ----
 
@@ -105,7 +105,7 @@ test("AC8 the controls row holds the medium and status groups, Unrated and a lab
   const sort = sortTrigger();
   expect(sort.querySelector("[data-slot=select-value]")?.textContent).toBe("Title A–Z"); // the shown value, not the chevron
   await user.click(sort);
-  expect((await sortOptions()).map((option) => option.textContent)).toEqual(["Your rating", "Title A–Z", "Recently added"]);
+  expect((await sortOptions()).map((option) => option.textContent)).toEqual(["Your Rating", "Title A–Z", "Recently Added"]);
   expect(screen.getByText("1 title · Title A–Z")).toBeTruthy();
 });
 
@@ -115,7 +115,7 @@ test("AC8 the open Sort marks the URL's pick as the chosen option, with a check"
   await user.click(sortTrigger());
   const options = await sortOptions();
   expect(options.map((option) => [option.textContent, option.getAttribute("aria-selected")])).toEqual([
-    ["Your rating", "false"], ["Title A–Z", "false"], ["Recently added", "true"],
+    ["Your Rating", "false"], ["Title A–Z", "false"], ["Recently Added", "true"],
   ]);
   expect(options.map((option) => option.querySelector("svg") !== null)).toEqual([false, false, true]);
 });
@@ -130,7 +130,7 @@ test("AC8 Sort works from the keyboard: Tab reaches it, Enter, Space and ArrowDo
 
   await user.keyboard("{Enter}");
   await sortOptions();
-  await waitFor(() => expect(document.activeElement?.textContent).toBe("Your rating")); // opens on the chosen option
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("Your Rating")); // opens on the chosen option
   await user.keyboard("{ArrowDown}");
   await waitFor(() => expect(document.activeElement?.textContent).toBe("Title A–Z"));
   await user.keyboard("{Enter}");
@@ -150,12 +150,12 @@ test("AC8 Sort works from the keyboard: Tab reaches it, Enter, Space and ArrowDo
 
 test("AC8 the head counts every match, not just this page's, and names the sort", async () => {
   const { next } = await show({}, view([copperKite, paperMaze], { total: 30, pageCount: 2 }));
-  expect(screen.getByText("30 titles · Your rating")).toBeTruthy();
+  expect(screen.getByText("30 titles · Your Rating")).toBeTruthy();
 
   await next({ sort: "recent" }, view([paperMaze, copperKite], { total: 30, pageCount: 2 }));
   // The visible head, not its announcement (AC8's next test).
-  expect(screen.getByText("30 titles · Recently added", { ignore: "script, style, [role=status]" })).toBeTruthy();
-  expect(screen.queryByText("30 titles · Your rating")).toBeNull(); // the head shown before
+  expect(screen.getByText("30 titles · Recently Added", { ignore: "script, style, [role=status]" })).toBeTruthy();
+  expect(screen.queryByText("30 titles · Your Rating")).toBeNull(); // the head shown before
 });
 
 test("AC8 changing a filter or the sort goes to page 1, keeps the other keys and keeps focus on that control", async () => {
@@ -185,7 +185,7 @@ test("AC8 changing a filter or the sort goes to page 1, keeps the other keys and
   expect(document.activeElement).toBe(watching);
 
   const sort = sortTrigger();
-  await pickSort(user, "Recently added");
+  await pickSort(user, "Recently Added");
   expect(pushed()[3]).toEqual({ path: "/library", sort: "recent", verified: "1", medium: "film", options: crossfade });
   await waitFor(() => expect(document.activeElement).toBe(sort));
   expect(pushed().every((url) => !("page" in url))).toBe(true);
@@ -199,7 +199,7 @@ test("AC8 the head is announced once after a change, never on first load", async
   observer.observe(region, { childList: true, characterData: true, subtree: true });
 
   expect(region.textContent).toBe("");
-  expect(screen.getByText("2 titles · Your rating").closest("[role=status], [aria-live]")).toBeNull();
+  expect(screen.getByText("2 titles · Your Rating").closest("[role=status], [aria-live]")).toBeNull();
 
   await pickSort(user, "Title A–Z");
   await next({ sort: "title" }, view([copperKite, paperMaze]));
@@ -338,10 +338,10 @@ test("AC10 filters that match nothing say so, and Clear filters goes back to /li
 
   expect(screen.getByText("No titles match these filters")).toBeTruthy();
   expect(screen.queryByText("Your library is empty")).toBeNull();
-  expect(screen.getByText("0 titles · Recently added")).toBeTruthy();
+  expect(screen.getByText("0 titles · Recently Added")).toBeTruthy();
   expect(group("Medium")).toBeTruthy(); // the controls stay, to change the filters
 
-  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  await user.click(screen.getByRole("button", { name: "Clear Filters" }));
   expect(pushed()).toEqual([{ path: "/library", sort: "recent", options: crossfade }]);
 });
 
@@ -349,7 +349,7 @@ test("AC10 an empty library still says so, with nothing to filter", async () => 
   await show({}, view([]));
 
   expect(screen.getByText("Your library is empty")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Add a title" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add a Title" })).toBeTruthy();
   expect(screen.queryByText("No titles match these filters")).toBeNull();
   expect(screen.queryByRole("group", { name: "Medium" })).toBeNull();
 });
@@ -381,7 +381,7 @@ async function addKite(search: LibrarySearchParams, placement: { hidden: boolean
   await shown.user.type(addField(), "kite");
   await shown.user.click(await screen.findByRole("option", { name: /Copper Kite/ }));
   const dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
-  await shown.user.click(within(dialog).getByRole("button", { name: "Add to library" }));
+  await shown.user.click(within(dialog).getByRole("button", { name: "Add to Library" }));
   await closed();
   return shown;
 }
@@ -432,14 +432,14 @@ test("AC15 an edit that takes the entry out of the filter removes its card at on
   await user.click(card("Paper Maze")!);
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
   await user.click(within(dialog).getByRole("button", { name: "Watched" }));
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
   await closed();
   expect(card("Paper Maze")).toBeNull();
   expect(cardNames()).toEqual(["Shizuka Minato"]);
 
   await next(search, view([harborWatching]));
   expect(cardNames()).toEqual(["Shizuka Minato"]);
-  expect(screen.getByText("1 title · Your rating")).toBeTruthy();
+  expect(screen.getByText("1 title · Your Rating")).toBeTruthy();
 });
 
 test("AC15 a rating change that can move the entry to another page removes its card at once; a take change doesn't", async () => {
@@ -449,9 +449,9 @@ test("AC15 a rating change that can move the entry to another page removes its c
   update.mockResolvedValueOnce({ ok: true, entry: { ...harborRated, ...stamps, take: "Slow and lovely." } });
   await user.click(card("Shizuka Minato")!);
   let dialog = await screen.findByRole("dialog", { name: "Shizuka Minato" });
-  await user.clear(within(dialog).getByRole("textbox", { name: "Your take" }));
-  await user.type(within(dialog).getByRole("textbox", { name: "Your take" }), "Slow and lovely.");
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.clear(within(dialog).getByRole("textbox", { name: "Your Take" }));
+  await user.type(within(dialog).getByRole("textbox", { name: "Your Take" }), "Slow and lovely.");
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
   await closed();
   expect(cardNames()).toEqual(["Copper Kite", "Shizuka Minato"]);
 
@@ -461,7 +461,7 @@ test("AC15 a rating change that can move the entry to another page removes its c
   dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
   await user.clear(within(dialog).getByRole("textbox", { name: "Rating" }));
   await user.type(within(dialog).getByRole("textbox", { name: "Rating" }), "1.0");
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
   await closed();
   expect(card("Copper Kite")).toBeNull();
 
@@ -480,7 +480,7 @@ test("AC15 deleting the only entry on the last page shows the previous page and 
   const dialog = await screen.findByRole("dialog", { name: "Shizuka Minato" });
   await user.click(within(dialog).getByRole("button", { name: "Delete" }));
   await armDelay();
-  await user.click(within(dialog).getByRole("button", { name: "Yes, delete" }));
+  await user.click(within(dialog).getByRole("button", { name: "Yes, Delete" }));
   await closed();
   expect(card("Shizuka Minato")).toBeNull();
 
@@ -506,13 +506,13 @@ test("AC15 the card leaves as the panel closes, even while the refreshed page is
   await user.click(card("Paper Maze")!);
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
   await user.click(within(dialog).getByRole("button", { name: "Watched" }));
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
   await waitFor(() => expect(screen.getByRole("main").hasAttribute("inert")).toBe(false));
   expect(card("Paper Maze")).toBeNull();
 
   await act(async () => refreshed({ items: [harborWatching], total: 1, page: 1, pageCount: 1, linkedEntry: null }));
   expect(cardNames()).toEqual(["Shizuka Minato"]);
-  expect(screen.getByText("1 title · Your rating")).toBeTruthy();
+  expect(screen.getByText("1 title · Your Rating")).toBeTruthy();
 });
 
 test("AC15 a deleted entry's card leaves as the panel closes, even while the refreshed page is still on its way", async () => {
@@ -529,7 +529,7 @@ test("AC15 a deleted entry's card leaves as the panel closes, even while the ref
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
   await user.click(within(dialog).getByRole("button", { name: "Delete" }));
   await armDelay();
-  await user.click(within(dialog).getByRole("button", { name: "Yes, delete" }));
+  await user.click(within(dialog).getByRole("button", { name: "Yes, Delete" }));
   await waitFor(() => expect(screen.getByRole("main").hasAttribute("inert")).toBe(false));
   expect(card("Paper Maze")).toBeNull();
 

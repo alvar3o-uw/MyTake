@@ -1,4 +1,4 @@
-// F3's ways in and out on screens that already exist: "Forgot password?" on sign-in (AC1), the sign-in notice after a
+// F3's ways in and out on screens that already exist: "Forgot Password?" on sign-in (AC1), the sign-in notice after a
 // reset (AC7), "Account" in the library's top bar (AC10) and the landing's notice after a delete (AC12).
 import { act, render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
@@ -30,7 +30,7 @@ async function show(page: ReactElement) {
 test("sign-in has Forgot password? on the Password label's row, opening /forgot-password", async () => {
   await show(<SignInPage />);
 
-  const link = screen.getByRole("link", { name: "Forgot password?" });
+  const link = screen.getByRole("link", { name: "Forgot Password?" });
   expect(link.getAttribute("href")).toBe("/forgot-password");
   const label = screen.getByText("Password", { selector: "label" });
   expect(link.parentElement).toBe(label.parentElement);
@@ -43,7 +43,7 @@ test("sign-in has Forgot password? on the Password label's row, opening /forgot-
 test("sign-up has no Forgot password? link", async () => {
   await show(<SignUpPage />);
 
-  expect(screen.queryByRole("link", { name: "Forgot password?" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Forgot Password?" })).toBeNull();
 });
 
 // ---- AC7: the notice after a reset ----
@@ -73,7 +73,7 @@ test("the library's top bar has Account beside Sign out, opening /account", asyn
   const bar = screen.getByRole("banner");
   const account = within(bar).getByRole("link", { name: "Account" });
   expect(account.getAttribute("href")).toBe("/account");
-  const signOut = within(bar).getByRole("button", { name: "Sign out" });
+  const signOut = within(bar).getByRole("button", { name: "Sign Out" });
   expect(account.compareDocumentPosition(signOut) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(account.parentElement!.contains(signOut)).toBe(true);
 });

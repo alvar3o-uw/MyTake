@@ -22,7 +22,7 @@ const brokenHeading = "This link is broken or has expired";
 
 const tokenFor = (email: string) => `header.${Buffer.from(JSON.stringify({ email })).toString("base64url")}.signature`;
 const refused = (status: number, code: string) => ({ data: null, error: { status, code, statusText: "", message: "Refused" } });
-const confirmButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Confirm email" });
+const confirmButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Confirm Email" });
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -58,10 +58,10 @@ test.each(["missing", "rejected"])("a signed-in visitor can sign out to recover 
 
   await screen.findByRole("heading", { name: brokenHeading });
   expect(screen.getByText(`You're signed in as ${otherEmail}. Sign out to sign in and get a new link.`)).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Forgot password?" }).getAttribute("href")).toBe("/forgot-password");
+  expect(screen.getByRole("link", { name: "Forgot Password?" }).getAttribute("href")).toBe("/forgot-password");
   expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
 
-  await user.click(screen.getByRole("button", { name: "Sign out" }));
+  await user.click(screen.getByRole("button", { name: "Sign Out" }));
   expect(signOut).toHaveBeenCalledTimes(1);
   expect(router.replace).toHaveBeenCalledExactlyOnceWith("/sign-in");
 });
@@ -120,7 +120,7 @@ test("the two broken-link recovery hit areas have at least 8px vertical clearanc
   await openConfirm();
 
   const signIn = screen.getByRole("link", { name: "Sign in" });
-  const forgot = screen.getByRole("link", { name: "Forgot password?" });
+  const forgot = screen.getByRole("link", { name: "Forgot Password?" });
   const gap = parseFloat(getComputedStyle(forgot.closest(".auth-done")!).gap);
   const offset = parseFloat(getComputedStyle(forgot.parentElement!).marginTop);
   const clearance = gap + offset + parseFloat(getComputedStyle(signIn).marginBottom) + parseFloat(getComputedStyle(forgot).marginTop);
@@ -137,7 +137,7 @@ test("sign-up sends a 129-character password in full and shows the server's leng
 
   await user.type(screen.getByLabelText("Email"), email);
   await user.type(field, password);
-  await user.click(screen.getByRole("button", { name: "Sign up" }));
+  await user.click(screen.getByRole("button", { name: "Sign Up" }));
 
   expect(signUp).toHaveBeenCalledExactlyOnceWith({ email, password });
   const error = await screen.findByRole("alert");

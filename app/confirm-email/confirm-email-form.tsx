@@ -122,7 +122,7 @@ export function ConfirmEmailForm({ signedInAs }: { signedInAs: Promise<string | 
           <p className="auth-done-line"><Link className="site-link" href="/sign-in">Sign in</Link> to get a new one.</p>
         )}
         <p className="auth-done-line auth-done-more">
-          <Link className="site-link" href="/forgot-password">Forgot password?</Link>
+          <Link className="site-link" href="/forgot-password">Forgot Password?</Link>
         </p>
       </div>
     );
@@ -141,7 +141,7 @@ export function ConfirmEmailForm({ signedInAs }: { signedInAs: Promise<string | 
         </p>
       )}
       {alert && <p ref={alertRef} role="alert" tabIndex={-1} className="auth-alert">{alert}</p>}
-      <Submit busy={busy}>Confirm email</Submit>
+      <Submit busy={busy}>Confirm Email</Submit>
     </form>
   );
 }

@@ -17,11 +17,11 @@ type Errors = { [field in FieldName]?: string } & { form?: string };
  *  trimmed email that was sent. */
 const forms = {
   "sign-up": {
-    submit: "Sign up",
+    submit: "Sign Up",
     autoComplete: "new-password",
     hint: "At least 8 characters",
     forgot: false,
-    checkEmail: true, // a 200 is "Check your email", the same for new and existing emails (F3b AC1, AC2)
+    checkEmail: true, // a 200 is "Check Your Email", the same for new and existing emails (F3b AC1, AC2)
     send: signUp as Send,
     passwordProblem: (password: string) => password.length < MIN_PASSWORD ? "Use at least 8 characters" : undefined,
     // Better Auth's input codes land on their fields (F3b AC3).
@@ -33,10 +33,10 @@ const forms = {
               // Production without mail settings (F3b AC13).
               : status === 503 ? { form: "Sign-up is unavailable right now. Try again later." }
                 : { form: "Couldn't sign you up. Check your connection and try again." },
-    switchTo: { question: "Have an account?", label: "Sign in", href: "/sign-in" },
+    switchTo: { question: "Have an account?", label: "Sign In", href: "/sign-in" },
   },
   "sign-in": {
-    submit: "Sign in",
+    submit: "Sign In",
     autoComplete: "current-password",
     hint: null,
     forgot: true, // "Forgot password?" on the Password label's row (F3 AC1)
@@ -51,12 +51,12 @@ const forms = {
           ? `Confirm your email first. We've sent a new link to ${address}. It works for 1 hour.`
           : status === 429 ? TOO_MANY : "Couldn't sign you in. Check your connection and try again.",
     }),
-    switchTo: { question: "New to MyTake?", label: "Sign up", href: "/sign-up" },
+    switchTo: { question: "New to MyTake?", label: "Sign Up", href: "/sign-up" },
   },
 };
 
 /** Sign-up or sign-in through Better Auth's client (its rate limit applies): checks before sending, busy with the
- *  label kept and the fields locked, the input kept on an error with focus on the fix, then "Check your email"
+ *  label kept and the fields locked, the input kept on an error with focus on the fix, then "Check Your Email"
  *  (sign-up) or the library (sign-in). */
 export function AuthForm({ kind }: { kind: keyof typeof forms }) {
   const form = forms[kind];
@@ -103,7 +103,7 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
           router.replace("/library"); // stays busy until the library opens
           return;
         }
-        await spinnerGone(since); // "Check your email" replaces the form, spinner and all
+        await spinnerGone(since); // "Check Your Email" replaces the form, spinner and all
         flushSync(() => {
           setBusy(false);
           setSentTo(address);
@@ -128,7 +128,7 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
       {sentTo !== null ? (
         // The same words for new and existing emails (F3b AC2): nothing here says whether an account uses it.
         <div ref={sentRef} tabIndex={-1} className="auth-form auth-done">
-          <h2 className="auth-done-head">Check your email</h2>
+          <h2 className="auth-done-head">Check Your Email</h2>
           <p className="auth-done-line">
             We&apos;ve sent an email to <span className="auth-done-email">{sentTo}</span>. Open the link in it to finish
             signing up. It works for 1 hour. Check your spam folder too.
@@ -156,7 +156,7 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
             label="Password"
             hint={form.hint}
             error={errors.password}
-            aside={form.forgot && <Link className="site-link auth-forgot" href="/forgot-password">Forgot password?</Link>}
+            aside={form.forgot && <Link className="site-link auth-forgot" href="/forgot-password">Forgot Password?</Link>}
             name="password"
             type="password"
             autoComplete={form.autoComplete}

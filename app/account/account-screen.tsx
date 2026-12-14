@@ -33,7 +33,7 @@ export function AccountScreen({ email }: { email: Promise<string> }) {
           </Suspense>
         </dl>
         <section className="acct-delete" aria-labelledby="acct-delete-head">
-          <h2 id="acct-delete-head" className="acct-head">Delete account</h2>
+          <h2 id="acct-delete-head" className="acct-head">Delete Account</h2>
           <p className="acct-line">Deletes your account and all your entries. This can&apos;t be undone.</p>
           <DeleteAccountForm />
         </section>

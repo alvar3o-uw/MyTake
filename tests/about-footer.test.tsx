@@ -52,11 +52,11 @@ test.each([
   await show(page);
 
   const footer = screen.getByRole("contentinfo");
-  expect(linkNames(footer)).toEqual(["MyTake.", "About", "Sign in", "Sign up"]);
+  expect(linkNames(footer)).toEqual(["MyTake.", "About", "Sign In", "Sign Up"]);
   expect(href(footer, "MyTake, home")).toBe("/");
   expect(href(footer, "About")).toBe("/about");
-  expect(href(footer, "Sign in")).toBe("/sign-in");
-  expect(href(footer, "Sign up")).toBe("/sign-up");
+  expect(href(footer, "Sign In")).toBe("/sign-in");
+  expect(href(footer, "Sign Up")).toBe("/sign-up");
 });
 
 test("the footer on the library has MyTake. and About, after the list", async () => {
@@ -69,15 +69,15 @@ test("the footer on the library has MyTake. and About, after the list", async ()
 });
 
 test.each([
-  ["sign-in", <SignInPage key="sign-in" />, ["Sign up"]],
-  ["sign-up", <SignUpPage key="sign-up" />, ["Sign in"]],
-  ["About", <AboutPage key="about" />, ["Sign in", "Sign up"]],
-  ["the landing", <Landing key="landing" sample={loading} />, ["Sign in", "Sign up"]],
+  ["sign-in", <SignInPage key="sign-in" />, ["Sign Up"]],
+  ["sign-up", <SignUpPage key="sign-up" />, ["Sign In"]],
+  ["About", <AboutPage key="about" />, ["Sign In", "Sign Up"]],
+  ["the landing", <Landing key="landing" sample={loading} />, ["Sign In", "Sign Up"]],
 ])("the top bar on %s links MyTake. home, then the account pages but the one you're on", async (_, page, account) => {
   await show(page);
 
   const bar = screen.getByRole("banner");
   expect(linkNames(bar)).toEqual(["MyTake.", ...account]);
   expect(href(bar, "MyTake, home")).toBe("/");
-  for (const name of account) expect(href(bar, name)).toBe(name === "Sign in" ? "/sign-in" : "/sign-up");
+  for (const name of account) expect(href(bar, name)).toBe(name === "Sign In" ? "/sign-in" : "/sign-up");
 });

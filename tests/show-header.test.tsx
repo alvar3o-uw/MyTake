@@ -235,7 +235,7 @@ test("on Watchlist there's nothing to edit: no ring, no take", async () => {
 
 test("the progress block shows the label getShow derived, in Title Case", async () => {
   const { unmount } = await renderShow({ ...finished, progressLabel: "Caught up" });
-  expect(within(screen.getByRole("region", { name: /Watched up to/ })).getByText("Caught Up")).toBeTruthy();
+  expect(within(screen.getByRole("region", { name: /Watched Up to/ })).getByText("Caught Up")).toBeTruthy();
   unmount();
 
   const { unmount: second } = await renderShow({ ...watching, progressLabel: "New episode" });

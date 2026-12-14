@@ -283,7 +283,7 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
 
         {status !== "watchlist" && (
           <div className="lib-field">
-            <Label htmlFor={`${id}-take`} className="lib-label">Your take</Label>
+            <Label htmlFor={`${id}-take`} className="lib-label">Your Take</Label>
             <div className="lib-take-box">
               <QuoteMark className="lib-take-quote" />
               <Textarea
@@ -311,7 +311,7 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
         {errors.form && <p role="alert" className="lib-alert">{errors.form}</p>}
         <Button type="submit" disabled={saving} aria-busy={saving || undefined}>
           {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
-          {editing ? "Save changes" : "Add to library"}
+          {editing ? "Save Changes" : "Add to Library"}
         </Button>
         {editing && <DeleteControl id={editing.id} locked={saving} onDeleted={onDeleted} />}
       </div>
@@ -399,7 +399,7 @@ function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean;
       <Button ref={cancelRef} type="button" variant="outline" onClick={cancel} disabled={deleting}>Cancel</Button>
       <Button type="button" variant="destructive" onClick={confirm} disabled={deleting} aria-busy={deleting || undefined}>
         {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
-        Yes, delete
+        Yes, Delete
       </Button>
     </div>
   );

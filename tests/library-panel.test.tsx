@@ -51,9 +51,9 @@ test("the add form opens with Watched picked, a decimal rating box and the take 
   expect(within(dialog).getByRole("button", { name: "Watching" }).getAttribute("aria-pressed")).toBe("false");
   expect(field(dialog, "Rating").getAttribute("inputmode")).toBe("decimal");
   expect(within(dialog).getByText("0/500")).toBeTruthy();
-  await user.type(field(dialog, "Your take"), "Lovely");
+  await user.type(field(dialog, "Your Take"), "Lovely");
   expect(within(dialog).getByText("6/500")).toBeTruthy();
-  expect(within(dialog).getByRole("button", { name: "Add to library" })).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Add to Library" })).toBeTruthy();
   expect(within(dialog).queryByRole("button", { name: "Delete" })).toBeNull();
 });
 
@@ -73,13 +73,13 @@ test("AC15 Watchlist hides the take box, keeps the text for a switch back, and s
   const { user, dialog } = await openEdit();
 
   await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
-  expect(within(dialog).queryByRole("textbox", { name: "Your take" })).toBeNull();
+  expect(within(dialog).queryByRole("textbox", { name: "Your Take" })).toBeNull();
   expect(within(dialog).queryByText(/\/500$/)).toBeNull();
   await user.click(within(dialog).getByRole("button", { name: "Watched" }));
-  expect(field(dialog, "Your take").value).toBe(copperKite.take);
+  expect(field(dialog, "Your Take").value).toBe(copperKite.take);
 
   await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: copperKite.id, status: "watchlist" });
 });
@@ -88,16 +88,16 @@ test("the submit stays enabled until the save starts, then shows busy with its l
   let finish: (result: Awaited<ReturnType<typeof addEntryAction>>) => void = () => {};
   add.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
   const { user, dialog } = await openAdd();
-  const submit = within(dialog).getByRole("button", { name: "Add to library" }) as HTMLButtonElement;
+  const submit = within(dialog).getByRole("button", { name: "Add to Library" }) as HTMLButtonElement;
 
   await user.type(field(dialog, "Rating"), "9.4");
-  await user.type(field(dialog, "Your take"), "Quietly perfect.");
+  await user.type(field(dialog, "Your Take"), "Quietly perfect.");
   expect(submit.disabled).toBe(false);
   await user.click(submit);
 
   expect(submit.getAttribute("aria-busy")).toBe("true");
   expect(submit.disabled).toBe(true);
-  expect(within(dialog).getByRole("button", { name: "Add to library" })).toBe(submit);
+  expect(within(dialog).getByRole("button", { name: "Add to Library" })).toBe(submit);
   expect(add).toHaveBeenCalledTimes(1);
   expect(Object.fromEntries(add.mock.calls[0][0])).toEqual({
     mediaType: "movie", tmdbId: "98124001", status: "watched", rating: "9.4", take: "Quietly perfect.",
@@ -114,14 +114,14 @@ test("a failed save rolls back: the card keeps its values and the panel keeps th
   await user.clear(field(dialog, "Rating"));
   await user.type(field(dialog, "Rating"), "7.5");
   await user.click(within(dialog).getByRole("button", { name: "Watching" }));
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
 
   expect((await within(dialog).findByRole("alert")).textContent)
     .toBe("Couldn't save. Check your connection and try again.");
   expect(screen.getByRole("dialog", { name: "Copper Kite" })).toBe(dialog);
   expect(field(dialog, "Rating").value).toBe("7.5");
   expect(within(dialog).getByRole("button", { name: "Watching" }).getAttribute("aria-pressed")).toBe("true");
-  const submit = within(dialog).getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
+  const submit = within(dialog).getByRole("button", { name: "Save Changes" }) as HTMLButtonElement;
   expect(submit.disabled).toBe(false);
   expect(submit.getAttribute("aria-busy")).toBeNull();
   expect(within(card("Copper Kite")).getByText("9.0")).toBeTruthy();
@@ -130,7 +130,7 @@ test("a failed save rolls back: the card keeps its values and the panel keeps th
 
 test("field errors stop the save and name the fix", async () => {
   const { user, dialog } = await openAdd();
-  const submit = within(dialog).getByRole("button", { name: "Add to library" });
+  const submit = within(dialog).getByRole("button", { name: "Add to Library" });
 
   for (const rating of ["10.1", "7.55", "-1", "abc"]) {
     await user.clear(field(dialog, "Rating"));
@@ -142,7 +142,7 @@ test("field errors stop the save and name the fix", async () => {
   await user.clear(field(dialog, "Rating"));
   await user.type(field(dialog, "Rating"), "10");
 
-  await user.click(field(dialog, "Your take"));
+  await user.click(field(dialog, "Your Take"));
   await user.paste("🎬".repeat(500));
   expect(within(dialog).getByText("500/500")).toBeTruthy();
   await user.paste("!");
@@ -156,7 +156,7 @@ test("refusals from the server show their fixes", async () => {
   add.mockResolvedValueOnce({ ok: false, error: "title-unavailable" });
   add.mockResolvedValueOnce({ ok: false, error: "title-not-found" });
   const { user, dialog } = await openAdd();
-  const submit = within(dialog).getByRole("button", { name: "Add to library" });
+  const submit = within(dialog).getByRole("button", { name: "Add to Library" });
 
   await user.click(submit);
   expect((await within(dialog).findByRole("alert")).textContent)
@@ -169,7 +169,7 @@ test("a deleted entry's save says so", async () => {
   update.mockResolvedValue({ ok: false, error: "entry-not-found" });
   const { user, dialog } = await openEdit();
 
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
   expect((await within(dialog).findByRole("alert")).textContent)
     .toBe("This entry was deleted. Close the panel to refresh.");
 });
@@ -178,11 +178,11 @@ test("a saved add closes the panel and its search result then reads In library",
   add.mockResolvedValue({ ok: true, entry: { ...copperKite, ...saved, take: null }, placement: { hidden: false, page: 1 } });
   const { user, dialog } = await openAdd();
 
-  await user.click(within(dialog).getByRole("button", { name: "Add to library" }));
+  await user.click(within(dialog).getByRole("button", { name: "Add to Library" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await user.type(addField(), "kite"); // the add cleared the field (F4 review, Alvaro's pick)
   const kite = await screen.findByRole("option", { name: /Copper Kite/ });
-  expect(within(kite).getByText("In library")).toBeTruthy();
+  expect(within(kite).getByText("In Library")).toBeTruthy();
   expect(within(kite).getByText("Watched")).toBeTruthy();
 });
 
@@ -192,7 +192,7 @@ test("a saved edit sends only the entry's own fields and closes the panel", asyn
 
   await user.clear(field(dialog, "Rating"));
   await user.type(field(dialog, "Rating"), "9.6");
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({
     id: copperKite.id, status: "watched", rating: "9.6", take: copperKite.take,
@@ -205,7 +205,7 @@ test("delete asks in place: Cancel takes Delete's spot and Yes ignores clicks fo
 
   await user.click(within(dialog).getByRole("button", { name: "Delete" }));
   const confirm = within(dialog).getByRole("group", { name: "Delete this entry?" });
-  expect(within(confirm).getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel", "Yes, delete"]);
+  expect(within(confirm).getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel", "Yes, Delete"]);
   expect(within(dialog).queryByRole("button", { name: "Delete" })).toBeNull();
   expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "Cancel" }));
   await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
@@ -214,7 +214,7 @@ test("delete asks in place: Cancel takes Delete's spot and Yes ignores clicks fo
 
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
-  const yes = within(dialog).getByRole("button", { name: "Yes, delete" });
+  const yes = within(dialog).getByRole("button", { name: "Yes, Delete" });
   fireEvent.click(yes);
   await act(() => vi.advanceTimersByTimeAsync(399));
   fireEvent.click(yes);
@@ -240,7 +240,7 @@ test("while the panel is open the page behind it is inert and \"/\" doesn't reac
 
   expect(document.querySelector("header")?.hasAttribute("inert")).toBe(true);
   expect(document.querySelector("main")?.hasAttribute("inert")).toBe(true);
-  const save = inPanel(dialog, "Save changes");
+  const save = inPanel(dialog, "Save Changes");
   save.focus();
   await user.keyboard("/");
   expect(document.activeElement).toBe(save);
@@ -282,18 +282,18 @@ test("the fields lock while a save is in flight and come back with the input aft
 
   await user.clear(field(dialog, "Rating"));
   await user.type(field(dialog, "Rating"), "7.5");
-  await user.click(inPanel(dialog, "Save changes"));
+  await user.click(inPanel(dialog, "Save Changes"));
   expect(field(dialog, "Rating").readOnly).toBe(true);
-  expect(field(dialog, "Your take").readOnly).toBe(true);
+  expect(field(dialog, "Your Take").readOnly).toBe(true);
   for (const name of ["Watchlist", "Watching", "Watched", "Delete"]) expect(locked(inPanel(dialog, name))).toBe(true);
-  await user.type(field(dialog, "Your take"), " and more");
-  expect(field(dialog, "Your take").value).toBe(copperKite.take);
+  await user.type(field(dialog, "Your Take"), " and more");
+  expect(field(dialog, "Your Take").value).toBe(copperKite.take);
 
   await act(async () => fail());
   await within(dialog).findByRole("alert");
   expect(field(dialog, "Rating").readOnly).toBe(false);
   expect(field(dialog, "Rating").value).toBe("7.5");
-  expect(field(dialog, "Your take").readOnly).toBe(false);
+  expect(field(dialog, "Your Take").readOnly).toBe(false);
   for (const name of ["Watchlist", "Watching", "Watched", "Delete"]) expect(locked(inPanel(dialog, name))).toBe(false);
 });
 
@@ -326,7 +326,7 @@ test("the save and delete spinners wait 200 ms before showing, while the busy st
   const { dialog } = await openEdit();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 
-  const save = inPanel(dialog, "Save changes");
+  const save = inPanel(dialog, "Save Changes");
   fireEvent.click(save);
   expect(save.getAttribute("aria-busy")).toBe("true");
   expect(save.disabled).toBe(true);
@@ -340,7 +340,7 @@ test("the save and delete spinners wait 200 ms before showing, while the busy st
 
   fireEvent.click(inPanel(dialog, "Delete"));
   await later(400);
-  const yes = inPanel(dialog, "Yes, delete");
+  const yes = inPanel(dialog, "Yes, Delete");
   fireEvent.click(yes);
   expect(yes.getAttribute("aria-busy")).toBe("true");
   expect(spinnerIn(yes)).toBeNull();
@@ -354,7 +354,7 @@ test("card clicks are ignored for 400 ms after the panel closes, so a double cli
   const { user, dialog } = await openEdit();
   vi.useFakeTimers({ toFake: ["Date"] });
 
-  await user.click(inPanel(dialog, "Save changes"));
+  await user.click(inPanel(dialog, "Save Changes"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await user.click(card("Paper Maze"));
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -394,7 +394,7 @@ test.each([
   expect(inPanel(dialog, label[to]).getAttribute("aria-pressed")).toBe("true");
   expect(inPanel(dialog, label[from]).getAttribute("aria-pressed")).toBe("false");
 
-  await user.click(inPanel(dialog, "Save changes"));
+  await user.click(inPanel(dialog, "Save Changes"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(Object.fromEntries(update.mock.calls[0][0])).toMatchObject({ id: paperMaze.id, status: to });
 });
@@ -414,7 +414,7 @@ test("an unsaved status pick, and an open Watchlist confirm, survive a status ch
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
 
   await user.click(inPanel(dialog, "Watchlist"));
-  await user.click(inPanel(dialog, "Save changes"));
+  await user.click(inPanel(dialog, "Save Changes"));
   const confirm = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
   await act(async () => {
     view.rerender(<LibraryScreen library={libraryView([copperKite, { ...show, status: "watching" }])} />);
@@ -451,7 +451,7 @@ test("an open Watchlist confirm sends Watchlist after two status changes from el
   const { user, dialog, refresh } = await openShow(show);
 
   await user.click(inPanel(dialog, "Watchlist"));
-  await user.click(inPanel(dialog, "Save changes"));
+  await user.click(inPanel(dialog, "Save Changes"));
   const confirm = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
   await refresh({ status: "watchlist", rating: null, take: null });
   await refresh({ status: "watching", rating: null, take: null });
@@ -470,8 +470,8 @@ test("a rating and take cleared elsewhere stay cleared in an open panel", async 
   await refresh({ status: "watchlist", rating: null, take: null }); // moved to Watchlist on the show page
   await user.click(inPanel(dialog, "Watching"));
   expect(field(dialog, "Rating").value).toBe("");
-  expect(field(dialog, "Your take").value).toBe("");
-  await user.click(inPanel(dialog, "Save changes"));
+  expect(field(dialog, "Your Take").value).toBe("");
+  await user.click(inPanel(dialog, "Save Changes"));
   await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
   expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: paperMaze.id, status: "watching", rating: "", take: "" });
 });
@@ -488,8 +488,8 @@ test("an unsaved status pick and a typed rating survive status changes from else
   await refresh({ status: "watched" });
   expect(inPanel(dialog, "Watching").getAttribute("aria-pressed")).toBe("true");
   expect(field(dialog, "Rating").value).toBe("7");
-  expect(field(dialog, "Your take").value).toBe("Saved take");
-  await user.click(inPanel(dialog, "Save changes"));
+  expect(field(dialog, "Your Take").value).toBe("Saved take");
+  await user.click(inPanel(dialog, "Save Changes"));
   await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
   expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: paperMaze.id, status: "watching", rating: "7", take: "Saved take" });
 });

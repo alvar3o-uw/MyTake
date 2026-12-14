@@ -51,7 +51,7 @@ const fillPassword = { fill: ['input[name="password"]', "not the password"] };
 
 // F3b slice 5's helpers: a made-up confirm token shaped like Better Auth's (base64url header and public payload for
 // new@example.test, then a signature no secret made), and the confirm POST, which every recipe that can click
-// "Confirm email" mocks: a real one never reaches the app.
+// "Confirm Email" mocks: a real one never reaches the app.
 const madeUpToken = [
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
   "eyJlbWFpbCI6Im5ld0BleGFtcGxlLnRlc3QiLCJ1c2VySWQiOiJ1aS11c2VyIiwiZXhwIjo0MTAyNDQ0ODAwfQ",
@@ -62,14 +62,14 @@ const confirmPost = "**/api/auth/confirm-email";
 const holdConfirm = { url: confirmPost, hold: true };
 
 // F4 slice 4's helper: search, pick and add a title (Enter in the rating field submits; at 375 next dev's badge sits
-// over the sheet's "Add to library"), then wait out the save and the panel's exit. The add clears the Add field, so
+// over the sheet's "Add to Library"), then wait out the save and the panel's exit. The add clears the Add field, so
 // its results stay closed when focus returns to it.
 const addAndWait = (name) => [
   settle, { fill: [addField, name.toLowerCase()] }, { click: `[role=option]:has-text("${name}")` }, settle,
   { click: 'role=textbox[name="Rating"]' }, { press: "Enter" }, { wait: 3000 },
 ];
 
-// F5 slice 5's helpers: the show page, reached the way a person does: a show's card, its panel, then the "Open show"
+// F5 slice 5's helpers: the show page, reached the way a person does: a show's card, its panel, then the "Open Show"
 // handle (the page slides in). Run through tools/ui-session.mjs started with --seed shows (six real TMDB shows with
 // ticks: Severance Watching up to S2E5 with S1 rated, Arcane Watching with only S1 ticked (the nightly job moved it
 // back from Watched when S2 aired: New Season), Mushi-Shi on the Watchlist,
@@ -116,7 +116,7 @@ const states = [
     route: "/library",
     mock: [results],
     steps: [{ fill: [addField, "frost"] }],
-    ready: { text: "In library" },
+    ready: { text: "In Library" },
   },
   {
     name: "search-empty",
@@ -137,28 +137,28 @@ const states = [
     route: "/library",
     mock: [results],
     steps: [{ fill: [addField, "frost"] }, { click: '[role=option]:has-text("Frost Garden")' }, settle],
-    ready: { text: "Add to library" },
+    ready: { text: "Add to Library" },
   },
-  { name: "edit-panel", route: "/library", steps: [...openFirst, settle], ready: { text: "Save changes" } },
+  { name: "edit-panel", route: "/library", steps: [...openFirst, settle], ready: { text: "Save Changes" } },
   // F5b AC15: Watchlist picked in the edit panel hides the rating and the take box (nothing saved).
   {
     name: "edit-panel-watchlist",
     route: "/library",
     steps: [...openFirst, settle, { click: 'role=button[name="Watchlist"]' }],
-    ready: { text: "Save changes" },
+    ready: { text: "Save Changes" },
   },
   {
     name: "saving",
     route: "/library",
     mock: [{ url: saveAction, hold: true }],
-    steps: [...openFirst, { click: 'role=button[name="Save changes"]' }],
+    steps: [...openFirst, { click: 'role=button[name="Save Changes"]' }],
     ready: { selector: 'button[aria-busy="true"]' },
   },
   {
     name: "save-failed",
     route: "/library",
     mock: [{ url: saveAction, status: 500, body: "Internal Server Error", contentType: "text/plain" }],
-    steps: [...openFirst, { click: 'role=button[name="Save changes"]' }],
+    steps: [...openFirst, { click: 'role=button[name="Save Changes"]' }],
     ready: { text: "Couldn't save. Check your connection and try again." },
   },
   {
@@ -172,7 +172,7 @@ const states = [
     name: "sign-out-failed",
     route: "/library",
     mock: [{ url: "**/api/auth/sign-out", status: 500, body: "Internal Server Error", contentType: "text/plain" }],
-    steps: [settle, { click: 'role=button[name="Sign out"]' }],
+    steps: [settle, { click: 'role=button[name="Sign Out"]' }],
     ready: { text: "Couldn't sign out. Try again." },
   },
 
@@ -183,7 +183,7 @@ const states = [
   { name: "landing-tmdb-down", route: "/", steps: scrollThrough, ready: { text: "Title unavailable right now" } },
   // settle: let hydration finish before the capture, whose caret hiding writes an inline style on the fields that a
   // hydration in progress reads as a mismatch.
-  { name: "sign-up", route: "/sign-up", steps: [settle], ready: { text: "Sign up for MyTake" } },
+  { name: "sign-up", route: "/sign-up", steps: [settle], ready: { text: "Sign Up for MyTake" } },
   {
     name: "sign-up-field-errors",
     route: "/sign-up",
@@ -215,7 +215,7 @@ const states = [
     name: "sign-in",
     route: "/sign-in",
     steps: [settle], // let hydration finish before the probe locates the submit
-    ready: { text: "Sign in to MyTake" },
+    ready: { text: "Sign In to MyTake" },
     probe: { selector: submitButton, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },
   {
@@ -239,19 +239,21 @@ const states = [
     steps: [...fillIn("someone@example.test", "a password"), submit, spinner],
     ready: { selector: 'main button[aria-busy="true"]' },
   },
-  { name: "about", route: "/about", ready: { text: "About MyTake" } },
+  // Static pages show their text before the dev build hydrates; ui-check's eager images and hidden caret then trip a
+  // hydration mismatch, so wait for hydration first.
+  { name: "about", route: "/about", steps: [settle], ready: { text: "About MyTake" } },
 
   // ---- F3 slice 4, signed out, straight on the app's port (http://127.0.0.1:3000): forgot password, set a new
   // password, sign-in after a reset, the landing after a delete. Better Auth's client posts to
   // /api/auth/request-password-reset and /api/auth/reset-password and reads /api/auth/get-session; those are mocked,
   // and the token in the reset link is made up. ----
-  { name: "forgot-password", route: "/forgot-password", ready: { text: "Reset your password" } },
+  { name: "forgot-password", route: "/forgot-password", steps: [settle], ready: { text: "Reset Your Password" } },
   {
     name: "forgot-password-sent",
     route: "/forgot-password",
     mock: [authAt("request-password-reset", 200, { status: true, message: "If this email exists in our system, check your email for the reset link" })],
     steps: [fillEmail, submit],
-    ready: { text: "Check your email" },
+    ready: { text: "Check Your Email" },
   },
   {
     name: "forgot-password-too-many",
@@ -278,7 +280,7 @@ const states = [
     name: "reset-password",
     route: resetLink,
     steps: [settle], // let hydration read the fragment before the probe locates the submit
-    ready: { text: "Save new password" },
+    ready: { text: "Save New Password" },
     probe: { selector: submitButton, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },
   {
@@ -301,10 +303,10 @@ const states = [
     steps: [...fillNew("long enough", "long enough"), submit],
     ready: { text: "Password changed. Sign out to sign in with the new password." },
   },
-  { name: "sign-in-reset-done", route: "/sign-in?reset=done", ready: { text: "Password changed. Sign in with your new password." } },
+  { name: "sign-in-reset-done", route: "/sign-in?reset=done", steps: [settle], ready: { text: "Password changed. Sign in with your new password." } },
   { name: "landing-account-deleted", route: "/?account=deleted", steps: scrollThrough, ready: { text: "Your account was deleted." } },
 
-  // ---- F3b slice 5, signed out, straight on the app's port (http://127.0.0.1:3000): sign-up's "Check your email"
+  // ---- F3b slice 5, signed out, straight on the app's port (http://127.0.0.1:3000): sign-up's "Check Your Email"
   // and 503, sign-in's unconfirmed 403 and its notice, and /confirm-email. Every auth reply is mocked; the confirm
   // link's token is made up. ----
   {
@@ -312,7 +314,7 @@ const states = [
     route: "/sign-up",
     mock: [auth("sign-up", 200, { status: true })],
     steps: [...fillIn("new@example.test", "long enough"), submit],
-    ready: { text: "Check your email" },
+    ready: { text: "Check Your Email" },
   },
   {
     name: "sign-up-unavailable",
@@ -521,11 +523,11 @@ const states = [
     ready: { text: "Your progress changed. Check the numbers and confirm again." },
   },
   {
-    // The editor in its own row under Season 2's head: "Season rating", "0.0–10.0", the box and its error.
+    // The editor in its own row under Season 2's head: "Season Rating", "0.0–10.0", the box and its error.
     name: "show-rating-error",
     route: "/library",
-    steps: [...openShow("Severance"), { click: 'role=button[name="Rate season 2"]' },
-      { fill: ['role=textbox[name="Season 2 rating"]', "11"] }, { press: "Enter" }],
+    steps: [...openShow("Severance"), { click: 'role=button[name="Rate Season 2"]' },
+      { fill: ['role=textbox[name="Season 2 Rating"]', "11"] }, { press: "Enter" }],
     ready: { selector: 'main form.show-rate-form [role="alert"]:has-text("Use 0.0 to 10.0 with one decimal")' },
   },
   {
@@ -533,7 +535,7 @@ const states = [
     name: "show-marking",
     route: "/library",
     mock: [{ url: showWrites, hold: true }],
-    steps: [...openShow("Stranger Things"), { click: 'role=button[name="Mark season 3 watched"]' }, spinner],
+    steps: [...openShow("Stranger Things"), { click: 'role=button[name="Mark Season 3 Watched"]' }, spinner],
     ready: { selector: 'main button.show-mark[aria-busy="true"] [data-slot="spinner"]' },
   },
   // ---- F5b slice U1, the same session: the episode rows' stills, descriptions and row actions. ----
@@ -564,8 +566,8 @@ const states = [
       { wait: 300 }],
     ready: { selector: '[role="menu"], main li.show-ep-next:hover .show-upto' },
   },
-  { name: "library-show-progress", route: "/library", steps: [settle], ready: { text: "Watched up to S2E5" } },
-  { name: "library-show-one-season", route: "/library", steps: [settle], ready: { text: "Watched up to Ep 3" } },
+  { name: "library-show-progress", route: "/library", steps: [settle], ready: { text: "Watched Up to S2E5" } },
+  { name: "library-show-one-season", route: "/library", steps: [settle], ready: { text: "Watched Up to Ep 3" } },
   // F5b AC11i: Arcane's card (Watching, the seed's New Season flag) carries the New Season label under its progress.
   {
     name: "library-show-new-season",

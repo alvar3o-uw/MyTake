@@ -191,7 +191,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [ask, setAsk] = useState<ConfirmAsk | null>(null);
-  // "Mark season watched" and "Tick Up to Season" saving, by season ("mark-2", "upto-2"): one save per action (C11),
+  // "Mark Season Watched" and "Tick Up to Season" saving, by season ("mark-2", "upto-2"): one save per action (C11),
   // the button pending meanwhile (S-5).
   const busy = useRef(new Set<string>());
   const [busyNow, setBusyNow] = useState<ReadonlySet<string>>(new Set());
@@ -509,7 +509,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
             <div className="show-progress-text">
               <div className="show-progress-head">
                 <h2 id="show-progress" className="show-progress-title">
-                  {progressText ? `Watched up to ${progressText}` : "Not started yet"}
+                  {progressText ? `Watched Up to ${progressText}` : "Not Started Yet"}
                 </h2>
                 <ProgressLabel label={label} />
               </div>
@@ -811,7 +811,7 @@ function HeaderTake({ take, showId, onSaved }: {
   );
 }
 
-/** Caught Up (the calm "All watched" look) or New Episode / New Season (the orange tint), beside the progress headline.
+/** Caught Up (the calm "All Watched" look) or New Episode / New Season (the orange tint), beside the progress headline.
  *  On a state change it fades in or out (200ms); on load it's simply there (AC11i, AC11k). */
 function ProgressLabel({ label }: { label: Label | null }) {
   const [shown, setShown] = useState(label);
@@ -855,7 +855,7 @@ function SeasonBody({ list, onRetry, children }: {
             ? "Couldn't load this season. Check your connection and try again."
             : "Episode list unavailable right now"}
         </p>
-        <Button variant="outline" size="sm" onClick={onRetry}>Try again</Button>
+        <Button variant="outline" size="sm" onClick={onRetry}>Try Again</Button>
       </div>
     );
   }
@@ -881,7 +881,7 @@ function SeasonCard({
   rating: number | null | undefined;
   error: string | undefined;
   rowError: (episode: Episode) => string | undefined;
-  /** "Mark season watched" is saving. */
+  /** "Mark Season Watched" is saving. */
   marking: boolean;
   /** An earlier season has an unticked aired episode, so "Tick Up to Season" would change something (Q35), or its
    *  save is out. */
@@ -979,7 +979,7 @@ function SeasonCard({
             {complete ? (
               <span className="show-all-watched">
                 <span className="show-dot"><Check aria-hidden="true" strokeWidth={3.2} /></span>
-                All watched
+                All Watched
               </span>
             ) : (
               <Button
@@ -989,7 +989,7 @@ function SeasonCard({
                 onClick={(event) => { ignoreClick(event); if (!event.defaultPrevented && !marking) onMark(); }}
               >
                 <PendingDot pending={marking} />
-                <span>Mark season <span className="sr-only">{seasonNumber}</span> watched</span>
+                <span>Mark Season <span className="sr-only">{seasonNumber}</span> Watched</span>
               </Button>
             )}
           </div>
@@ -1040,7 +1040,7 @@ function SeasonCard({
   );
 }
 
-/** The empty dot of "Mark season watched" and "Tick Up to Season"; while its save is out, a spinner in its place
+/** The empty dot of "Mark Season Watched" and "Tick Up to Season"; while its save is out, a spinner in its place
  *  (after the spinner delay), so the label never moves. */
 function PendingDot({ pending }: { pending: boolean }) {
   const showSpinner = useDelayedFlag(pending);
@@ -1226,7 +1226,7 @@ function Description({ text, label }: { text: string; label: string }) {
   );
 }
 
-/** "Rate season" in the season's tools: opens the rating editor in its own row under the head. */
+/** "Rate Season" in the season's tools: opens the rating editor in its own row under the head. */
 function RateButton({ ref, seasonNumber, rating, open, controls, onClick }: {
   ref: Ref<HTMLButtonElement>;
   seasonNumber: number;
@@ -1245,15 +1245,15 @@ function RateButton({ ref, seasonNumber, rating, open, controls, onClick }: {
       onClick={onClick}
     >
       {rating === null ? (
-        <span>Rate season <span className="sr-only">{seasonNumber}</span></span>
+        <span>Rate Season <span className="sr-only">{seasonNumber}</span></span>
       ) : (
-        <span>Season <span className="sr-only">{seasonNumber} rating</span> <b className="show-rate-value">{formatRating(rating)}</b></span>
+        <span>Season <span className="sr-only">{seasonNumber} Rating</span> <b className="show-rate-value">{formatRating(rating)}</b></span>
       )}
     </Button>
   );
 }
 
-/** The season rating editor (S-3): its own row under the season head, a visible "Season rating" label with the range
+/** The season rating editor (S-3): its own row under the season head, a visible "Season Rating" label with the range
  *  (0.0–10.0), a typed box, pending while it saves, then the saved rating. */
 function SeasonRating({ id, season, rating, showId, onRated, onClose }: {
   id: string;
@@ -1298,13 +1298,13 @@ function SeasonRating({ id, season, rating, showId, onRated, onClose }: {
   return (
     <form id={id} className="show-rate-form" onSubmit={save} noValidate>
       <div className="show-rate-labels">
-        <label htmlFor={inputId} className="show-rate-label">Season{" "}<span className="sr-only">{n}</span> rating</label>
+        <label htmlFor={inputId} className="show-rate-label">Season{" "}<span className="sr-only">{n}</span> Rating</label>
         <span id={hintId} className="show-rate-hint">0.0–10.0</span>
       </div>
       <div className="show-rate-controls">
         <Input
           id={inputId}
-          // The editor opens from a click on "Rate season", so focus goes into it.
+          // The editor opens from a click on "Rate Season", so focus goes into it.
           autoFocus
           inputMode="decimal"
           autoComplete="off"

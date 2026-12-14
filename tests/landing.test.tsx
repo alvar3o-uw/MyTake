@@ -64,8 +64,8 @@ test("the headline, its line and Sign up render while the sample library is stil
     "One place to log films, TV and anime, each with a 0.0–10.0 rating and a short take of your own.",
   )).toBeTruthy();
   const hero = screen.getByRole("heading", { level: 1 }).parentElement!;
-  expect(within(hero).getByRole("link", { name: "Sign up" }).getAttribute("href")).toBe("/sign-up");
-  expect(within(hero).getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+  expect(within(hero).getByRole("link", { name: "Sign Up" }).getAttribute("href")).toBe("/sign-up");
+  expect(within(hero).getByRole("link", { name: "Sign In" }).getAttribute("href")).toBe("/sign-in");
   for (const heading of ["Search", "Status", "Rating", "Take"]) {
     expect(screen.getByRole("heading", { level: 2, name: heading })).toBeTruthy();
   }
@@ -104,7 +104,7 @@ test("the four feature rows show real library pieces from the sample, each tagge
   expect(picture.getAttribute("aria-label")).toContain("Harbor Bell");
   expect(picture.getAttribute("aria-label")).toContain("Moss Garden");
   expect(within(search).getByText("sh")).toBeTruthy();
-  expect(within(search).getAllByText("In library")).toHaveLength(2);
+  expect(within(search).getAllByText("In Library")).toHaveLength(2);
   expect(within(search).getByText("Watching")).toBeTruthy();
   expect(within(search).getByText("Watchlist")).toBeTruthy();
   expect(search.querySelector("img")?.getAttribute("src")).toBe(still("Harbor Bell"));
@@ -157,7 +157,7 @@ test("with TMDB down, sample entries read Title unavailable right now and keep s
 
   // Hero copy and Sign up as normal.
   expect(screen.getByRole("heading", { level: 1, name: "Your take on what you watch." })).toBeTruthy();
-  expect(screen.getAllByRole("link", { name: "Sign up" }).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole("link", { name: "Sign Up" }).length).toBeGreaterThan(0);
 
   const tiles = within(wall()).getAllByRole("listitem");
   expect(tiles).toHaveLength(12);

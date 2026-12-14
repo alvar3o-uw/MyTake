@@ -268,7 +268,7 @@ button.show-take-empty {
   min-width: 0;
 }
 
-/* The signature: "Watched up to S2E5", the count, the bar and "Next". */
+/* The signature: "Watched Up to S2E5", the count, the bar and "Next". */
 .show-progress {
   display: flex;
   flex-wrap: wrap;
@@ -324,7 +324,7 @@ button.show-take-empty {
   transition: transform var(--mt-state) var(--mt-ease);
 }
 
-/* Labels: Caught Up wears the calm "All watched" look (surface-2, text-2, the orange check dot); New Episode and New
+/* Labels: Caught Up wears the calm "All Watched" look (surface-2, text-2, the orange check dot); New Episode and New
    Season the orange tint. A label that comes or goes with a state change fades (200ms); on load it's simply there. */
 .show-label {
   flex: none;
@@ -518,7 +518,7 @@ button.show-take-empty {
   transition: none;
 }
 
-/* "Rate season" (dashed until rated) and "Season 8.8". */
+/* "Rate Season" (dashed until rated) and "Season 8.8". */
 .show-season-tools .show-rate {
   min-width: 92px;
   border-style: dashed;

@@ -9,7 +9,7 @@ const LABELS = { "Caught up": "Caught Up", "New episode": "New Episode", "New se
 const FADE_MS = 200;
 
 /** A show card's P4 label from `listLibrary`: Caught Up (the calm "All Watched" look, an orange check dot) or New
- *  Episode / New Season (the orange tint), under the meta and "Watched up to" (AC11i). On a state change it fades in
+ *  Episode / New Season (the orange tint), under the meta and "Watched Up to" (AC11i). On a state change it fades in
  *  or out (200ms); on load it's simply there. */
 export function CardLabel({ label }: { label: LibraryItem["progressLabel"] }) {
   const text = label ? LABELS[label] : null;

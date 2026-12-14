@@ -3,7 +3,7 @@ import { AuthForm } from "@/app/_site/auth-form";
 import { SiteFooter, SiteHeader, SitePage } from "@/app/_site/chrome";
 
 export const metadata: Metadata = {
-  title: "Sign up · MyTake",
+  title: "Sign Up · MyTake",
 };
 
 // Signed-in visitors never see this page: proxy.ts sends them to /library.
@@ -12,7 +12,7 @@ export default function SignUpPage() {
     <SitePage>
       <SiteHeader current="/sign-up" />
       <main className="auth">
-        <h1 className="auth-title">Sign up for MyTake</h1>
+        <h1 className="auth-title">Sign Up for MyTake</h1>
         <AuthForm kind="sign-up" />
       </main>
       <SiteFooter />

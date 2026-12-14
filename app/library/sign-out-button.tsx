@@ -35,7 +35,7 @@ export function SignOutButton({ className, to = "/" }: { className?: string; to?
         {showSpinner
           ? <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />
           : <LogOut aria-hidden="true" />}
-        Sign out
+        Sign Out
       </Button>
       {failed && <p role="alert" className="lib-signout-error">Couldn&apos;t sign out. Try again.</p>}
     </div>

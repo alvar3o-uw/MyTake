@@ -25,7 +25,7 @@ test("each entry shows its title, year and medium, status, score and take, in th
   await renderLibrary([copperKite, paperMaze, quietHarbor]);
 
   expect(screen.getByRole("heading", { level: 1, name: "Library" })).toBeTruthy();
-  expect(screen.getByText("3 titles · Your rating")).toBeTruthy();
+  expect(screen.getByText("3 titles · Your Rating")).toBeTruthy();
   const names = ["Copper Kite", "Paper Maze", "Shizuka Minato"];
   const links = within(screen.getByRole("list", { name: "Your library" })).getAllByRole("link");
   expect(links.map((link) => names.find((name) => link.textContent?.startsWith(name)))).toEqual(names);
@@ -62,7 +62,7 @@ test("scores always show tenths", async () => {
 test("a title TMDB can't supply keeps its status, rating and take beside a blank poster", async () => {
   await renderLibrary([unavailable]);
 
-  expect(screen.getByText("1 title · Your rating")).toBeTruthy();
+  expect(screen.getByText("1 title · Your Rating")).toBeTruthy();
   const missing = card("Title unavailable right now");
   expect(within(missing).getByText("Watched")).toBeTruthy();
   expect(within(missing).getByText("8.0")).toBeTruthy();
@@ -74,8 +74,8 @@ test("an empty library says so and its one button focuses the Add field", async 
   const user = await renderLibrary([]);
 
   expect(screen.getByText("Your library is empty")).toBeTruthy();
-  expect(screen.getByText("0 titles · Your rating")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Add a title" }));
+  expect(screen.getByText("0 titles · Your Rating")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Add a Title" }));
   expect(document.activeElement).toBe(addField());
 });
 
@@ -98,7 +98,7 @@ test("a card opens its entry in the panel and the URL holds it until the panel c
   expect(window.location.search).toBe(`?entry=${copperKite.id}`);
   expect(within(dialog).getByRole("button", { name: "Watched" }).getAttribute("aria-pressed")).toBe("true");
   expect((within(dialog).getByRole("textbox", { name: "Rating" }) as HTMLInputElement).value).toBe("9.0");
-  expect((within(dialog).getByRole("textbox", { name: "Your take" }) as HTMLTextAreaElement).value)
+  expect((within(dialog).getByRole("textbox", { name: "Your Take" }) as HTMLTextAreaElement).value)
     .toBe(copperKite.take);
 
   await user.click(within(dialog).getByRole("button", { name: "Close" }));
@@ -117,12 +117,12 @@ test("sign out shows busy with its label kept, then goes to /", async () => {
   let finish = () => {};
   vi.mocked(signOut).mockReturnValue(new Promise((resolve) => { finish = () => resolve({ data: null, error: null }); }) as never);
   const user = await renderLibrary();
-  const button = screen.getByRole("button", { name: "Sign out" }) as HTMLButtonElement;
+  const button = screen.getByRole("button", { name: "Sign Out" }) as HTMLButtonElement;
 
   await user.click(button);
   expect(button.getAttribute("aria-busy")).toBe("true");
   expect(button.disabled).toBe(true);
-  expect(screen.getByRole("button", { name: "Sign out" })).toBe(button);
+  expect(screen.getByRole("button", { name: "Sign Out" })).toBe(button);
   expect(router.replace).not.toHaveBeenCalled();
   await act(async () => finish());
   expect(router.replace).toHaveBeenCalledWith("/");
@@ -133,7 +133,7 @@ test("the sign-out spinner waits 200 ms before showing, while the busy state is 
   vi.mocked(signOut).mockReturnValue(new Promise((resolve) => { finish = () => resolve({ data: null, error: null }); }) as never);
   await renderLibrary();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-  const button = screen.getByRole("button", { name: "Sign out" }) as HTMLButtonElement;
+  const button = screen.getByRole("button", { name: "Sign Out" }) as HTMLButtonElement;
 
   fireEvent.click(button);
   expect(button.getAttribute("aria-busy")).toBe("true");

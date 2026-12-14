@@ -60,7 +60,7 @@ const refused = (status: number, code?: string) =>
   ({ data: null, error: { status, code, statusText: "", message: "Refused" } }) as never;
 const answered = (status: "confirmed" | "already-confirmed") => ({ data: { status }, error: null }) as never;
 
-const button = () => screen.getByRole("button", { name: "Confirm email" }) as HTMLButtonElement;
+const button = () => screen.getByRole("button", { name: "Confirm Email" }) as HTMLButtonElement;
 const spinnerIn = (element: HTMLElement) => element.querySelector('[data-slot="spinner"]');
 const textOf = (text: string) => (_: string, element: Element | null) =>
   element?.tagName === "P" && element.textContent === text;
@@ -91,8 +91,8 @@ function expectBroken() {
   const main = screen.getByRole("main");
   expect(within(main).getByText(textOf("Sign in to get a new one."))).toBeTruthy();
   expect(within(main).getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
-  expect(within(main).getByRole("link", { name: "Forgot password?" }).getAttribute("href")).toBe("/forgot-password");
-  expect(screen.queryByRole("button", { name: "Confirm email" })).toBeNull();
+  expect(within(main).getByRole("link", { name: "Forgot Password?" }).getAttribute("href")).toBe("/forgot-password");
+  expect(screen.queryByRole("button", { name: "Confirm Email" })).toBeNull();
 }
 
 // ---- AC5: the link opens the page, nothing changes until the click ----
@@ -106,7 +106,7 @@ test("the page reads the token from the fragment, clears it at once, and names t
   expect(realLocation.href).not.toContain(TOKEN);
   expect(document.documentElement.outerHTML).not.toContain(TOKEN);
 
-  expect(screen.getByRole("heading", { level: 1, name: "Confirm your email" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: "Confirm Your Email" })).toBeTruthy();
   const line = screen.getByText(textOf(confirmLine(NEW)));
   expect(within(line).getByText(NEW).className).toContain("auth-done-email");
   expect(button().disabled).toBe(false);
@@ -131,11 +131,11 @@ test("before the fragment is read (the server's HTML), the page shows the headin
   await stream.allReady;
   const html = await new Response(stream).text();
 
-  expect(html).toContain("Confirm your email");
+  expect(html).toContain("Confirm Your Email");
   expect(html).not.toContain("to finish signing up");
   expect(html).not.toContain("signed in as");
   expect(html).not.toContain(BROKEN);
-  expect(html).not.toContain("Confirm email<");
+  expect(html).not.toContain("Confirm Email<");
 });
 
 test("signed in as another email, the page warns that confirming switches accounts", async () => {
@@ -286,7 +286,7 @@ test("Confirm email shows busy with its label kept, ignores a second click, and 
   expect(spinnerIn(submit)).toBeNull();
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(spinnerIn(submit)).not.toBeNull();
-  expect(submit.textContent).toBe("Confirm email");
+  expect(submit.textContent).toBe("Confirm Email");
 });
 
 test.each([

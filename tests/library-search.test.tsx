@@ -48,11 +48,11 @@ test("each match shows its name, year, medium and poster, and logged titles say 
   const kite = await screen.findByRole("option", { name: /Copper Kite/ });
   expect(within(kite).getByText("2024 · Film")).toBeTruthy();
   expect(kite.querySelector("img")?.getAttribute("src")).toBe(kiteResult.posterUrl);
-  expect(within(kite).queryByText("In library")).toBeNull();
+  expect(within(kite).queryByText("In Library")).toBeNull();
 
   const harbor = screen.getByRole("option", { name: /Shizuka Minato/ });
   expect(within(harbor).getByText(/2019 · Anime/)).toBeTruthy();
-  expect(within(harbor).getByText("In library")).toBeTruthy();
+  expect(within(harbor).getByText("In Library")).toBeTruthy();
   expect(within(harbor).getByText("Watchlist")).toBeTruthy();
 });
 
@@ -151,7 +151,7 @@ test("search down says so and Try again asks once more", async () => {
   await user.type(addField(), "frost");
   expect(await screen.findByText("Search is down, try again")).toBeTruthy();
   fetchMock.mockImplementation(async () => reply([frostGarden]));
-  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await user.click(screen.getByRole("button", { name: "Try Again" }));
   expect(await screen.findByRole("option", { name: /Frost Garden/ })).toBeTruthy();
   expect(fetchMock).toHaveBeenLastCalledWith("/api/search?q=frost", expect.anything());
 });
@@ -164,17 +164,17 @@ test("picking a new title opens the add form; picking a logged one opens its ent
   await user.type(addField(), "ki");
   await user.click(await screen.findByRole("option", { name: /Copper Kite/ }));
   const add = await screen.findByRole("dialog", { name: "Copper Kite" });
-  expect(within(add).getByRole("button", { name: "Add to library" })).toBeTruthy();
+  expect(within(add).getByRole("button", { name: "Add to Library" })).toBeTruthy();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
   await user.click(addField());
   await user.click(await screen.findByRole("option", { name: /Shizuka Minato/ }));
   const edit = await screen.findByRole("dialog", { name: "Shizuka Minato" });
-  expect(within(edit).getByRole("button", { name: "Save changes" })).toBeTruthy();
+  expect(within(edit).getByRole("button", { name: "Save Changes" })).toBeTruthy();
   // The entry's own fields: Watchlist, so no rating or take box (F5b P8).
   expect(within(edit).getByRole("button", { name: "Watchlist" }).getAttribute("aria-pressed")).toBe("true");
-  expect(within(edit).queryByRole("textbox", { name: "Your take" })).toBeNull();
+  expect(within(edit).queryByRole("textbox", { name: "Your Take" })).toBeNull();
 });
 
 test("results from an older text stay in view but can't be picked until the new text's reply lands", async () => {

@@ -57,7 +57,7 @@ const card = (name: string) => screen.getByRole("link", { name: new RegExp(`^${n
 const field = (dialog: HTMLElement, name: string) => within(dialog).getByRole("textbox", { name }) as HTMLInputElement;
 const inPanel = (dialog: HTMLElement, name: string) => within(dialog).getByRole("button", { name }) as HTMLButtonElement;
 const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-const armDelay = () => act(() => new Promise((resolve) => setTimeout(resolve, 450))); // "Yes, delete" arms after 400 ms
+const armDelay = () => act(() => new Promise((resolve) => setTimeout(resolve, 450))); // "Yes, Delete" arms after 400 ms
 
 /** Opens a card with Enter (keyboard opens skip the 400 ms card guard after a close). */
 async function openWithKeyboard(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -90,16 +90,16 @@ test("after a save and the refreshed list, the editor reopens on the saved ratin
   await user.click(card("Copper Kite"));
   let dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
   await setRating(user, dialog, "9.6");
-  await user.click(inPanel(dialog, "Save changes"));
+  await user.click(inPanel(dialog, "Save Changes"));
   await closed();
   await refresh([{ ...copperKite, rating: 96 }, paperMaze]);
 
   dialog = await openWithKeyboard(user, "Copper Kite");
   expect(field(dialog, "Rating").value).toBe("9.6");
   update.mockResolvedValueOnce({ ok: true, entry: { ...copperKite, ...stamps, rating: 96, take: "Better twice." } });
-  await user.clear(field(dialog, "Your take"));
-  await user.type(field(dialog, "Your take"), "Better twice.");
-  await user.click(inPanel(dialog, "Save changes"));
+  await user.clear(field(dialog, "Your Take"));
+  await user.type(field(dialog, "Your Take"), "Better twice.");
+  await user.click(inPanel(dialog, "Save Changes"));
   await closed();
   expect(Object.fromEntries(update.mock.calls[1][0])).toEqual({
     id: copperKite.id, status: "watched", rating: "9.6", take: "Better twice.",
@@ -113,7 +113,7 @@ test("the saved values win until the refreshed list has them, then the list wins
   await user.click(card("Copper Kite"));
   let dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
   await setRating(user, dialog, "9.6");
-  await user.click(inPanel(dialog, "Save changes"));
+  await user.click(inPanel(dialog, "Save Changes"));
   await closed();
 
   // The list here is still the one from before the save.
@@ -138,7 +138,7 @@ test("a refreshed list never resets a typed field while the panel is open", asyn
   await refresh([{ ...copperKite, rating: 85, take: "Changed elsewhere." }, paperMaze]);
   expect(screen.getByRole("dialog", { name: "Copper Kite" })).toBe(dialog);
   expect(field(dialog, "Rating").value).toBe("7.7");
-  expect(field(dialog, "Your take").value).toBe("Changed elsewhere.");
+  expect(field(dialog, "Your Take").value).toBe("Changed elsewhere.");
 });
 
 // ---- F3: the search's "logged" counts once the list is in (AC4, AC6) ----
@@ -149,7 +149,7 @@ test("a title logged in another tab reads In library, and picking it navigates t
 
   await user.type(addField(), "kite");
   const option = await screen.findByRole("option", { name: /Copper Kite/ });
-  expect(within(option).getByText("In library")).toBeTruthy();
+  expect(within(option).getByText("In Library")).toBeTruthy();
   await user.click(option);
   expect(router.replace).toHaveBeenCalledWith(`/library?entry=${copperKite.id}`, { scroll: false });
   expect(screen.queryByRole("dialog")).toBeNull(); // not the add form
@@ -157,7 +157,7 @@ test("a title logged in another tab reads In library, and picking it navigates t
   window.history.replaceState(null, "", `/library?entry=${copperKite.id}`);
   await refresh([copperKite, paperMaze]);
   const dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
-  expect(inPanel(dialog, "Save changes")).toBeTruthy();
+  expect(inPanel(dialog, "Save Changes")).toBeTruthy();
   expect(field(dialog, "Rating").value).toBe("9.0");
 });
 
@@ -167,21 +167,21 @@ test("after this tab deletes an entry, a reply that still says logged opens the 
   const { user } = await renderScreen([copperKite, paperMaze]);
 
   await user.type(addField(), "kite");
-  expect(within(await screen.findByRole("option", { name: /Copper Kite/ })).getByText("In library")).toBeTruthy();
+  expect(within(await screen.findByRole("option", { name: /Copper Kite/ })).getByText("In Library")).toBeTruthy();
   await user.click(card("Copper Kite"));
   const dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
   await user.click(inPanel(dialog, "Delete"));
   await armDelay();
-  await user.click(inPanel(dialog, "Yes, delete"));
+  await user.click(inPanel(dialog, "Yes, Delete"));
   await closed();
 
   // The same reply, and a list that hasn't refreshed yet: the delete here wins.
   await user.click(addField());
   const option = await screen.findByRole("option", { name: /Copper Kite/ });
-  expect(within(option).queryByText("In library")).toBeNull();
+  expect(within(option).queryByText("In Library")).toBeNull();
   await user.click(option);
   const add = await screen.findByRole("dialog", { name: "Copper Kite" });
-  expect(inPanel(add, "Add to library")).toBeTruthy();
+  expect(inPanel(add, "Add to Library")).toBeTruthy();
   expect(router.replace).not.toHaveBeenCalled();
 });
 
@@ -200,7 +200,7 @@ test("Try again searches the text in the field now, not the text that failed", a
   await advance(300);
   expect(calls.map(({ url }) => url)).toEqual(["/api/search?q=ab", "/api/search?q=abc"]);
 
-  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await user.click(screen.getByRole("button", { name: "Try Again" }));
   expect(calls.at(-1)?.url).toBe("/api/search?q=abc");
   await settle(calls.at(-1)!, reply([frostGarden]));
   expect(screen.getByRole("option", { name: /Frost Garden/ }).getAttribute("aria-disabled")).not.toBe("true");
@@ -216,7 +216,7 @@ test("a save that finishes after its panel closed leaves the next panel open, an
   await user.click(card("Copper Kite"));
   let dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
   await setRating(user, dialog, "9.6");
-  await user.click(inPanel(dialog, "Save changes"));
+  await user.click(inPanel(dialog, "Save Changes"));
   await user.click(inPanel(dialog, "Close"));
   await closed();
   const maze = await openWithKeyboard(user, "Paper Maze");
@@ -240,7 +240,7 @@ test("a delete that finishes after its panel closed leaves the next panel open",
   const dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
   await user.click(inPanel(dialog, "Delete"));
   await armDelay();
-  await user.click(inPanel(dialog, "Yes, delete"));
+  await user.click(inPanel(dialog, "Yes, Delete"));
   await user.click(inPanel(dialog, "Close"));
   await closed();
   const maze = await openWithKeyboard(user, "Paper Maze");
@@ -260,7 +260,7 @@ test("Cancel is disabled while the delete runs, and comes back if it fails", asy
   await user.click(inPanel(dialog, "Delete"));
   await armDelay();
   expect(inPanel(dialog, "Cancel").disabled).toBe(false);
-  await user.click(inPanel(dialog, "Yes, delete"));
+  await user.click(inPanel(dialog, "Yes, Delete"));
   expect(inPanel(dialog, "Cancel").disabled).toBe(true);
 
   await act(async () => finish({ ok: false, error: "invalid-input" }));
@@ -273,7 +273,7 @@ test("Cancel is disabled while the delete runs, and comes back if it fails", asy
 test("a failed sign-out says so beside the button, which works again, and the next try clears the message", async () => {
   leave.mockRejectedValueOnce(new TypeError("Failed to fetch"));
   const user = await renderLibrary();
-  const button = screen.getByRole("button", { name: "Sign out" }) as HTMLButtonElement;
+  const button = screen.getByRole("button", { name: "Sign Out" }) as HTMLButtonElement;
 
   await user.click(button);
   expect((await screen.findByRole("alert")).textContent).toBe("Couldn't sign out. Try again.");

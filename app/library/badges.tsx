@@ -114,7 +114,7 @@ export function EntryBody({ item }: {
       <span className="lib-details">
         {title && <span className="lib-meta">{titleMeta(title)}</span>}
         {item.status === "watching" && item.progress && (
-          <span className="lib-progress">Watched up to {item.progress}</span>
+          <span className="lib-progress">Watched Up to {item.progress}</span>
         )}
         <CardLabel label={item.progressLabel ?? null} />
         <span className="lib-badges">
@@ -134,7 +134,7 @@ export function EntryBody({ item }: {
   );
 }
 
-/** A search result's row: poster, name, year · medium, and "In library" with its status once logged. */
+/** A search result's row: poster, name, year · medium, and "In Library" with its status once logged. */
 export function ResultContent({ title, logged, status }: {
   title: CatalogTitle | null;
   logged: boolean;
@@ -149,7 +149,7 @@ export function ResultContent({ title, logged, status }: {
       </span>
       {logged && (
         <span className="lib-result-logged">
-          <span>In library</span>
+          <span>In Library</span>
           {status && <StatusChip status={status} />}
         </span>
       )}

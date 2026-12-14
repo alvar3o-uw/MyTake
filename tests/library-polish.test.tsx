@@ -64,14 +64,14 @@ test("AC11h Watchlist and back keeps a typed rating and take until saved", async
 
   await user.clear(field(dialog, "Rating"));
   await user.type(field(dialog, "Rating"), "7.5");
-  await user.clear(field(dialog, "Your take"));
-  await user.type(field(dialog, "Your take"), "Better the second time.");
+  await user.clear(field(dialog, "Your Take"));
+  await user.type(field(dialog, "Your Take"), "Better the second time.");
   await user.click(inPanel(dialog, "Watchlist"));
   expect(within(dialog).queryByRole("textbox", { name: "Rating" })).toBeNull();
   await user.click(inPanel(dialog, "Watching"));
 
   expect(field(dialog, "Rating").value).toBe("7.5");
-  expect(field(dialog, "Your take").value).toBe("Better the second time.");
+  expect(field(dialog, "Your Take").value).toBe("Better the second time.");
 });
 
 test("AC11h Watchlist and back keeps the saved rating and take, and a save then sends them", async () => {
@@ -81,9 +81,9 @@ test("AC11h Watchlist and back keeps the saved rating and take, and a save then 
   await user.click(inPanel(dialog, "Watchlist"));
   await user.click(inPanel(dialog, "Watching"));
   expect(field(dialog, "Rating").value).toBe("9.0");
-  expect(field(dialog, "Your take").value).toBe(copperKite.take);
+  expect(field(dialog, "Your Take").value).toBe(copperKite.take);
 
-  await user.click(inPanel(dialog, "Save changes"));
+  await user.click(inPanel(dialog, "Save Changes"));
   await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
   expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({
     id: copperKite.id, status: "watching", rating: "9.0", take: copperKite.take,
@@ -97,7 +97,7 @@ test("AC11h a Watchlist save still sends no rating or take, with a rating typed 
   await user.clear(field(dialog, "Rating"));
   await user.type(field(dialog, "Rating"), "12"); // a bad rating, hidden on Watchlist, doesn't stop the save
   await user.click(inPanel(dialog, "Watchlist"));
-  await user.click(inPanel(dialog, "Save changes"));
+  await user.click(inPanel(dialog, "Save Changes"));
   await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
   expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: copperKite.id, status: "watchlist" });
 });
@@ -301,14 +301,14 @@ test("AC12 browser Back to the panel's URL shows it again at once, keeping what 
   const { user, leave, comeBack } = await inActivity([copperKite, paperMaze]);
   await user.click(card("Paper Maze"));
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
-  await user.type(field(dialog, "Your take"), "Half-way thoughts");
+  await user.type(field(dialog, "Your Take"), "Half-way thoughts");
 
   await leave(`/shows/${paperMaze.id}`);
   await comeBack(`/library?entry=${paperMaze.id}`);
   const back = screen.getByRole("dialog", { name: "Paper Maze" });
   expect(drawn()).toBe(true);
   expect(back.hasAttribute("data-instant")).toBe(true);
-  expect(field(back, "Your take").value).toBe("Half-way thoughts");
+  expect(field(back, "Your Take").value).toBe("Half-way thoughts");
 });
 
 test("AC12 the away panel isn't drawn: library.css hides it and its backdrop", () => {

@@ -41,10 +41,10 @@ export function SiteHeader({ current }: { current?: AccountPage }) {
         <nav className="site-actions" aria-label="Account">
           {current !== "/sign-in" && (
             <Link className={cn(buttonVariants({ variant: "outline", size: "sm" }), "hover:text-foreground")} href="/sign-in">
-              Sign in
+              Sign In
             </Link>
           )}
-          {current !== "/sign-up" && <Link className={buttonVariants({ size: "sm" })} href="/sign-up">Sign up</Link>}
+          {current !== "/sign-up" && <Link className={buttonVariants({ size: "sm" })} href="/sign-up">Sign Up</Link>}
         </nav>
       </div>
     </header>
@@ -62,8 +62,8 @@ export function SiteFooter({ signedIn = false, inert }: { signedIn?: boolean; in
           <Link href="/about">About</Link>
           {!signedIn && (
             <>
-              <Link href="/sign-in">Sign in</Link>
-              <Link href="/sign-up">Sign up</Link>
+              <Link href="/sign-in">Sign In</Link>
+              <Link href="/sign-up">Sign Up</Link>
             </>
           )}
         </nav>

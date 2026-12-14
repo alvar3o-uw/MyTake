@@ -225,8 +225,8 @@ function Feature({ heading, text, flip = false, children }: {
 function SignUpCall() {
   return (
     <div className="land-cta">
-      <Link className={cn(buttonVariants(), "land-signup")} href="/sign-up">Sign up</Link>
-      <p className="site-switch">Have an account? <Link className="site-link" href="/sign-in">Sign in</Link></p>
+      <Link className={cn(buttonVariants(), "land-signup")} href="/sign-up">Sign Up</Link>
+      <p className="site-switch">Have an account? <Link className="site-link" href="/sign-in">Sign In</Link></p>
     </div>
   );
 }

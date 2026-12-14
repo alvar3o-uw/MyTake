@@ -50,7 +50,7 @@ async function saveWatched(user: ReturnType<typeof userEvent.setup>) {
   await user.click(card("Paper Maze")!);
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
   await user.click(within(dialog).getByRole("button", { name: "Watched" }));
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
   await closed();
 }
 
@@ -64,7 +64,7 @@ test("M4 a saved copy retires on the first refreshed listing, so a later server 
 
   const newer = { ...paperMaze, take: "Newer server edit" }; // back in Watching, edited elsewhere
   await next(view([newer]));
-  expect(screen.getByText("1 title · Your rating")).toBeTruthy();
+  expect(screen.getByText("1 title · Your Rating")).toBeTruthy();
   expect(within(card("Paper Maze")!).getByText("Newer server edit")).toBeTruthy();
 });
 
@@ -77,7 +77,7 @@ test("M4 after the refreshed listing, a linked entry's server values win over th
   window.history.replaceState(null, "", `/library?status=watching&entry=${paperMaze.id}`);
   await next(view([], { linkedEntry: linked }), { status: "watching", entry: paperMaze.id });
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
-  expect((within(dialog).getByRole("textbox", { name: "Your take" }) as HTMLTextAreaElement).value).toBe("Newer server edit");
+  expect((within(dialog).getByRole("textbox", { name: "Your Take" }) as HTMLTextAreaElement).value).toBe("Newer server edit");
 });
 
 // ---- L2 ----
@@ -100,7 +100,7 @@ test("L2 the after-add notice goes when its own link is followed, even to the pa
   await user.type(addField(), "kite");
   await user.click(await screen.findByRole("option", { name: /Copper Kite/ }));
   const dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
-  await user.click(within(dialog).getByRole("button", { name: "Add to library" }));
+  await user.click(within(dialog).getByRole("button", { name: "Add to Library" }));
   await closed();
 
   await user.click(screen.getByRole("link", { name: "page 1" }));

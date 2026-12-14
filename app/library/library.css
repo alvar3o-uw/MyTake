@@ -999,7 +999,7 @@ a.lib-entry:active:not(:focus-visible) {
   }
 }
 
-/* ---------- The "Open show" handle (Motion 1): down the panel's right edge on shows ---------- */
+/* ---------- The "Open Show" handle (Motion 1): down the panel's right edge on shows ---------- */
 /* The panel's content moves left to make room, 16px clear of the handle (F5b AC11a: the handle 45px, a quarter
    thinner than F5's 60px, so the fields keep their width); the close button sits centred over the handle. */
 .lib-panel[data-handle] {
