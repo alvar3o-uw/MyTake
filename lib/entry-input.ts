@@ -38,6 +38,12 @@ export const saveEntryFieldInput = z.discriminatedUnion("field", [
 ]);
 export const showStatusInput = entryRevision.extend({ status: z.enum(entries.status.enumValues) });
 
+export const saveShowEditsInput = entryKey.extend({
+  status: z.enum(["watching", "watched"]).optional(),
+  rating: rating.optional(),
+  take: take.optional(),
+}).refine(({ status, rating, take }) => status !== undefined || rating !== undefined || take !== undefined);
+
 const episodeKey = entryKey.extend({ seasonNumber: positiveInteger, tmdbEpisodeId: positiveInteger });
 const seasonKey = entryKey.extend({ seasonNumber: positiveInteger, tmdbSeasonId: positiveInteger });
 export const showProgressInput = z.discriminatedUnion("operation", [

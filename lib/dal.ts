@@ -10,7 +10,7 @@ import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
 import { entries, episodeTicks, seasonRatings, titles } from "./db/schema";
 import { inTransaction } from "./db/transaction";
-import { addEntryInput, entryKey, saveEntryFieldInput, searchQuery, showProgressInput, showStatusInput, updateEntryInput, type ShowProgressInput } from "./entry-input";
+import { addEntryInput, entryKey, saveEntryFieldInput, saveShowEditsInput, searchQuery, showProgressInput, showStatusInput, updateEntryInput, type ShowProgressInput } from "./entry-input";
 import type { LibraryQuery } from "./library-query";
 import { countAccountOperation } from "./rate-limit";
 import { readSession } from "./session";
@@ -92,7 +92,7 @@ export type UntickFromHereResult =
   | { ok: true; entry: Entry; deletedTmdbEpisodeIds: number[] }
   | Extract<EntryResult, { ok: false }>;
 export type UpdateEntryResult = EntryResult
-  | { ok: false; error: "caught-up" }
+  | { ok: false; error: "caught-up" | "on-watchlist" }
   | { ok: false; error: "confirm-needed"; tickCount: number; seasonRatingCount: number; progressRevision: number };
 type SaveEntryFieldResult =
   | { ok: true; entry: Entry }
@@ -932,15 +932,18 @@ type EditableFields = Pick<Entry, "status" | "rating" | "take">;
 async function saveEntryFields(
   db: Pick<ReturnType<typeof getDb>, "update">,
   entry: Entry,
-  { status, rating, take }: EditableFields,
+  { status, rating, take }: Partial<EditableFields>,
   progressChanged: boolean,
   ticksChanged = progressChanged,
 ) {
-  if (!progressChanged && status === entry.status && rating === entry.rating && take === entry.take) return entry;
+  if (!progressChanged && (status === undefined || status === entry.status)
+    && (rating === undefined || rating === entry.rating) && (take === undefined || take === entry.take)) return entry;
   const [saved] = await db.update(entries).set({
     status, rating, take,
     progressRevision: progressChanged ? sql`${entries.progressRevision} + 1` : undefined,
-    sweepNewSeason: ticksChanged || status !== "watching" ? null : undefined,
+    sweepNewSeason: ticksChanged || (status !== undefined && status !== "watching") ? null : undefined,
+    // Field-only edits leave the entry timestamp alone (AC16).
+    updatedAt: status === undefined ? sql`${entries.updatedAt}` : undefined,
   }).where(eq(entries.id, entry.id)).returning();
   return saved;
 }
@@ -1006,8 +1009,7 @@ export async function updateEntry(input: unknown): Promise<UpdateEntryResult> {
   const parsed = updateEntryInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: "invalid-input" };
 
-  const { id, progressRevision, status, rating, take } = parsed.data;
-  return saveEntryChanges(userId, { id, status, progressRevision }, { rating, take });
+  return saveEntryChanges(userId, parsed.data, false);
 }
 
 export async function saveEntryField(id: unknown, field: unknown, value: unknown): Promise<SaveEntryFieldResult> {
@@ -1021,12 +1023,8 @@ export async function saveEntryField(id: unknown, field: unknown, value: unknown
     const [entry] = await tx.select().from(entries).where(match).for("update");
     if (!entry) return { ok: false, error: "entry-not-found" };
     if (entry.status === "watchlist") return { ok: false, error: "on-watchlist" };
-    if (entry[change.field] === change.value) return { ok: true, entry };
-
     const fields = change.field === "rating" ? { rating: change.value } : { take: change.value };
-    // Suppress the schema's automatic timestamp update for this single-column edit.
-    const [saved] = await tx.update(entries).set({ ...fields, updatedAt: sql`${entries.updatedAt}` }).where(match).returning();
-    return { ok: true, entry: saved };
+    return { ok: true, entry: await saveEntryFields(tx, entry, fields, false) };
   });
 }
 
@@ -1037,13 +1035,20 @@ export async function setShowStatus(id: string, status: Entry["status"], progres
   return saveEntryChanges(userId, parsed.data);
 }
 
+export async function saveShowEdits(input: unknown): Promise<UpdateEntryResult> {
+  const userId = await requireUserId();
+  const parsed = saveShowEditsInput.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "invalid-input" };
+  return saveEntryChanges(userId, parsed.data);
+}
+
 async function saveEntryChanges(
   userId: string,
-  { id, status, progressRevision }: { id: string; status: Entry["status"]; progressRevision?: number },
-  edits?: Pick<EditableFields, "rating" | "take">,
+  { id, status, progressRevision, rating, take }: Partial<EditableFields> & { id: string; progressRevision?: number },
+  showOnly = true,
 ): Promise<UpdateEntryResult> {
   const db = getDb();
-  const match = (edits ? ownedEntry(userId, id) : ownedShow(userId, id))!;
+  const match = showOnly ? ownedShow(userId, id) : ownedEntry(userId, id)!;
   const needsWatchedEpisodes = (entry: Entry) =>
     entry.mediaType === "tv" && status === "watched" && entry.status !== "watched";
   let candidate: Entry | undefined;
@@ -1058,6 +1063,7 @@ async function saveEntryChanges(
     const result = await inTransaction<UpdateEntryResult | { retry: Entry }>(db, async (tx) => {
       const [entry] = await tx.select().from(entries).where(match).for("update");
       if (!entry) return { ok: false, error: "entry-not-found" };
+      if (status === undefined && entry.status === "watchlist") return { ok: false, error: "on-watchlist" };
 
       let changed = false;
       if (needsWatchedEpisodes(entry)) {
@@ -1088,8 +1094,8 @@ async function saveEntryChanges(
           await tx.delete(seasonRatings).where(ratingMatch);
         }
       }
-      const { rating, take } = status === "watchlist" ? { rating: null, take: null } : edits ?? entry;
-      return { ok: true, entry: await saveEntryFields(tx, entry, { status, rating, take }, changed) };
+      const fields = status === "watchlist" ? { status, rating: null, take: null } : { status, rating, take };
+      return { ok: true, entry: await saveEntryFields(tx, entry, fields, changed) };
     });
 
     if (!("retry" in result)) return result;

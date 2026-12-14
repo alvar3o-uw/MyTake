@@ -3,7 +3,7 @@
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, useState, useTransition, type FormEvent, type KeyboardEvent } from "react";
 import {
-  addEntryAction, deleteEntryAction, saveEntryFieldAction, setShowStatusAction, updateEntryAction,
+  addEntryAction, deleteEntryAction, saveShowEditsAction, updateEntryAction,
 } from "@/app/actions/entries";
 import type { LibrarySearchParams } from "@/lib/library-query";
 import { Button } from "@/components/ui/button";
@@ -31,7 +31,6 @@ export type Placement = { hidden: boolean; page: number };
 type SaveResult =
   | Awaited<ReturnType<typeof addEntryAction>>
   | (Awaited<ReturnType<typeof updateEntryAction>> & { placement?: undefined })
-  | (Awaited<ReturnType<typeof saveEntryFieldAction>> & { placement?: undefined })
   | { ok: false; error: "save-failed" };
 
 const TAKE_LIMIT = 500;
@@ -196,19 +195,18 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
     });
   }
 
-  /** A show's panel can outlive changes made on its show page (kept across the visit, AC11h), so it writes only what
-   *  was touched here, each against the entry as it is now (review M1): the status first, with its usual rules, then
-   *  the rating and take. A Watchlist save sends no rating or take, so it stays one full save (and its confirm). A
-   *  film has no other screen: its full form is sent. `null`: nothing was touched. */
+  /** A show's panel can outlive changes made on its show page, so apply its touched fields together. */
   async function saveEdit(item: LibraryItem): Promise<SaveResult | null> {
     if (item.mediaType !== "tv") return updateEntryAction(fields());
     if (status === "watchlist") return touched.status ? updateEntryAction(fields()) : null;
-    let result: SaveResult | null = touched.status ? await setShowStatusAction(item.id, status) : null;
-    for (const name of ["rating", "take"] as const) {
-      if (!touched[name] || (result && !result.ok)) continue;
-      result = await saveEntryFieldAction(item.id, name, name === "rating" ? rating.trim() : take);
-    }
-    return result;
+    if (!touched.status && !touched.rating && !touched.take) return null;
+
+    const form = new FormData();
+    form.set("id", item.id);
+    if (touched.status) form.set("status", status);
+    if (touched.rating) form.set("rating", rating.trim());
+    if (touched.take) form.set("take", take);
+    return saveShowEditsAction(form);
   }
 
   function fields(forStatus: Status = status) {

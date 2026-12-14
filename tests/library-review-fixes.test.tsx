@@ -5,7 +5,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
-import { saveEntryFieldAction, setShowStatusAction, updateEntryAction } from "@/app/actions/entries";
+import { saveShowEditsAction, updateEntryAction } from "@/app/actions/entries";
 import { LibraryScreen } from "@/app/library/library-screen";
 import type { LibraryItem } from "@/app/library/types";
 import { copperKite, libraryView, paperMaze, reply, stubSearch } from "./library-fixtures";
@@ -14,19 +14,18 @@ const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.
 
 vi.mock("@/app/actions/entries", () => ({
   addEntryAction: vi.fn(), updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
-  saveEntryFieldAction: vi.fn(), setShowStatusAction: vi.fn(),
+  saveShowEditsAction: vi.fn(),
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
 const update = vi.mocked(updateEntryAction);
-const saveField = vi.mocked(saveEntryFieldAction);
-const setStatus = vi.mocked(setShowStatusAction);
+const saveShow = vi.mocked(saveShowEditsAction);
 const saved = { userId: "u1", progressRevision: 0, createdAt: new Date(), updatedAt: new Date() };
 
 beforeEach(() => {
   vi.unstubAllGlobals();
-  for (const mock of [update, saveField, setStatus, router.push]) mock.mockReset();
+  for (const mock of [update, saveShow, router.push]) mock.mockReset();
   stubSearch(() => reply([]));
 });
 
@@ -64,21 +63,19 @@ async function backFromShowPage(edit: (user: ReturnType<typeof userEvent.setup>,
 }
 
 test("M1 a rating typed before a show-page visit saves alone: the take saved there isn't overwritten", async () => {
-  saveField.mockResolvedValue({ ok: true, entry: { ...show, ...saved, rating: 85, take: "New take" } });
+  saveShow.mockResolvedValue({ ok: true, entry: { ...show, ...saved, rating: 85, take: "New take" } });
   const { user, dialog } = await backFromShowPage(async (user, panel) => {
     await user.type(field(panel, "Rating"), "8.5");
   });
 
   await user.click(inPanel(dialog, "Save Changes"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(saveField.mock.calls).toEqual([[show.id, "rating", "8.5"]]);
+  expect(saveShow.mock.calls.map(([form]) => Object.fromEntries(form))).toEqual([{ id: show.id, rating: "8.5" }]);
   expect(update).not.toHaveBeenCalled();
-  expect(setStatus).not.toHaveBeenCalled();
 });
 
 test("M1 a picked status and a typed take save, and the untouched rating isn't sent", async () => {
-  setStatus.mockResolvedValue({ ok: true, entry: { ...show, ...saved, status: "watched", rating: 70 } });
-  saveField.mockResolvedValue({ ok: true, entry: { ...show, ...saved, status: "watched", rating: 70, take: "Mine" } });
+  saveShow.mockResolvedValue({ ok: true, entry: { ...show, ...saved, status: "watched", rating: 70, take: "Mine" } });
   const { user, dialog } = await backFromShowPage(async (user, panel) => {
     await user.click(inPanel(panel, "Watched"));
     await user.clear(field(panel, "Your Take"));
@@ -87,8 +84,27 @@ test("M1 a picked status and a typed take save, and the untouched rating isn't s
 
   await user.click(inPanel(dialog, "Save Changes"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(setStatus.mock.calls).toEqual([[show.id, "watched"]]);
-  expect(saveField.mock.calls).toEqual([[show.id, "take", "Mine"]]);
+  expect(saveShow.mock.calls.map(([form]) => Object.fromEntries(form))).toEqual([{ id: show.id, status: "watched", take: "Mine" }]);
+  expect(update).not.toHaveBeenCalled();
+});
+
+test("R1 Retry sends the same touched fields in one call", async () => {
+  saveShow.mockRejectedValueOnce(new Error("Fixture write failure"));
+  saveShow.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watched", rating: 85, take: "Mine" } });
+  const { user, dialog } = await backFromShowPage(async (user, panel) => {
+    await user.click(inPanel(panel, "Watched"));
+    await user.type(field(panel, "Rating"), "8.5");
+    await user.clear(field(panel, "Your Take"));
+    await user.type(field(panel, "Your Take"), "Mine");
+  });
+  const payload = { id: show.id, status: "watched", rating: "8.5", take: "Mine" };
+
+  await user.click(inPanel(dialog, "Save Changes"));
+  expect(await within(dialog).findByRole("alert")).toBeTruthy();
+  expect(saveShow.mock.calls.map(([form]) => Object.fromEntries(form))).toEqual([payload]);
+  await user.click(inPanel(dialog, "Save Changes"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(saveShow.mock.calls.map(([form]) => Object.fromEntries(form))).toEqual([payload, payload]);
   expect(update).not.toHaveBeenCalled();
 });
 
@@ -98,8 +114,7 @@ test("M1 a Save with nothing touched writes nothing and closes the panel", async
   await user.click(inPanel(dialog, "Save Changes"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(update).not.toHaveBeenCalled();
-  expect(saveField).not.toHaveBeenCalled();
-  expect(setStatus).not.toHaveBeenCalled();
+  expect(saveShow).not.toHaveBeenCalled();
 });
 
 test("M1 Watchlist (no rating or take to send) still asks first, then moves the show with the confirm's revision", async () => {
@@ -113,7 +128,7 @@ test("M1 Watchlist (no rating or take to send) still asks first, then moves the 
   await user.click(inPanel(dialog, "Save Changes"));
   const confirm = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
   expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: show.id, status: "watchlist" });
-  expect(saveField).not.toHaveBeenCalled();
+  expect(saveShow).not.toHaveBeenCalled();
   await act(() => new Promise((resolve) => setTimeout(resolve, 450))); // the confirm arms after 400 ms
   await user.click(within(confirm).getByRole("button", { name: "Move to Watchlist" }));
   await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
@@ -121,7 +136,7 @@ test("M1 Watchlist (no rating or take to send) still asks first, then moves the 
 });
 
 test("M1 a show moved to Watchlist elsewhere refuses a field save with its own message", async () => {
-  saveField.mockResolvedValue({ ok: false, error: "on-watchlist" });
+  saveShow.mockResolvedValue({ ok: false, error: "on-watchlist" });
   const { user, dialog } = await backFromShowPage(async (user, panel) => {
     await user.type(field(panel, "Rating"), "8.5");
   });
@@ -171,6 +186,7 @@ test("filter and sort changes crossfade only the list (150ms): the root's defaul
   // The list's own layer: 150ms.
   expect(css).toMatch(/::view-transition-old\(\.lib-crossfade\),\s*::view-transition-new\(\.lib-crossfade\)\s*\{[^}]*animation-duration:\s*150ms/);
   // The root layer (the rest of the page) doesn't animate during that type's transitions.
+  expect(css).toMatch(/:root:active-view-transition-type\(library-list\)::view-transition-group\(root\)[^{]*\{\s*animation:\s*none;/);
   expect(css).toMatch(
     /:root:active-view-transition-type\(library-list\)::view-transition-old\(root\),\s*:root:active-view-transition-type\(library-list\)::view-transition-new\(root\)\s*\{\s*animation:\s*none;/,
   );

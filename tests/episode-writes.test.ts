@@ -144,6 +144,49 @@ function ratings(id: string) {
 
 const first = { seasonNumber: 1, tmdbEpisodeId: 1100 };
 const last = { seasonNumber: 2, tmdbEpisodeId: 1201 };
+
+test("R1 failure writing touched fields rolls back the status and its progress", async () => {
+  const entry = await add();
+  const { id } = entry;
+  const fields = { id, status: "watched", rating: "8.5" };
+  expect.soft(await actions.saveShowEditsAction?.(form({ ...fields, rating: "8.55" }))).toEqual(invalid);
+  await pg.exec(`
+    CREATE FUNCTION reject_fixture_take() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'fixture take write failed'; END $$;
+    CREATE TRIGGER reject_fixture_take BEFORE UPDATE ON entries FOR EACH ROW
+    WHEN (NEW.take = 'Reject this take') EXECUTE FUNCTION reject_fixture_take();
+  `);
+  try {
+    const result = await actions.saveShowEditsAction?.(form({ ...fields, take: "Reject this take" }))
+      .catch((error: unknown) => error);
+    expect.soft(result).toBeInstanceOf(Error);
+    expect.soft(await dal.getEntry(id)).toMatchObject(entry);
+    expect.soft(await ticks(id)).toEqual([]);
+    expect.soft(revalidatePath).not.toHaveBeenCalled();
+  } finally {
+    await pg.exec("DROP TRIGGER reject_fixture_take ON entries; DROP FUNCTION reject_fixture_take()");
+  }
+  expect(await actions.saveShowEditsAction?.(form({ ...fields, take: "Valid take" }))).toMatchObject({
+    ok: true, entry: { status: "watched", rating: 85, take: "Valid take" },
+  });
+  expect(await tickNumbers(id)).toEqual(aired);
+  expect(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
+});
+
+test("R1 partial saves scope the show to its owner and refuse fields on Watchlist", async () => {
+  const { id } = await add("watchlist");
+  const fields = form({ id, take: "A take" });
+  requestHeaders = other;
+  expect.soft(await actions.saveShowEditsAction?.(fields)).toEqual({ ok: false, error: "entry-not-found" });
+  requestHeaders = owner;
+  expect.soft(await actions.saveShowEditsAction?.(fields)).toEqual({ ok: false, error: "on-watchlist" });
+  expect.soft(await dal.getEntry(id)).toMatchObject({ status: "watchlist", take: null });
+  expect(revalidatePath).not.toHaveBeenCalled();
+
+  expect(await actions.saveShowEditsAction?.(form({ id, status: "watching", take: "A take" }))).toMatchObject({
+    ok: true, entry: { status: "watching", take: "A take" },
+  });
+});
 const firstSeason = { seasonNumber: 1, tmdbSeasonId: 501 };
 const seasonTwo = { seasonNumber: 2, tmdbSeasonId: 502 };
 const aired = [[1, 1], [1, 3], [2, 1], [2, 2]];

@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import {
-  addEntryAction, deleteEntryAction, saveEntryFieldAction, setShowStatusAction, updateEntryAction,
+  addEntryAction, deleteEntryAction, saveShowEditsAction, updateEntryAction,
 } from "@/app/actions/entries";
 import { LibraryScreen } from "@/app/library/library-screen";
 import {
@@ -12,7 +12,7 @@ import {
 
 vi.mock("@/app/actions/entries", () => ({
   addEntryAction: vi.fn(), updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
-  saveEntryFieldAction: vi.fn(), setShowStatusAction: vi.fn(),
+  saveShowEditsAction: vi.fn(),
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }) }));
@@ -20,9 +20,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), refres
 const add = vi.mocked(addEntryAction);
 const update = vi.mocked(updateEntryAction);
 const remove = vi.mocked(deleteEntryAction);
-// A show's panel saves only what was touched (F5b review M1): its status, then its rating or take.
-const setStatus = vi.mocked(setShowStatusAction);
-const saveField = vi.mocked(saveEntryFieldAction);
+const saveShow = vi.mocked(saveShowEditsAction);
 const saved = { userId: "u1", progressRevision: 0, createdAt: new Date(), updatedAt: new Date() };
 
 beforeEach(() => {
@@ -30,8 +28,7 @@ beforeEach(() => {
   add.mockReset();
   update.mockReset();
   remove.mockReset();
-  setStatus.mockReset();
-  saveField.mockReset();
+  saveShow.mockReset();
   stubSearch(() => reply([kiteResult]));
 });
 
@@ -404,7 +401,7 @@ test.each([
   await user.click(inPanel(dialog, "Save Changes"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(update).not.toHaveBeenCalled();
-  expect(setStatus).not.toHaveBeenCalled();
+  expect(saveShow).not.toHaveBeenCalled();
 });
 
 // The Dec 13 verify's edge case: a status picked here but not saved wins over a change from elsewhere, so an open
@@ -472,7 +469,7 @@ test("an open Watchlist confirm sends Watchlist after two status changes from el
 
 test("a rating and take cleared elsewhere stay cleared in an open panel", async () => {
   const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
-  setStatus.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching", rating: null, take: null } });
+  saveShow.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching", rating: null, take: null } });
   const { user, dialog, refresh } = await openShow(show);
 
   await refresh({ status: "watchlist", rating: null, take: null }); // moved to Watchlist on the show page
@@ -481,14 +478,12 @@ test("a rating and take cleared elsewhere stay cleared in an open panel", async 
   expect(field(dialog, "Your Take").value).toBe("");
   await user.click(inPanel(dialog, "Save Changes"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(setStatus.mock.calls).toEqual([[paperMaze.id, "watching"]]);
-  expect(saveField).not.toHaveBeenCalled(); // the cleared rating and take weren't touched here
+  expect(saveShow.mock.calls.map(([form]) => Object.fromEntries(form))).toEqual([{ id: paperMaze.id, status: "watching" }]);
 });
 
 test("an unsaved status pick and a typed rating survive status changes from elsewhere that pass through them", async () => {
   const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
-  setStatus.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching" } });
-  saveField.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching", rating: 70 } });
+  saveShow.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching", rating: 70 } });
   const { user, dialog, refresh } = await openShow(show);
 
   await user.click(inPanel(dialog, "Watching"));
@@ -501,6 +496,5 @@ test("an unsaved status pick and a typed rating survive status changes from else
   expect(field(dialog, "Your Take").value).toBe("Saved take");
   await user.click(inPanel(dialog, "Save Changes"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(setStatus.mock.calls).toEqual([[paperMaze.id, "watching"]]);
-  expect(saveField.mock.calls).toEqual([[paperMaze.id, "rating", "7"]]); // the untouched take isn't sent
+  expect(saveShow.mock.calls.map(([form]) => Object.fromEntries(form))).toEqual([{ id: paperMaze.id, status: "watching", rating: "7" }]);
 });

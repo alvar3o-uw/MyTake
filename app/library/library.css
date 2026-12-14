@@ -1303,6 +1303,7 @@ a.lib-entry:active:not(:focus-visible) {
 }
 
 /* Only the list fades: the rest of the page (React's root layer) swaps without the browser's 250ms default fade. */
+:root:active-view-transition-type(library-list)::view-transition-group(root),
 :root:active-view-transition-type(library-list)::view-transition-old(root),
 :root:active-view-transition-type(library-list)::view-transition-new(root) {
   animation: none;

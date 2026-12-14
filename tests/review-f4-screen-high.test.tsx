@@ -3,7 +3,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
-import { addEntryAction, saveEntryFieldAction, setShowStatusAction, updateEntryAction } from "@/app/actions/entries";
+import { addEntryAction, saveShowEditsAction, updateEntryAction } from "@/app/actions/entries";
 import { LibraryScreen } from "@/app/library/library-screen";
 import type { LibraryItem, LibraryView } from "@/app/library/types";
 import type { LibrarySearchParams } from "@/lib/library-query";
@@ -12,7 +12,7 @@ import { addField, copperKite, kiteResult, paperMaze, reply, stubSearch } from "
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }));
 vi.mock("@/app/actions/entries", () => ({
   addEntryAction: vi.fn(), updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
-  saveEntryFieldAction: vi.fn(), setShowStatusAction: vi.fn(),
+  saveShowEditsAction: vi.fn(),
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
@@ -21,7 +21,7 @@ const stamps = { userId: "u1", progressRevision: 0, createdAt: new Date(), updat
 
 beforeEach(() => {
   vi.unstubAllGlobals();
-  const actions = [addEntryAction, updateEntryAction, setShowStatusAction, saveEntryFieldAction].map((action) => vi.mocked(action));
+  const actions = [addEntryAction, updateEntryAction, saveShowEditsAction].map((action) => vi.mocked(action));
   for (const mock of [...actions, router.push, router.replace]) mock.mockReset();
 });
 
@@ -49,7 +49,7 @@ const keysOf = (href: string | null) => Object.fromEntries(new URL(href ?? "", w
 
 async function saveWatched(user: ReturnType<typeof userEvent.setup>) {
   // A show's panel saves only what was touched (F5b review M1): here its status.
-  vi.mocked(setShowStatusAction).mockResolvedValueOnce({ ok: true, entry: { ...paperMaze, ...stamps, status: "watched" } });
+  vi.mocked(saveShowEditsAction).mockResolvedValueOnce({ ok: true, entry: { ...paperMaze, ...stamps, status: "watched" } });
   await user.click(card("Paper Maze")!);
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
   await user.click(within(dialog).getByRole("button", { name: "Watched" }));

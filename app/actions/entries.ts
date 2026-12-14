@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import {
-  addEntry, deleteEntry, entryPage, getShowSeason, markSeasonWatched, rateSeason, saveEntryField, setShowStatus,
+  addEntry, deleteEntry, entryPage, getShowSeason, markSeasonWatched, rateSeason, saveEntryField, saveShowEdits, setShowStatus,
   tickEpisode, tickUpToHere, tickUpToSeason, untickEpisode, untickFromHere, updateEntry, type Entry,
 } from "../../lib/dal";
 import { databaseErrorCode } from "../../lib/db/errors";
@@ -29,6 +29,10 @@ export async function addEntryAction(form: FormData, search?: LibrarySearchParam
 
 export async function updateEntryAction(form: FormData) {
   return refreshLibrary(await updateEntry(Object.fromEntries(form)), true);
+}
+
+export async function saveShowEditsAction(form: FormData) {
+  return refreshLibrary(await saveShowEdits(Object.fromEntries(form)), true);
 }
 
 export async function saveEntryFieldAction(id: string, field: "rating" | "take", value: string | null) {
