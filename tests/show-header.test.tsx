@@ -12,6 +12,7 @@ import {
 } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
+import { markWatched } from "./mark-watched";
 import { finished, seasonOne, SHOW_ID, watchedNewSeason, watching, watchlist, seasonFetchedAt } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
@@ -322,12 +323,19 @@ test("reduced motion: Next jumps, and its outline is static and still clears aft
 
 // ---------- AC11k: the Watched pop, the bar, More, labels; none under reduced motion ----------
 
-test("Watched fills the remaining aired ticks at once, each row popping", async () => {
+test("only confirmed Watched fills the remaining aired ticks at once, each row popping", async () => {
   const save = held<Awaited<ReturnType<typeof setShowStatusAction>>>();
   setStatus.mockReturnValueOnce(save.promise);
   const { user } = await renderShow(watching);
 
   await user.click(statusButton("Watched"));
+  const dialog = await screen.findByRole("alertdialog", { name: "Mark as Watched?" });
+  const remaining = screen.getByRole("checkbox", { name: "S2E3 · Attic Window", hidden: true }) as HTMLInputElement;
+  expect(remaining.checked).toBe(false);
+  expect(remaining.closest("li")?.hasAttribute("data-pop")).toBe(false);
+  await user.click(within(dialog).getByRole("button", { name: "Mark Watched" }));
+  expect(setStatus).not.toHaveBeenCalled(); // the first 400 ms are guarded
+  await markWatched(user);
   expect(setStatus.mock.calls).toEqual([[SHOW_ID, "watched"]]);
   expect(box("S2E3 · Attic Window").checked).toBe(true);
   expect(box("S2E4 · Margins").checked).toBe(false); // not aired

@@ -12,6 +12,7 @@ import {
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import { ShowSkeleton } from "@/app/shows/[id]/show-skeleton";
 import type { ShowView } from "@/app/shows/[id]/types";
+import { markWatched } from "./mark-watched";
 import {
   finished, oneSeason, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, specialsList, tmdbDown, watchedNewSeason, watching, watchlist,
 } from "./show-fixtures";
@@ -391,11 +392,72 @@ test("the confirm ignores a click in its first 400 ms (craft.md's double-click B
   expect(setStatus).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  { scenario: "one unticked episode", show: watching, description: "This ticks the 1 remaining aired episode." },
+  {
+    scenario: "one unticked episode in a folded season and one in an open season",
+    show: { ...watching, ticks: watching.ticks.slice(1) },
+    description: "This ticks the 2 remaining aired episodes.",
+  },
+  {
+    scenario: "an uncounted season",
+    show: {
+      ...watching, airedCount: null,
+      seasons: watching.seasons.map((season) =>
+        season.seasonNumber === 1 ? { ...season, aired: false, airedCount: null } : season),
+    },
+    description: "This ticks every remaining aired episode.",
+  },
+  { scenario: "a catalogue outage", show: tmdbDown, description: "This ticks every remaining aired episode." },
+])("Watched describes the remaining aired episodes with $scenario", async ({ show, description }) => {
+  setStatus.mockResolvedValue({ ok: true, entry: entry("watched") });
+  const { user } = await renderShow(show);
+  const status = screen.getByRole("group", { name: "Status" });
+  await user.click(within(status).getByRole("button", { name: "Watched" }));
+
+  const dialog = await screen.findByRole("alertdialog", { name: "Mark as Watched?" });
+  expect(dialog.getAttribute("aria-describedby")).toBe(within(dialog).getByText(description).id);
+  expect(setStatus).not.toHaveBeenCalled();
+});
+
+test.each(["Cancel", "Escape"])("show Watched %s leaves progress as it was and returns focus to the status control", async (dismiss) => {
+  setStatus.mockResolvedValue({ ok: true, entry: entry("watched") });
+  const { user } = await renderShow(watching);
+  const status = screen.getByRole("group", { name: "Status" });
+  const watched = within(status).getByRole("button", { name: "Watched" });
+  await user.click(watched);
+
+  const dialog = await screen.findByRole("alertdialog", { name: "Mark as Watched?" });
+  const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+  await waitFor(() => expect(document.activeElement).toBe(cancel));
+  if (dismiss === "Escape") await user.keyboard("{Escape}");
+  else await user.click(cancel);
+
+  await waitFor(() => expect(document.activeElement).toBe(watched));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(within(status).getByRole("button", { name: "Watching" }).getAttribute("aria-pressed")).toBe("true");
+  expect(box("S2E3 · Attic Window").checked).toBe(false);
+  expect(setStatus).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+});
+
+test("Watched switches directly when all aired episodes are ticked", async () => {
+  setStatus.mockResolvedValue({ ok: true, entry: entry("watched") });
+  const { user } = await renderShow({ ...finished, header: { ...finished.header, status: "watching" } });
+  const watched = within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Watched" });
+  await user.click(watched);
+
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(setStatus).toHaveBeenCalledExactlyOnceWith(SHOW_ID, "watched");
+  expect(watched.getAttribute("aria-pressed")).toBe("true");
+});
+
 test("a status change to Watched sends only the status and keeps the page's rating and take (C1)", async () => {
   setStatus.mockResolvedValue({ ok: true, entry: entry("watched") });
   const { user } = await renderShow(watching);
 
   await user.click(within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Watched" }));
+  await markWatched(user);
   expect(setStatus.mock.calls).toEqual([[SHOW_ID, "watched"]]);
   expect(update).not.toHaveBeenCalled();
 });
@@ -595,12 +657,18 @@ test("episode names wrap in full, the code and date readable; the Next tag sits 
   expect(tag.closest(".show-ep-date-line")!.textContent).toContain("Jan 30, 2025");
 });
 
+// Season 1 is complete, so the folded Season 2 offers Mark Season Watched.
+const readyForSeasonTwo: ShowView = {
+  ...watchedNewSeason, header: watching.header,
+  openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonOne },
+};
+
 test("Mark season watched on a folded season: pending with its label, one save for a double click (S-5, C11)", async () => {
   const save = held<Awaited<ReturnType<typeof markSeasonWatchedAction>>>();
   markSeason.mockReturnValue(save.promise);
   const list = held<Awaited<ReturnType<typeof loadShowSeasonAction>>>();
   loadSeason.mockReturnValue(list.promise);
-  const { user } = await renderShow(watchlist); // Season 1 open, Season 2 folded and not loaded
+  const { user } = await renderShow(readyForSeasonTwo);
 
   expect(seasonToggle("Season 2").getAttribute("aria-expanded")).toBe("false");
   const mark = screen.getByRole("button", { name: "Mark Season 2 Watched" });
@@ -624,14 +692,14 @@ test("Mark season watched on a folded season: pending with its label, one save f
   const season = screen.getByRole("region", { name: "Season 2" });
   expect(within(season).getByText("All Watched")).toBeTruthy();
   expect(within(season).getByText("3 of 4 watched · 2025")).toBeTruthy();
-  expect(screen.getByText("3 of 6 aired episodes · specials not counted")).toBeTruthy();
+  expect(screen.getByText("6 of 6 aired episodes · specials not counted")).toBeTruthy();
   expect(markSeason).toHaveBeenCalledTimes(1);
 });
 
 test("Mark season watched on a folded season that fails: the inline error, and the button is back (S-5)", async () => {
   const save = held<Awaited<ReturnType<typeof markSeasonWatchedAction>>>();
   markSeason.mockReturnValue(save.promise);
-  const { user } = await renderShow(watchlist);
+  const { user } = await renderShow(readyForSeasonTwo);
 
   await user.click(screen.getByRole("button", { name: "Mark Season 2 Watched" }));
   await act(async () => save.settle({ ok: false, error: "title-unavailable" }));
@@ -742,6 +810,7 @@ test("the status buttons are locked while a status save is out, so a quick secon
   const button = (name: string) => within(status).getByRole("button", { name }) as HTMLButtonElement;
 
   await user.click(button("Watched"));
+  await markWatched(user);
   expect(button("Watched").getAttribute("aria-pressed")).toBe("true");
   expect(button("Watchlist").disabled).toBe(true);
   await user.click(button("Watchlist"));

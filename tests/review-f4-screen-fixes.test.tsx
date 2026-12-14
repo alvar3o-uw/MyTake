@@ -9,6 +9,7 @@ import { LibraryScreen } from "@/app/library/library-screen";
 import type { LibraryItem, LibraryView } from "@/app/library/types";
 import type { LibrarySearchParams } from "@/lib/library-query";
 import { addField, copperKite, kiteResult, paperMaze, reply, stubSearch } from "./library-fixtures";
+import { markWatched } from "./mark-watched";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }));
 
@@ -258,6 +259,7 @@ test("5 a card this tab saved shows the saved status, rating and take until the 
   await user.type(within(dialog).getByRole("textbox", { name: "Rating" }), "7.5");
   await user.type(within(dialog).getByRole("textbox", { name: "Your Take" }), take);
   await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+  await markWatched(user);
   await closed();
 
   // The list here is still the one from before the save.

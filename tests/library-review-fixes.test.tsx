@@ -9,6 +9,7 @@ import { saveShowEditsAction, updateEntryAction } from "@/app/actions/entries";
 import { LibraryScreen } from "@/app/library/library-screen";
 import type { LibraryItem } from "@/app/library/types";
 import { copperKite, libraryView, paperMaze, reply, stubSearch } from "./library-fixtures";
+import { markWatched } from "./mark-watched";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }));
 
@@ -83,6 +84,7 @@ test("M1 a picked status and a typed take save, and the untouched rating isn't s
   });
 
   await user.click(inPanel(dialog, "Save Changes"));
+  await markWatched(user);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(saveShow.mock.calls.map(([form]) => Object.fromEntries(form))).toEqual([{ id: show.id, status: "watched", take: "Mine" }]);
   expect(update).not.toHaveBeenCalled();
@@ -100,9 +102,11 @@ test("R1 Retry sends the same touched fields in one call", async () => {
   const payload = { id: show.id, status: "watched", rating: "8.5", take: "Mine" };
 
   await user.click(inPanel(dialog, "Save Changes"));
+  await markWatched(user);
   expect(await within(dialog).findByRole("alert")).toBeTruthy();
   expect(saveShow.mock.calls.map(([form]) => Object.fromEntries(form))).toEqual([payload]);
   await user.click(inPanel(dialog, "Save Changes"));
+  await markWatched(user);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(saveShow.mock.calls.map(([form]) => Object.fromEntries(form))).toEqual([payload, payload]);
   expect(update).not.toHaveBeenCalled();

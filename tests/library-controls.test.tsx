@@ -13,6 +13,7 @@ import { LibraryScreen } from "@/app/library/library-screen";
 import type { LibraryItem, LibraryView } from "@/app/library/types";
 import type { LibrarySearchParams } from "@/lib/library-query";
 import { addField, copperKite, kiteResult, paperMaze, quietHarbor, reply, stubSearch } from "./library-fixtures";
+import { markWatched } from "./mark-watched";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }));
 
@@ -437,6 +438,7 @@ test("AC15 an edit that takes the entry out of the filter removes its card at on
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
   await user.click(within(dialog).getByRole("button", { name: "Watched" }));
   await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+  await markWatched(user);
   await closed();
   expect(card("Paper Maze")).toBeNull();
   expect(cardNames()).toEqual(["Shizuka Minato"]);
@@ -511,6 +513,7 @@ test("AC15 the card leaves as the panel closes, even while the refreshed page is
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
   await user.click(within(dialog).getByRole("button", { name: "Watched" }));
   await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+  await markWatched(user);
   await waitFor(() => expect(screen.getByRole("main").hasAttribute("inert")).toBe(false));
   expect(card("Paper Maze")).toBeNull();
 

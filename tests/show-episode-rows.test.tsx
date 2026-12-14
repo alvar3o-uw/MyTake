@@ -10,7 +10,7 @@ import {
 } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
-import { seasonOne, seasonTwo, SHOW_ID, watching, watchlist, seasonFetchedAt } from "./show-fixtures";
+import { seasonOne, seasonTwo, SHOW_ID, specialsList, watching, watchlist, seasonFetchedAt } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
   tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), tickUpToHereAction: vi.fn(), untickFromHereAction: vi.fn(),
@@ -223,6 +223,30 @@ test("AC11b: on touch, a \"⋯\" button opens the row's actions as a menu", asyn
 });
 
 // ---------- AC11l: Tick Up to Season ----------
+
+test("Season 2 offers only Tick Up to Season if an aired Season 1 episode is unticked", async () => {
+  await renderShow({ ...watching, ticks: watching.ticks.slice(1) });
+
+  expect(button("Tick Up to Season 2")).toBeTruthy();
+  expect(noButton("Mark Season 2 Watched")).toBeNull();
+  expect(button("Tick Up to Here, S2E3")).toBeTruthy();
+});
+
+test("Season 2 offers Mark Season Watched when Season 1 is complete, regardless of Specials", async () => {
+  loadSeason.mockResolvedValueOnce({
+    seasonNumber: 0, fetchedAt: seasonFetchedAt, episodes: specialsList, unavailable: false, progressRevision: 1,
+  });
+  const { user } = await renderShow(watching);
+
+  await user.click(button("Specials"));
+  const specials = screen.getByRole("region", { name: "Specials" });
+  expect(await within(specials).findByText(/Behind the Folds/)).toBeTruthy();
+  expect(within(specials).queryByRole("checkbox")).toBeNull();
+  expect(within(specials).queryByRole("button", { name: /Mark.*Watched|Tick Up to Season/ })).toBeNull();
+  expect(noButton("Tick Up to Season 2")).toBeNull();
+  expect(button("Mark Season 2 Watched")).toBeTruthy();
+  expect(screen.getByText("All Watched")).toBeTruthy();
+});
 
 test("AC11l: Tick Up to Season shows only when an earlier season has an unticked aired episode", async () => {
   await renderShow(watching); // Season 1 all ticked

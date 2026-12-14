@@ -23,7 +23,7 @@ import {
 import { useDelayedFlag, useWide } from "./hooks";
 import { ShowHandle } from "./show-handle";
 import type { LibraryItem } from "./types";
-import { WatchlistConfirm, type ConfirmAsk } from "./watchlist-confirm";
+import { WatchedConfirm, WatchlistConfirm, type ConfirmAsk, type WatchedAsk } from "./status-confirm";
 
 export type PanelContent = { kind: "add"; title: CatalogTitle } | { kind: "edit"; item: LibraryItem };
 /** Where an added title landed: its page in the current view, or (`hidden`) in every title under the same sort. */
@@ -136,6 +136,7 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
   const [errors, setErrors] = useState<{ rating?: string; take?: string; form?: string }>({});
   const [saving, startSave] = useTransition();
   const [ask, setAsk] = useState<ConfirmAsk | null>(null); // the Watchlist confirm's counts (AC7)
+  const [watchedAsk, setWatchedAsk] = useState<WatchedAsk | null>(null);
   const showSpinner = useDelayedFlag(saving);
   const ratingRef = useRef<HTMLInputElement>(null);
   const takeRef = useRef<HTMLTextAreaElement>(null);
@@ -174,6 +175,14 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
     if (problems.rating) return ratingRef.current?.focus();
     if (problems.take) return takeRef.current?.focus();
 
+    if (editing?.mediaType === "tv" && editing.status !== "watched" && touched.status && status === "watched") {
+      setWatchedAsk({ remaining: null }); // the library has no aired episode count
+      return;
+    }
+    save();
+  }
+
+  function save() {
     startSave(async () => {
       let result: SaveResult | null;
       try {
@@ -336,6 +345,7 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
       </div>
 
       {editing?.mediaType === "tv" && <ShowHandle id={editing.id} bounce={!instant} />}
+      <WatchedConfirm ask={watchedAsk} onConfirm={save} onClose={() => setWatchedAsk(null)} />
       {editing && (
         <WatchlistConfirm
           ask={ask}

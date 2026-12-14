@@ -7,8 +7,9 @@ import {
 } from "@/app/actions/entries";
 import { LibraryScreen } from "@/app/library/library-screen";
 import {
-  addField, copperKite, kiteResult, libraryView, paperMaze, renderLibrary, reply, stubSearch,
+  addField, copperKite, fruitMarket, kiteResult, libraryView, paperMaze, renderLibrary, reply, stubSearch,
 } from "./library-fixtures";
+import { markWatched } from "./mark-watched";
 
 vi.mock("@/app/actions/entries", () => ({
   addEntryAction: vi.fn(), updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
@@ -448,6 +449,88 @@ async function openShow(show: typeof paperMaze) {
   });
   return { user, dialog, refresh };
 }
+
+test("editing a show to Watched asks before saving its status and other edits", async () => {
+  const show = { ...paperMaze, status: "watchlist" as const };
+  saveShow.mockResolvedValue({ ok: true, entry: { ...show, ...saved, status: "watched", rating: 85 } });
+  const { user, dialog } = await openShow(show);
+
+  await user.click(inPanel(dialog, "Watched"));
+  await user.type(field(dialog, "Rating"), "8.5");
+  await user.click(inPanel(dialog, "Save Changes"));
+
+  const confirm = await screen.findByRole("alertdialog", { name: "Mark as Watched?" });
+  expect(within(confirm).getByText("This ticks every remaining aired episode.")).toBeTruthy();
+  expect(saveShow).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+  await markWatched(user);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(saveShow.mock.calls.map(([form]) => Object.fromEntries(form)))
+    .toEqual([{ id: show.id, status: "watched", rating: "8.5" }]);
+});
+
+test("cancelling Watched in the library saves nothing and keeps the panel open", async () => {
+  const { user, dialog } = await openShow(paperMaze);
+  await user.click(inPanel(dialog, "Watched"));
+  await user.type(field(dialog, "Your Take"), "An unsaved take");
+  const save = inPanel(dialog, "Save Changes");
+  await user.click(save);
+
+  const confirm = await screen.findByRole("alertdialog", { name: "Mark as Watched?" });
+  await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+
+  await waitFor(() => expect(document.activeElement).toBe(save));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Paper Maze" })).toBe(dialog);
+  expect(field(dialog, "Your Take").value).toBe("An unsaved take");
+  expect(saveShow).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+});
+
+test("adding a show as Watched saves directly", async () => {
+  stubSearch(() => reply([fruitMarket]));
+  add.mockResolvedValue({
+    ok: true, entry: { ...paperMaze, ...saved, tmdbId: fruitMarket.id, status: "watched" },
+    placement: { hidden: false, page: 1 },
+  });
+  const user = await renderLibrary([]);
+  await user.type(addField(), "fruit");
+  await user.click(await screen.findByRole("option", { name: /Fruit Market/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Fruit Market" });
+
+  await user.click(inPanel(dialog, "Watching"));
+  await user.click(inPanel(dialog, "Watched"));
+  await user.click(inPanel(dialog, "Add to Library"));
+
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(add.mock.calls.map(([form]) => Object.fromEntries(form))).toEqual([
+    { mediaType: "tv", tmdbId: String(fruitMarket.id), status: "watched", rating: "", take: "" },
+  ]);
+});
+
+test("saving a rating on an already Watched show saves directly", async () => {
+  const show = { ...paperMaze, status: "watched" as const };
+  saveShow.mockResolvedValue({ ok: true, entry: { ...show, ...saved, rating: 85 } });
+  const { user, dialog } = await openShow(show);
+  await user.type(field(dialog, "Rating"), "8.5");
+  await user.click(inPanel(dialog, "Save Changes"));
+
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(saveShow.mock.calls.map(([form]) => Object.fromEntries(form))).toEqual([{ id: show.id, rating: "8.5" }]);
+});
+
+test("editing a movie to Watched saves directly", async () => {
+  const movie = { ...copperKite, status: "watching" as const };
+  update.mockResolvedValue({ ok: true, entry: { ...movie, ...saved, status: "watched" } });
+  const user = await renderLibrary([movie]);
+  await user.click(card("Copper Kite"));
+  const dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
+  await user.click(inPanel(dialog, "Watched"));
+  await user.click(inPanel(dialog, "Save Changes"));
+
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(update.mock.calls.map(([form]) => form.get("status"))).toEqual(["watched"]);
+});
 
 test("an open Watchlist confirm sends Watchlist after two status changes from elsewhere", async () => {
   const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };

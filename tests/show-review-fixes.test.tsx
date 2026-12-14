@@ -12,6 +12,7 @@ import {
   tickUpToSeasonAction, untickEpisodeAction, untickFromHereAction,
 } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
+import { markWatched } from "./mark-watched";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { seasonOne, seasonTwo, SHOW_ID, specialsList, tmdbDown, watching, watchlist, seasonFetchedAt } from "./show-fixtures";
 
@@ -242,6 +243,7 @@ test("M6: a fresh page's list wins over a season read earlier, for Watched and a
   await act(async () => rerender(<ShowScreen show={fresh} />));
   expect(box("S2E3 · Attic Window").disabled).toBe(false);
   await user.click(statusButton("Watched"));
+  await markWatched(user);
   expect(box("S2E3 · Attic Window").checked).toBe(true);
   await act(async () => status.settle({ ok: false, error: "title-unavailable" }));
 
@@ -666,6 +668,7 @@ test("N2 Watched still covers an episode whose earlier tick fails", async () => 
   await user.click(box(/Attic Window/));
   expect(box(/Attic Window/).checked).toBe(true);
   await user.click(statusButton("Watched"));
+  await markWatched(user);
   expect(setStatus).toHaveBeenCalledExactlyOnceWith(SHOW_ID, "watched");
   expect(box(/Crease/).closest("li")?.hasAttribute("data-pop")).toBe(true);
   expect(box(/Attic Window/).closest("li")?.hasAttribute("data-pop")).toBe(false);
@@ -677,6 +680,21 @@ test("N2 Watched still covers an episode whose earlier tick fails", async () => 
   expect.soft(whilePending).toBe(true);
   expect(screen.getAllByRole("checkbox").map((row) => (row as HTMLInputElement).checked))
     .toEqual([true, true, true, false]);
+});
+
+test("Watched still asks when the last aired episode's tick has yet to save", async () => {
+  const pendingTick = held<Awaited<ReturnType<typeof tickEpisodeAction>>>();
+  tickOne.mockReturnValueOnce(pendingTick.promise);
+  setStatus.mockResolvedValue({ ok: true, entry: entry("watched", 2) });
+  const { user } = await renderShow(watching);
+
+  await user.click(box(/Attic Window/));
+  expect(box(/Attic Window/).checked).toBe(true);
+  await user.click(statusButton("Watched"));
+  await act(async () => pendingTick.settle({ ok: false, error: "title-unavailable" }));
+
+  expect(screen.getByRole("alertdialog", { name: "Mark as Watched?" })).toBeTruthy();
+  expect(setStatus).not.toHaveBeenCalled();
 });
 
 test("N3 Watchlist followed by Watching must keep the cleared fields before refresh", async () => {
@@ -712,18 +730,23 @@ test.each(["episode", "season"] as const)("N4 only the latest %s write can set i
   const second = held<Awaited<ReturnType<typeof tickUpToHereAction>>>();
   (target === "episode" ? tickOne : markSeason).mockReturnValueOnce(first.promise);
   (target === "episode" ? upTo : upToSeason).mockReturnValueOnce(second.promise);
-  const { user } = await renderShow({ ...watchlist, header: watching.header, openSeason: watching.openSeason });
+  const { user, rerender } = await renderShow(target === "season" ? watching
+    : { ...watchlist, header: watching.header, openSeason: watching.openSeason });
   if (target === "episode") {
     await user.click(box(/Attic Window/));
     await user.click(button("Tick Up to Here, S2E3"));
   } else {
     await user.click(button("Mark Season 2 Watched"));
+    // A refresh exposes an earlier gap while Mark Season Watched is in flight.
+    await act(async () => rerender(<ShowScreen show={{
+      ...watching, ticks: watching.ticks.slice(1), header: { ...watching.header, progressRevision: 2 },
+    }} />));
     await user.click(button("Tick Up to Season 2"));
   }
 
   await act(async () => first.settle({ ok: false, error: "title-unavailable" }));
   expect.soft(screen.queryByRole("alert")).toBeNull();
-  await act(async () => second.settle({ ok: true, entry: entry("watching", 2) }));
+  await act(async () => second.settle({ ok: true, entry: entry("watching", target === "season" ? 3 : 2) }));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(box(/Attic Window/).checked).toBe(true);
 });

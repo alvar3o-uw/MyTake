@@ -14,7 +14,7 @@ import {
   UNAVAILABLE, type Status,
 } from "@/app/library/badges";
 import { useDelayedFlag, useRowMenu } from "@/app/library/hooks";
-import { WatchlistConfirm, type ConfirmAsk } from "@/app/library/watchlist-confirm";
+import { WatchedConfirm, WatchlistConfirm, type ConfirmAsk, type WatchedAsk } from "@/app/library/status-confirm";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -247,8 +247,12 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const latestWrite = useRef(new Map<string, symbol>());
   const [ask, setAsk] = useState<ConfirmAsk | null>(null);
+  const [watchedAsk, setWatchedAsk] = useState<WatchedAsk | null>(null);
+  // Dismiss the confirmation when Next hides this page in Activity.
+  useLayoutEffect(() => () => setWatchedAsk(null), []);
   const focusedRating = useRef<HTMLElement | null>(null);
   const currentStatus = useRef<HTMLButtonElement>(null);
+  const watchedStatus = useRef<HTMLButtonElement>(null);
   // "Mark Season Watched" and "Tick Up to Season" saving, by season ("mark-2", "upto-2"): one save per action (C11),
   // the button pending meanwhile (S-5).
   const busy = useRef(new Set<string>());
@@ -478,6 +482,36 @@ export function ShowScreen({ show }: { show: ShowView }) {
       });
   }
 
+  function remainingAired() {
+    if (show.unavailable) return null;
+    let remaining = 0;
+    for (const season of show.seasons) {
+      const list = listOf(season.seasonNumber);
+      if (list?.state === "ready" && !list.list.unavailable) {
+        remaining += list.list.episodes.filter(isUnticked).length;
+      } else {
+        if (season.airedCount === null) return null;
+        remaining += Math.max(0, season.airedCount - tickedIn(season.seasonNumber));
+      }
+    }
+    // An optimistic tick can still fail, leaving Watched to fill what looked like a complete show.
+    if (remaining === 0 && known.some(({ aired, id }) => aired && progress.ticks.has(id) && !base.ticks.has(id))) {
+      return null;
+    }
+    return remaining;
+  }
+
+  function pickStatus(status: Status) {
+    if (status === "watched" && status !== progress.status) {
+      const remaining = remainingAired();
+      if (remaining !== 0) {
+        setWatchedAsk({ remaining });
+        return;
+      }
+    }
+    changeStatus(status);
+  }
+
   // Status only (C1): the server keeps the entry's current rating and take. Watched ticks the remaining aired
   // episodes this page has at once, each with a staggered pop (AC11k).
   function changeStatus(status: Status) {
@@ -587,7 +621,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
                 <ToggleGroup
                   aria-label="Status"
                   value={[progress.status]}
-                  onValueChange={(value) => { if (value[0]) changeStatus(value[0] as Status); }}
+                  onValueChange={(value) => { if (value[0]) pickStatus(value[0] as Status); }}
                   className="lib-segments show-segments"
                   data-refused={refused || undefined}
                   spacing={1}
@@ -596,7 +630,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
                   {statuses.map(({ value, label }) => (
                     <ToggleGroupItem
                       key={value}
-                      ref={value === progress.status ? currentStatus : undefined}
+                      ref={value === progress.status ? currentStatus : value === "watched" ? watchedStatus : undefined}
                       value={value}
                       className={cn("lib-segment", `lib-${value}`)}
                       data-composite-item-active={value === progress.status ? "" : undefined}
@@ -701,6 +735,12 @@ export function ShowScreen({ show }: { show: ShowView }) {
         </div>
       </div>
 
+      <WatchedConfirm
+        ask={watchedAsk}
+        returnFocus={watchedStatus}
+        onConfirm={() => changeStatus("watched")}
+        onClose={() => setWatchedAsk(null)}
+      />
       <WatchlistConfirm
         ask={ask}
         send={sendConfirmed}
@@ -1142,7 +1182,7 @@ function SeasonCard({
                 <span className="show-dot"><Check aria-hidden="true" strokeWidth={3.2} /></span>
                 All Watched
               </span>
-            ) : (
+            ) : !upToSeason && (
               <Button
                 variant="outline"
                 className="show-mark"
