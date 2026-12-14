@@ -78,6 +78,38 @@ test("0007 upgrades PGlite, defaults existing entry revisions to zero and makes 
   }
 });
 
+test("L1 migration 0009 preserves existing title rows with nullable airing columns", async () => {
+  const old = new PGlite();
+  try {
+    const dialect = new PgDialect();
+    const session = new PgliteSession<Record<string, never>, Record<string, never>>(old, dialect, undefined);
+    await dialect.migrate(readMigrationFiles(config).slice(0, 9), session, config);
+    await old.exec(`
+      INSERT INTO titles (media_type, tmdb_id, state, medium, name, sort_name, is_romaji, refreshed_at, checked_at)
+      VALUES ('tv', 101, 'ok', 'TV', 'Existing show', 'existing show', false, now(), now()),
+             ('movie', 101, 'ok', 'Film', 'Existing film', 'existing film', false, now(), now())
+    `);
+
+    await migrate(drizzle(old), config);
+
+    const empty = {
+      last_aired_episode_season: null, last_aired_episode_number: null, last_aired_episode_air_date: null,
+      next_episode_season: null, next_episode_number: null, next_episode_air_date: null,
+      airing_status: null, in_production: null,
+    };
+    const result = await old.query(`
+      SELECT name, last_aired_episode_season, last_aired_episode_number, last_aired_episode_air_date,
+        next_episode_season, next_episode_number, next_episode_air_date, airing_status, in_production
+      FROM titles ORDER BY media_type
+    `);
+    expect(result.rows).toEqual([{ name: "Existing film", ...empty }, { name: "Existing show", ...empty }]);
+    await expect(old.exec("UPDATE titles SET in_production = true WHERE media_type = 'movie'"))
+      .rejects.toMatchObject({ code: "23514" });
+  } finally {
+    await old.close();
+  }
+});
+
 test("episode tick constraints reject invalid IDs, copies and duplicates", async () => {
   const fixture = await seedEntry();
   for (const invalid of [

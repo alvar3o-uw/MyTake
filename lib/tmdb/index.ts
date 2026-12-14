@@ -149,6 +149,28 @@ function summarizeSeasons(seasons: unknown[]) {
   return { lastAiredSeason, seasonCount };
 }
 
+function regularEpisodeToAir(value: unknown) {
+  if (!isObject(value)) return null;
+  const { season_number, episode_number, air_date } = value;
+  if (!positiveId(season_number) || !positiveId(episode_number)
+    || season_number > 2_147_483_647 || episode_number > 2_147_483_647) return null;
+
+  const airDate = typeof air_date === "string" && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(air_date) ? air_date : null;
+  const date = airDate && new Date(airDate);
+  const validDate = date && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === airDate;
+  return { seasonNumber: season_number, episodeNumber: episode_number, airDate: validDate ? airDate : null };
+}
+
+function summarizeAiring(row: Record<string, unknown>) {
+  const { last_episode_to_air, next_episode_to_air, status, in_production } = row;
+  return {
+    lastEpisodeToAir: regularEpisodeToAir(last_episode_to_air),
+    nextEpisodeToAir: regularEpisodeToAir(next_episode_to_air),
+    airingStatus: typeof status === "string" && !status.includes("\0") ? status.trim() || null : null,
+    inProduction: typeof in_production === "boolean" ? in_production : null,
+  };
+}
+
 async function fetchTitle(
   mediaType: MediaType, id: number, priority: "library" | "interactive",
   signal?: AbortSignal,
@@ -167,7 +189,10 @@ async function fetchTitle(
   const countries = list(row.origin_country).map(string);
   const { name, isRomaji } = displayName(fields, row);
   const seasonRows = mediaType === "tv" && Array.isArray(row.seasons) ? row.seasons : undefined;
-  const summary = seasonRows ? summarizeSeasons(seasonRows) : {};
+  const summary = {
+    ...(seasonRows ? summarizeSeasons(seasonRows) : {}),
+    ...(mediaType === "tv" ? summarizeAiring(row) : {}),
+  };
   return {
     title: catalogTitle(fields, genreIds.includes(16), countries, name, isRomaji),
     posterPath: fields.posterPath, summary, seasonRows, fetchedAt,
@@ -356,7 +381,16 @@ async function fetchShowCatalog(tmdbId: number, throughSeason: number, partial =
   }
 }
 
-export async function getShowEpisodeLists(tmdbId: number, throughSeason = Infinity, summary?: ShowSeasonSummary) {
+export async function getShowEpisodeLists(tmdbId: number, {
+  throughSeason = Infinity, summary, cached = false,
+}: { throughSeason?: number; summary?: ShowSeasonSummary; cached?: boolean } = {}) {
+  if (cached) {
+    const { seasons, lists } = await getShowCatalog(tmdbId, false);
+    const wanted = (season: { seasonNumber: number }) => season.seasonNumber >= 1 && season.seasonNumber <= throughSeason;
+    const regular = lists.filter(wanted);
+    if (regular.length !== seasons.filter(wanted).length) throw new TmdbError("unavailable");
+    return regular;
+  }
   return (await fetchShowCatalog(tmdbId, throughSeason, false, summary)).lists;
 }
 

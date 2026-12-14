@@ -14,6 +14,7 @@ export const statuses: { value: Status; label: string }[] = [
 ];
 
 export const RATING_ERROR = "Use 0.0 to 10.0 with one decimal";
+export const CAUGHT_UP_ERROR = "Untick an episode to move back to Watching";
 const RATING_TEXT = /^(?:\d+(?:\.\d)?)?$/; // the server's own rule (lib/entry-input.ts)
 
 /** A typed rating's problem, if any: blank (no rating) or 0.0 to 10.0 with at most one decimal. */

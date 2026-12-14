@@ -11,7 +11,8 @@ import {
   tickUpToHereAction, untickEpisodeAction,
 } from "@/app/actions/entries";
 import {
-  formatRating, Poster, QuoteMark, ratingProblem, ScoreRing, StatusIcon, statuses, titleMeta, UNAVAILABLE, type Status,
+  CAUGHT_UP_ERROR, formatRating, Poster, QuoteMark, ratingProblem, ScoreRing, StatusIcon, statuses, titleMeta, UNAVAILABLE,
+  type Status,
 } from "@/app/library/badges";
 import { useDelayedFlag } from "@/app/library/hooks";
 import { WatchlistConfirm, type ConfirmAsk } from "@/app/library/watchlist-confirm";
@@ -59,6 +60,7 @@ const SAVE_FAILED: Record<string, string> = {
 const CONNECTION = "Check your connection and try again.";
 
 function failure(prefix: string, result: WriteResult | Awaited<ReturnType<typeof setShowStatusAction>> | null) {
+  if (result && !result.ok && result.error === "caught-up") return CAUGHT_UP_ERROR;
   const reason = result && !result.ok ? SAVE_FAILED[result.error] : undefined;
   return `${prefix} ${reason ?? CONNECTION}`;
 }

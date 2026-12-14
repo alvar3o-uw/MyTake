@@ -15,7 +15,7 @@ import type { Entry } from "@/lib/dal";
 import type { CatalogTitle } from "@/lib/tmdb";
 import { cn } from "@/lib/utils";
 import {
-  formatRating, Poster, QuoteMark, RATING_ERROR, ratingProblem, StatusIcon, statuses, titleMeta, UNAVAILABLE,
+  CAUGHT_UP_ERROR, formatRating, Poster, QuoteMark, RATING_ERROR, ratingProblem, StatusIcon, statuses, titleMeta, UNAVAILABLE,
   type Status,
 } from "./badges";
 import { useDelayedFlag, useWide } from "./hooks";
@@ -43,6 +43,7 @@ const messages = {
   "title-unavailable": "TMDB isn't answering, so this title can't be checked. Try again in a minute.",
   "title-not-found": "TMDB no longer has this title.",
   "entry-not-found": "This entry was deleted. Close the panel to refresh.",
+  "caught-up": CAUGHT_UP_ERROR,
 } as const;
 
 const TABBABLE = "button, input, textarea, select, a[href], [tabindex]";

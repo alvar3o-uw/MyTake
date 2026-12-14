@@ -1,5 +1,5 @@
 import { relations, sql } from "drizzle-orm";
-import { pgTable, text, timestamp, boolean, index, integer, smallint, unique, check, bigint, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, date, boolean, index, integer, smallint, unique, check, bigint, primaryKey } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
@@ -188,6 +188,14 @@ export const titles = pgTable(
     posterPath: text("poster_path"),
     lastAiredSeason: smallint("last_aired_season"),
     seasonCount: smallint("season_count"),
+    lastAiredEpisodeSeason: integer("last_aired_episode_season"),
+    lastAiredEpisodeNumber: integer("last_aired_episode_number"),
+    lastAiredEpisodeAirDate: date("last_aired_episode_air_date"),
+    nextEpisodeSeason: integer("next_episode_season"),
+    nextEpisodeNumber: integer("next_episode_number"),
+    nextEpisodeAirDate: date("next_episode_air_date"),
+    airingStatus: text("airing_status"),
+    inProduction: boolean("in_production"),
     refreshedAt: timestamp("refreshed_at"),
     checkedAt: timestamp("checked_at"),
   },
@@ -207,6 +215,11 @@ export const titles = pgTable(
     check("titles_season_count_check", sql`${table.seasonCount} >= 0`),
     check("titles_season_summary_check", sql`(${table.mediaType} = 'tv' AND ${table.state} = 'ok')
       OR (${table.lastAiredSeason} IS NULL AND ${table.seasonCount} IS NULL)`),
+    check("titles_airing_copy_check", sql`(${table.mediaType} = 'tv' AND ${table.state} = 'ok')
+      OR (${table.lastAiredEpisodeSeason} IS NULL AND ${table.lastAiredEpisodeNumber} IS NULL
+        AND ${table.lastAiredEpisodeAirDate} IS NULL AND ${table.nextEpisodeSeason} IS NULL
+        AND ${table.nextEpisodeNumber} IS NULL AND ${table.nextEpisodeAirDate} IS NULL
+        AND ${table.airingStatus} IS NULL AND ${table.inProduction} IS NULL)`),
     check("titles_payload_check", sql`(
       ${table.state} = 'ok' AND ${table.name} IS NOT NULL AND ${table.name} !~ '^[[:space:]]*$'
       AND ${table.sortName} IS NOT NULL AND ${table.isRomaji} IS NOT NULL AND ${table.medium} IS NOT NULL
