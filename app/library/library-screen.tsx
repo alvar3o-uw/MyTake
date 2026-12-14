@@ -2,8 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import {
-  Suspense, useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useSyncExternalStore, useTransition,
-  type MouseEvent,
+  Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useSyncExternalStore,
+  useTransition, ViewTransition, type MouseEvent,
 } from "react";
 import { Notice, SiteFooter, SitePage } from "@/app/_site/chrome";
 import type { Entry } from "@/lib/dal";
@@ -50,6 +50,11 @@ type Settled = { resolved: Resolved | null; failed: boolean; changed: boolean; r
 
 /** The view's filters and sort, without its page: a change of these is announced. */
 const listKey = (query: LibraryQuery) => serializeLibraryQuery({ ...query, page: 1 });
+
+/** A filter or sort change crossfades the list (F5b AC11g): the navigation carries this transition type, which the
+ *  list's `<ViewTransition>` answers with `lib-crossfade` (150ms, library.css). None under reduced motion. */
+const CROSSFADE = "library-list";
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** The current page and the view it answers, kept while a refreshed page loads. `failed`: the last page asked for
  *  couldn't be read, and none has been read since (the list area shows the failure; see `ListBoundary`). `changed`:
@@ -148,6 +153,18 @@ export function LibraryScreen({ library, search }: {
   const openKey = useRef<string | null>(null); // what the open panel shows, for saves and deletes that end later
   const cardsIgnoredUntil = useRef(0);
   const [instant, setInstant] = useState(true); // a panel opened by the URL or the keyboard appears without motion
+  // Next keeps a route that's left in a hidden <Activity> (preserving-ui-state.md). As the route hides, the panel is
+  // marked away (no motion) and an add closes; coming back, the panel shows again at once if the URL still holds its
+  // entry (browser Back to it, drafts kept), and otherwise closes undrawn, so ← Library, the logo or Back from
+  // /account never show it open or closing (AC12). The mark clears once it has closed, or on the next open or close.
+  const [away, setAway] = useState(false);
+  useLayoutEffect(() => {
+    return () => {
+      setAway(true);
+      setInstant(true);
+      setAdding(null);
+    };
+  }, []);
 
   // A new filter or sort (from the controls, a link, Back or Forward) clears the status line, so its head is said
   // once its page is in, even when it reads the same as the last.
@@ -204,9 +221,10 @@ export function LibraryScreen({ library, search }: {
   /** Shows another view: a filter or the sort (`next`, keeping the URL's other keys), or a page link (`href`). */
   function navigate(href: string, next: LibraryQuery, jump: boolean) {
     jumped.current = jump;
+    const crossfade = listKey(next) !== listKey(query) && !reducedMotion();
     startNavigation(() => {
       showControlsQuery(next);
-      router.push(href, { scroll: false });
+      router.push(href, crossfade ? { scroll: false, transitionTypes: [CROSSFADE] } : { scroll: false });
     });
   }
 
@@ -221,6 +239,7 @@ export function LibraryScreen({ library, search }: {
   };
 
   function pick(result: SearchResult, byKeyboard: boolean) {
+    setAway(false);
     opener.current = addInput.current;
     setInstant(byKeyboard);
     const { logged, entry } = lookup(result);
@@ -237,11 +256,13 @@ export function LibraryScreen({ library, search }: {
   const openCard: OpenEntry = (item, byKeyboard, card) => {
     if (!byKeyboard && Date.now() < cardsIgnoredUntil.current) return;
     opener.current = card;
+    setAway(false);
     setInstant(byKeyboard);
     setEntryInUrl(item.id);
   };
 
   function close() {
+    setAway(false);
     cardsIgnoredUntil.current = Date.now() + CARD_GUARD_MS;
     setAdding(null);
     if (entryInUrl()) setEntryInUrl(null);
@@ -324,25 +345,28 @@ export function LibraryScreen({ library, search }: {
         {!emptyLibrary && (
           <LibraryControls query={controlsQuery} onChange={(next) => change(next)} held={!resolved && !failed} />
         )}
-        <Suspense fallback={<LibrarySkeleton />}>
-          {library ? (
-            <ListBoundary library={library} onRetry={retry}>
-              <EntryList
-                library={library}
-                query={query}
-                urlKeys={urlKeys}
-                present={present}
-                listStart={markListStart}
-                onOpen={openCard}
-                onAdd={() => addInput.current?.focus()}
-                onClear={() => change(unfiltered(query), true)}
-                onJump={jump}
-              />
-            </ListBoundary>
-          ) : (
-            <LibrarySkeleton />
-          )}
-        </Suspense>
+        {/* Filters and sort crossfade the list (AC11g); other updates (a page, a refresh) don't animate. */}
+        <ViewTransition update={{ [CROSSFADE]: "lib-crossfade", default: "none" }} default="none">
+          <Suspense fallback={<LibrarySkeleton />}>
+            {library ? (
+              <ListBoundary library={library} onRetry={retry}>
+                <EntryList
+                  library={library}
+                  query={query}
+                  urlKeys={urlKeys}
+                  present={present}
+                  listStart={markListStart}
+                  onOpen={openCard}
+                  onAdd={() => addInput.current?.focus()}
+                  onClear={() => change(unfiltered(query), true)}
+                  onJump={jump}
+                />
+              </ListBoundary>
+            ) : (
+              <LibrarySkeleton />
+            )}
+          </Suspense>
+        </ViewTransition>
       </main>
 
       <SiteFooter signedIn inert={panelOpen} />
@@ -350,10 +374,12 @@ export function LibraryScreen({ library, search }: {
       <EntryPanel
         search={search}
         open={panelOpen}
+        away={away && current === null}
         content={shown}
         instant={instant}
         returnFocus={() => (opener.current?.isConnected ? opener.current : addInput.current)}
         onClose={close}
+        onClosed={() => setAway(false)}
         onSaved={saved}
         onDeleted={deleted}
       />

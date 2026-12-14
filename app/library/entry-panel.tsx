@@ -69,22 +69,34 @@ export function contentKey(content: PanelContent) {
 /** One panel for adding and editing an entry (Q52): a drawer from the right, or a bottom sheet on phones.
  *  `instant`: opened from the keyboard (or the URL), so it appears without motion. `returnFocus`: where focus goes
  *  on close (the card that opened it, or the Add field). */
-export function EntryPanel({ open, content, instant, returnFocus, onClose, onSaved, onDeleted, search }: {
+export function EntryPanel({
+  open, away, content, instant, returnFocus, onClose, onClosed, onSaved, onDeleted, search,
+}: {
   open: boolean;
+  /** The route was left (hidden by Next's <Activity>) and the panel hasn't opened since: it isn't drawn (AC12). */
+  away: boolean;
   content: PanelContent | null;
   instant: boolean;
   returnFocus: () => HTMLElement | null;
   onClose: () => void;
+  /** The panel has finished closing (its exit over, unmounted). */
+  onClosed: () => void;
   onSaved: (entry: Entry, content: PanelContent, placement: Placement | null) => void;
   onDeleted: (id: string) => void;
   search?: LibrarySearchParams;
 }) {
   const wide = useWide();
   return (
-    <Drawer open={open} onOpenChange={(next) => { if (!next) onClose(); }} swipeDirection={wide ? "right" : "down"}>
+    <Drawer
+      open={open}
+      onOpenChange={(next) => { if (!next) onClose(); }}
+      onOpenChangeComplete={(next) => { if (!next) onClosed(); }}
+      swipeDirection={wide ? "right" : "down"}
+    >
       <DrawerContent
         className="data-[swipe-axis=x]:max-w-[calc(100vw-2rem)]"
-        data-instant={instant || undefined}
+        data-instant={instant || away || undefined}
+        data-away={away || undefined}
         onKeyDown={wrapTab}
         finalFocus={() => returnFocus() ?? true}
       >
@@ -139,13 +151,12 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
   }
   const edit = (name: keyof typeof touched) => setTouched((current) => ({ ...current, [name]: true }));
 
+  // A Watchlist entry has no rating or take (Q5, P8): Watchlist hides both and a save sends neither, while what was
+  // typed or saved stays for a switch back until the panel is saved (AC11h).
   function pickStatus(next: Status) {
     edit("status");
     setStatus(next);
-    if (next === "watchlist") {
-      setRating(""); // a Watchlist entry has no rating (Q5)
-      setErrors((current) => ({ ...current, rating: undefined }));
-    }
+    if (next === "watchlist") setErrors((current) => ({ ...current, rating: undefined, take: undefined }));
   }
 
   function submit(event: FormEvent) {
@@ -188,7 +199,7 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
       form.set("id", content.item.id);
     }
     form.set("status", forStatus);
-    // A Watchlist entry has no rating or take (Q5, P8); the hidden take stays in the form for a switch back.
+    // A Watchlist entry has no rating or take (Q5, P8); the hidden ones stay in the form for a switch back.
     if (forStatus !== "watchlist") {
       form.set("rating", rating.trim());
       form.set("take", take);

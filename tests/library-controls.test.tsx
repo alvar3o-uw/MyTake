@@ -69,6 +69,8 @@ const keysOf = (url: string | null | undefined) => {
   const [path, query = ""] = (url ?? "").split("?");
   return { path, ...Object.fromEntries(new URLSearchParams(query)) };
 };
+// A filter or sort change carries the list crossfade's transition type (F5b AC11g); page jumps don't.
+const crossfade = { scroll: false, transitionTypes: ["library-list"] };
 const pushed = () => router.push.mock.calls.map(([url, options]) => ({ ...keysOf(url), options }));
 const group = (name: string) => screen.getByRole("group", { name });
 const pressed = (element: HTMLElement) => element.getAttribute("aria-pressed");
@@ -133,7 +135,7 @@ test("AC8 Sort works from the keyboard: Tab reaches it, Enter, Space and ArrowDo
   await waitFor(() => expect(document.activeElement?.textContent).toBe("Title A–Z"));
   await user.keyboard("{Enter}");
   await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
-  expect(pushed()).toEqual([{ path: "/library", medium: "tv", sort: "title", options: { scroll: false } }]);
+  expect(pushed()).toEqual([{ path: "/library", medium: "tv", sort: "title", options: crossfade }]);
   await waitFor(() => expect(document.activeElement).toBe(sort));
 
   for (const key of ["{ }", "{ArrowDown}"]) {
@@ -163,7 +165,7 @@ test("AC8 changing a filter or the sort goes to page 1, keeps the other keys and
   const film = within(group("Medium")).getByRole("button", { name: "Film" });
   await user.click(film);
   expect(pushed()).toEqual([
-    { path: "/library", sort: "title", verified: "1", medium: "film", options: { scroll: false } },
+    { path: "/library", sort: "title", verified: "1", medium: "film", options: crossfade },
   ]);
   expect(document.activeElement).toBe(film);
   await next({ sort: "title", verified: "1", medium: "film" }, view([copperKite]));
@@ -173,7 +175,7 @@ test("AC8 changing a filter or the sort goes to page 1, keeps the other keys and
   const unrated = screen.getByRole("button", { name: "Unrated" });
   await user.click(unrated);
   expect(pushed()[1]).toEqual({
-    path: "/library", sort: "title", verified: "1", medium: "film", unrated: "1", options: { scroll: false },
+    path: "/library", sort: "title", verified: "1", medium: "film", unrated: "1", options: crossfade,
   });
   expect(document.activeElement).toBe(unrated);
 
@@ -184,7 +186,7 @@ test("AC8 changing a filter or the sort goes to page 1, keeps the other keys and
 
   const sort = sortTrigger();
   await pickSort(user, "Recently added");
-  expect(pushed()[3]).toEqual({ path: "/library", sort: "recent", verified: "1", medium: "film", options: { scroll: false } });
+  expect(pushed()[3]).toEqual({ path: "/library", sort: "recent", verified: "1", medium: "film", options: crossfade });
   await waitFor(() => expect(document.activeElement).toBe(sort));
   expect(pushed().every((url) => !("page" in url))).toBe(true);
 });
@@ -340,7 +342,7 @@ test("AC10 filters that match nothing say so, and Clear filters goes back to /li
   expect(group("Medium")).toBeTruthy(); // the controls stay, to change the filters
 
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
-  expect(pushed()).toEqual([{ path: "/library", sort: "recent", options: { scroll: false } }]);
+  expect(pushed()).toEqual([{ path: "/library", sort: "recent", options: crossfade }]);
 });
 
 test("AC10 an empty library still says so, with nothing to filter", async () => {
@@ -406,7 +408,7 @@ test("AC12 when the filters hide the new title, the notice links to its page amo
   expect(keysOf(link.getAttribute("href"))).toEqual({ path: "/library", sort: "title", page: "3" });
 
   await user.click(link);
-  expect(pushed()).toEqual([{ path: "/library", sort: "title", page: "3", options: { scroll: false } }]);
+  expect(pushed()).toEqual([{ path: "/library", sort: "title", page: "3", options: crossfade }]);
 });
 
 test("AC12 the notice stays through the refresh and goes with the next list change", async () => {

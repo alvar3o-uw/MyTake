@@ -57,14 +57,15 @@ test("the add form opens with Watched picked, a decimal rating box and the take 
   expect(within(dialog).queryByRole("button", { name: "Delete" })).toBeNull();
 });
 
-test("Watchlist hides and clears the rating", async () => {
+// F5b AC11h replaces F5's reset: Watchlist hides the rating and a switch back brings the typed one back.
+test("Watchlist hides the rating and keeps it for a switch back", async () => {
   const { user, dialog } = await openAdd();
 
   await user.type(field(dialog, "Rating"), "9.4");
   await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
   expect(within(dialog).queryByRole("textbox", { name: "Rating" })).toBeNull();
   await user.click(within(dialog).getByRole("button", { name: "Watching" }));
-  expect(field(dialog, "Rating").value).toBe("");
+  expect(field(dialog, "Rating").value).toBe("9.4");
 });
 
 test("AC15 Watchlist hides the take box, keeps the text for a switch back, and saves without it", async () => {

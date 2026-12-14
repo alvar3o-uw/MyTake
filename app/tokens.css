@@ -68,7 +68,7 @@
   /* Widths */
   --mt-content: 1280px;
   --mt-gutter: 40px;
-  --mt-panel: 440px;
+  --mt-panel: max(40%, 440px); /* the side panel from 768px: 40% of the window (576px at 1440), never under F5's 440px */
   --mt-target: 44px;
 
   /* Motion: feedback, plus the show page's effects */

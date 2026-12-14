@@ -2,6 +2,7 @@
 import { Circle, CircleCheck, Contrast } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { CatalogTitle } from "@/lib/tmdb";
+import { CardLabel } from "./card-label";
 import type { LibraryItem } from "./types";
 
 export const UNAVAILABLE = "Title unavailable right now";
@@ -101,10 +102,10 @@ export function QuoteMark({ className }: { className?: string }) {
   );
 }
 
-/** An entry's words beside its poster: title, year · medium, a show's progress or "New season" hint, status chip,
- *  score ring and the take bubble. */
+/** An entry's words beside its poster: title, year · medium, a show's progress and its label (Caught Up, New Episode,
+ *  New Season), status chip, score ring and the take bubble. */
 export function EntryBody({ item }: {
-  item: Pick<LibraryItem, "status" | "rating" | "take" | "title" | "progress">;
+  item: Pick<LibraryItem, "status" | "rating" | "take" | "title" | "progress" | "progressLabel">;
 }) {
   const { title } = item;
   return (
@@ -115,6 +116,7 @@ export function EntryBody({ item }: {
         {item.status === "watching" && item.progress && (
           <span className="lib-progress">Watched up to {item.progress}</span>
         )}
+        <CardLabel label={item.progressLabel ?? null} />
         <span className="lib-badges">
           <StatusChip status={item.status} />
           <ScoreRing rating={item.rating} />

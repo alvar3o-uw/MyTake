@@ -566,7 +566,23 @@ const states = [
   },
   { name: "library-show-progress", route: "/library", steps: [settle], ready: { text: "Watched up to S2E5" } },
   { name: "library-show-one-season", route: "/library", steps: [settle], ready: { text: "Watched up to Ep 3" } },
-  { name: "library-show-new-season", route: "/library", steps: [settle], ready: { text: "New season" } },
+  // F5b AC11i: Arcane's card (Watching, the seed's New Season flag) carries the New Season label under its progress.
+  {
+    name: "library-show-new-season",
+    route: "/library",
+    steps: [settle],
+    ready: { selector: `${showCard("Arcane")} .lib-details .lib-label-new:has-text("New Season")` },
+  },
+  // F5b AC11i, the contract's "library labels on cards" state: whichever cards carry a label (with --seed shows,
+  // Arcane's New Season; Caught Up and New Episode need the nightly job, so view tests cover them).
+  { name: "library-labels", route: "/library", steps: [settle], ready: { selector: "main li:has(.lib-label) .lib-label" } },
+  // F5b AC11a: a show's edit panel open, 40% wide from 768px (576px at 1440), with the thinner Open Show handle.
+  {
+    name: "library-panel-open",
+    route: "/library",
+    steps: [settle, { click: showCard("Severance") }, settle],
+    ready: { selector: '[data-slot="drawer-popup"][data-open] a.lib-handle' },
+  },
   {
     name: "edit-panel-show",
     route: "/library",
