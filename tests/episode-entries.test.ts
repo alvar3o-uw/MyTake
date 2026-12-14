@@ -78,6 +78,58 @@ test("0007 upgrades PGlite, defaults existing entry revisions to zero and makes 
   }
 });
 
+test("L1 migration 0009 preserves existing title rows with nullable airing columns", async () => {
+  const old = new PGlite();
+  try {
+    const dialect = new PgDialect();
+    const session = new PgliteSession<Record<string, never>, Record<string, never>>(old, dialect, undefined);
+    await dialect.migrate(readMigrationFiles(config).slice(0, 9), session, config);
+    await old.exec(`
+      INSERT INTO titles (media_type, tmdb_id, state, medium, name, sort_name, is_romaji, refreshed_at, checked_at)
+      VALUES ('tv', 101, 'ok', 'TV', 'Existing show', 'existing show', false, now(), now()),
+             ('movie', 101, 'ok', 'Film', 'Existing film', 'existing film', false, now(), now())
+    `);
+
+    await migrate(drizzle(old), config);
+
+    const empty = {
+      last_aired_episode_season: null, last_aired_episode_number: null, last_aired_episode_air_date: null,
+      next_episode_season: null, next_episode_number: null, next_episode_air_date: null,
+      airing_status: null, in_production: null,
+    };
+    const result = await old.query(`
+      SELECT name, last_aired_episode_season, last_aired_episode_number, last_aired_episode_air_date,
+        next_episode_season, next_episode_number, next_episode_air_date, airing_status, in_production
+      FROM titles ORDER BY media_type
+    `);
+    expect(result.rows).toEqual([{ name: "Existing film", ...empty }, { name: "Existing show", ...empty }]);
+    await expect(old.exec("UPDATE titles SET in_production = true WHERE media_type = 'movie'"))
+      .rejects.toMatchObject({ code: "23514" });
+  } finally {
+    await old.close();
+  }
+});
+
+test("L3 AC9 migration 0010 rejects a take on an existing Watchlist row", async () => {
+  const old = new PGlite();
+  try {
+    const dialect = new PgDialect();
+    const session = new PgliteSession<Record<string, never>, Record<string, never>>(old, dialect, undefined);
+    await dialect.migrate(readMigrationFiles(config).slice(0, 10), session, config);
+    const { entry } = await seedEntry(old);
+    await old.query("UPDATE entries SET status = 'watchlist' WHERE id = $1", [entry]);
+
+    await migrate(drizzle(old), config);
+
+    await expect(old.query("UPDATE entries SET take = 'Direct write' WHERE id = $1", [entry]))
+      .rejects.toMatchObject({ code: "23514", constraint: "entries_watchlist_take_check" });
+    expect((await old.query("SELECT status, take FROM entries WHERE id = $1", [entry])).rows)
+      .toEqual([{ status: "watchlist", take: null }]);
+  } finally {
+    await old.close();
+  }
+});
+
 test("episode tick constraints reject invalid IDs, copies and duplicates", async () => {
   const fixture = await seedEntry();
   for (const invalid of [
@@ -136,4 +188,23 @@ test("AC15 the TMDB purge removes copies and preserves user records and their ID
     ticks: [{ ...before.ticks[0] as object, season_number: null, episode_number: null, verified_at: null }],
     ratings: [{ ...before.ratings[0] as object, season_number: null, verified_at: null }],
   });
+});
+
+test("S1 migration 0010 rejects a legacy Watchlist take with 23514 and preserves the take", async () => {
+  const old = new PGlite();
+  try {
+    const dialect = new PgDialect();
+    const session = new PgliteSession<Record<string, never>, Record<string, never>>(old, dialect, undefined);
+    await dialect.migrate(readMigrationFiles(config).slice(0, 10), session, config);
+    const { entry } = await seedEntry(old);
+    await old.query("UPDATE entries SET status = 'watchlist', take = 'Legacy take' WHERE id = $1", [entry]);
+
+    await expect(migrate(drizzle(old), config)).rejects.toMatchObject({
+      cause: { code: "23514", constraint: "entries_watchlist_take_check" },
+    });
+    expect((await old.query("SELECT status, take FROM entries WHERE id = $1", [entry])).rows)
+      .toEqual([{ status: "watchlist", take: "Legacy take" }]);
+  } finally {
+    await old.close();
+  }
 });

@@ -174,14 +174,14 @@ test("AC1 header, current season, exact aired count and on-demand episodes with 
       { id: 22, episodeNumber: 2, airDate: future, aired: false, ticked: false },
     ] },
     progress: "S1E1", nextEpisode: { seasonNumber: 2, episodeNumber: 1, name: "Episode 21", id: 21 },
-    airedCount: 2, tickedCount: 1, newSeason: false, unavailable: false,
+    airedCount: 2, tickedCount: 1, progressLabel: null, unavailable: false,
   });
   expect(await dal.getShowSeason(id, 1)).toMatchObject({
     seasonNumber: 1, unavailable: false, episodes: [{ id: 11, ticked: true }, { id: 12, ticked: false }],
   });
 });
 
-test("R7/R7b/R8/R11 the hint follows status and regular ticks; specials are separate and never count", async () => {
+test("R7b/R8/R11 specials are separate and never count toward aired progress", async () => {
   const lists = [
     season(0, [episode(1, 0, 1)]),
     season(1, [episode(11, 1, 1071)]),
@@ -190,24 +190,24 @@ test("R7/R7b/R8/R11 the hint follows status and regular ticks; specials are sepa
   catalog(lists);
   const id = await entry({ status: "watched" });
   expect(await dal.getShow(id)).toMatchObject({
-    progress: null, newSeason: false, airedCount: 2, tickedCount: 0,
+    progress: null, progressLabel: null, airedCount: 2, tickedCount: 0,
     specials: { id: 700, seasonNumber: 0, rating: null },
   });
   await tick(id, 11, 1, 1071);
-  expect(await dal.getShow(id)).toMatchObject({ newSeason: true, progress: "S1E1071", tickedCount: 1 });
+  expect(await dal.getShow(id)).toMatchObject({ progressLabel: null, progress: "S1E1071", tickedCount: 1 });
   expect(await dal.getShowSeason(id, 0)).toMatchObject({
     unavailable: false, episodes: [{ id: 1, aired: true, ticked: false }],
   });
   await tick(id, 21, 2, 1);
   expect(await dal.getShow(id)).toMatchObject({
-    newSeason: false, nextEpisode: null, openSeason: { seasonNumber: 2 }, airedCount: 2, tickedCount: 2,
+    progressLabel: null, nextEpisode: null, openSeason: { seasonNumber: 2 }, airedCount: 2, tickedCount: 2,
   });
   await db.delete(episodeTicks).where(eq(episodeTicks.tmdbEpisodeId, 21));
   await db.update(entries).set({ status: "watching" }).where(eq(entries.id, id));
-  expect(await dal.getShow(id)).toMatchObject({ newSeason: false });
+  expect(await dal.getShow(id)).toMatchObject({ progressLabel: null });
   await db.update(titles).set({ seasonCount: 1, lastAiredSeason: 1 });
   catalog(lists.slice(0, 2));
-  expect(await dal.getShow(id)).toMatchObject({ progress: "Ep 1071", newSeason: false, airedCount: 1, tickedCount: 1 });
+  expect(await dal.getShow(id)).toMatchObject({ progress: "Ep 1071", progressLabel: null, airedCount: 1, tickedCount: 1 });
 });
 
 test("AC10 old season first leaves moved ticks intact; only a complete read hides absent IDs", async () => {
@@ -335,32 +335,10 @@ test("AC12/AC15 a usable cached list survives an outage without renewing the cop
   expect(await dal.getShow(id)).toMatchObject({ unavailable: true, progress: null, ticks: [], tickedCount: 0 });
 });
 
-test.each(["tick", "status"])("AC9 library and show hint agree before and after a %s change", async (change) => {
-  catalog([season(1, [episode(11, 1, 1)]), season(2, [episode(21, 2, 1)])]);
-  const id = await entry({ status: "watched" });
-  const withoutTicks = await libraryCard(id);
-  expect(await dal.getShow(id)).toMatchObject({ newSeason: false });
-
-  await tick(id, 11, 1, 1);
-  const withEarlierTick = await libraryCard(id);
-  expect(await dal.getShow(id)).toMatchObject({ newSeason: true });
-  if (change === "tick") {
-    expect(await dal.tickEpisode({ id, seasonNumber: 2, tmdbEpisodeId: 21 }))
-      .toMatchObject({ ok: true, entry: { status: "watched" } });
-  } else {
-    expect(await dal.updateEntry({ id, status: "watching" })).toMatchObject({ ok: true });
-  }
-
-  expect(await dal.getShow(id)).toMatchObject({ newSeason: false });
-  expect(withEarlierTick).toMatchObject({ progress: null, newSeason: true });
-  expect(withoutTicks).toMatchObject({ progress: null, newSeason: false });
-  expect(await libraryCard(id)).toMatchObject({ newSeason: false });
-});
-
 test("R8 library progress uses airing order and appears only on Watching shows with ticks", async () => {
   const watching = await entry();
   const singleSeason = await entry({ tmdbId: tmdbId + 1 });
-  const watchlist = await entry({ tmdbId: tmdbId + 2, status: "watchlist", rating: null });
+  const watchlist = await entry({ tmdbId: tmdbId + 2, status: "watchlist", rating: null, take: null });
   const noTicks = await entry({ tmdbId: tmdbId + 3 });
   await db.insert(titles).values([
     title({ tmdbId: tmdbId + 1, seasonCount: 1, lastAiredSeason: 1 }),
@@ -373,10 +351,10 @@ test("R8 library progress uses airing order and appears only on Watching shows w
   await tick(watchlist, 32, 1, 1);
 
   expect((await library()).items).toEqual(expect.arrayContaining([
-    expect.objectContaining({ id: watching, progress: "S2E5", newSeason: false }),
-    expect.objectContaining({ id: singleSeason, progress: "Ep 1071", newSeason: false }),
-    expect.objectContaining({ id: watchlist, progress: null, newSeason: false }),
-    expect.objectContaining({ id: noTicks, progress: null, newSeason: false }),
+    expect.objectContaining({ id: watching, progress: "S2E5", progressLabel: null }),
+    expect.objectContaining({ id: singleSeason, progress: "Ep 1071", progressLabel: null }),
+    expect.objectContaining({ id: watchlist, progress: null, progressLabel: null }),
+    expect.objectContaining({ id: noTicks, progress: null, progressLabel: null }),
   ]));
 });
 
@@ -404,9 +382,9 @@ test("AC11 a 24-card library page fetches only for an uncached title", async () 
 
   for (const { items } of [warm, cold]) {
     expect(items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: watching, progress: "S1E1", newSeason: false }),
-      expect.objectContaining({ id: watched.id, progress: null, newSeason: true }),
-      expect.objectContaining({ id: secondWatching.id, progress: "S2E1", newSeason: false }),
+      expect.objectContaining({ id: watching, progress: "S1E1", progressLabel: null }),
+      expect.objectContaining({ id: watched.id, progress: null, progressLabel: null }),
+      expect.objectContaining({ id: secondWatching.id, progress: "S2E1", progressLabel: null }),
     ]));
   }
 });
@@ -429,7 +407,7 @@ test("AC15 expired, missing and purged episode copies leave both card fields emp
 
   const { items } = await library();
   expect(items).toEqual(expect.arrayContaining(cardIds.map((id) =>
-    expect.objectContaining({ id, progress: null, newSeason: false }))));
+    expect.objectContaining({ id, progress: null, progressLabel: null }))));
 });
 
 test("AC15 expired or unavailable title summaries leave regular tick progress in season-episode form", async () => {
@@ -443,9 +421,9 @@ test("AC15 expired or unavailable title summaries leave regular tick progress in
   await tick(noTitle, 11, 1, 1071);
 
   expect((await library()).items).toEqual(expect.arrayContaining([
-    expect.objectContaining({ id: watching, title: null, progress: "S1E1071", newSeason: false }),
-    expect.objectContaining({ id: watched, title: null, progress: null, newSeason: false }),
-    expect.objectContaining({ id: noTitle, title: null, progress: "S1E1071", newSeason: false }),
+    expect.objectContaining({ id: watching, title: null, progress: "S1E1071", progressLabel: null }),
+    expect.objectContaining({ id: watched, title: null, progress: null, progressLabel: null }),
+    expect.objectContaining({ id: noTitle, title: null, progress: "S1E1071", progressLabel: null }),
   ]));
 });
 
@@ -516,7 +494,7 @@ test("C8 aired episodes enable tools for a season with no premiere date without 
   catalog([season(1, [episode(11, 1, 1)]), season(2, [episode(21, 2, 1)], null)]);
   expect(await dal.getShow(id)).toMatchObject({
     seasons: [{ seasonNumber: 1, aired: true }, { seasonNumber: 2, airDate: null, aired: true }],
-    openSeason: { seasonNumber: 2 }, newSeason: false,
+    openSeason: { seasonNumber: 2 }, progressLabel: null,
   });
 });
 

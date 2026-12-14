@@ -723,24 +723,13 @@ a.lib-entry:active:not(:focus-visible) {
   font-weight: 600;
 }
 
-/* A show's place (R8): "Watched up to S2E5" on Watching cards, "New season" on Watched ones (R7). */
+/* A show's place on Watching cards (R8). */
 .lib-progress {
   margin-top: var(--mt-space-1);
   color: var(--mt-text-2);
   font-size: var(--mt-size-meta);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-}
-
-.lib-new-season {
-  align-self: flex-start;
-  margin-top: var(--mt-space-2);
-  padding: var(--mt-space-1) 10px;
-  border-radius: var(--mt-radius-pill);
-  background: var(--mt-accent-soft);
-  color: var(--mt-accent);
-  font: 800 var(--mt-size-chip) / 1.2 var(--mt-body);
-  white-space: nowrap;
 }
 
 .lib-badges {

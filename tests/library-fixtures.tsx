@@ -23,7 +23,7 @@ export const paperMaze: LibraryItem = {
 
 export const quietHarbor: LibraryItem = {
   id: "0b6c9a52-6f0e-4d7c-9a51-5d0f2f4f0a03", mediaType: "tv", tmdbId: 98124003,
-  status: "watchlist", rating: null, take: "Everyone says to watch it slowly.",
+  status: "watchlist", rating: null, take: null,
   title: { mediaType: "tv", id: 98124003, name: "Shizuka Minato", isRomaji: true, year: 2019, medium: "Anime",
     posterUrl: null, stillUrl: null },
 };

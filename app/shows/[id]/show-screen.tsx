@@ -11,7 +11,8 @@ import {
   tickUpToHereAction, untickEpisodeAction,
 } from "@/app/actions/entries";
 import {
-  formatRating, Poster, QuoteMark, ratingProblem, ScoreRing, StatusIcon, statuses, titleMeta, UNAVAILABLE, type Status,
+  CAUGHT_UP_ERROR, formatRating, Poster, QuoteMark, ratingProblem, ScoreRing, StatusIcon, statuses, titleMeta, UNAVAILABLE,
+  type Status,
 } from "@/app/library/badges";
 import { useDelayedFlag } from "@/app/library/hooks";
 import { WatchlistConfirm, type ConfirmAsk } from "@/app/library/watchlist-confirm";
@@ -59,6 +60,7 @@ const SAVE_FAILED: Record<string, string> = {
 const CONNECTION = "Check your connection and try again.";
 
 function failure(prefix: string, result: WriteResult | Awaited<ReturnType<typeof setShowStatusAction>> | null) {
+  if (result && !result.ok && result.error === "caught-up") return CAUGHT_UP_ERROR;
   const reason = result && !result.ok ? SAVE_FAILED[result.error] : undefined;
   return `${prefix} ${reason ?? CONNECTION}`;
 }
@@ -120,6 +122,9 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const id = header.id;
   const title = header.title;
   const [, startWrite] = useTransition();
+  // A status save locks the status buttons until its reply is in, as the library panel does: a quick second press
+  // would race the first (Alvaro's preview, Dec 13).
+  const [statusSaving, startStatus] = useTransition();
 
   // What this tab saved wins until the refreshed page arrives; from then on the server's page wins.
   const [saved, setSaved] = useState<Saved[]>([]);
@@ -188,8 +193,6 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const next = show.unavailable ? null
     : known.find((episode) => episode.aired && !progress.ticks.has(episode.id) && after(episode))
       ?? (show.nextEpisode && !progress.ticks.has(show.nextEpisode.id) && after(show.nextEpisode) ? show.nextEpisode : null);
-  const serverLatest = show.ticks.at(-1)?.seasonNumber ?? 0;
-  const newSeason = show.newSeason && progress.status === "watched" && (latest?.seasonNumber ?? 0) <= serverLatest;
 
   // "Next" (and a season opened for it) focuses its row's tick once the row is on the page.
   useEffect(() => {
@@ -312,10 +315,10 @@ export function ShowScreen({ show }: { show: ShowView }) {
     if (status === progress.status) return;
     const optimistic: Change = { kind: "status", status };
     setError("status", null);
-    startWrite(async () => {
+    startStatus(async () => {
       change(optimistic);
       const result = await setShowStatusAction(id, status).catch(() => null);
-      startWrite(() => {
+      startStatus(() => {
         if (result?.ok) {
           const { status: now, progressRevision: revision } = result.entry;
           setSaved((all) => [...all, { change: { kind: "status", status: now, cleared: status === "watchlist" }, revision }]);
@@ -362,6 +365,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
                   onValueChange={(value) => { if (value[0]) changeStatus(value[0] as Status); }}
                   className="lib-segments show-segments"
                   spacing={1}
+                  disabled={statusSaving}
                 >
                   {statuses.map(({ value, label }) => (
                     <ToggleGroupItem
@@ -402,7 +406,6 @@ export function ShowScreen({ show }: { show: ShowView }) {
                   : `${tickedCount} of ${show.airedCount} aired episodes${show.specials ? " · specials not counted" : ""}`}
               </p>
             </div>
-            {newSeason && <span className="show-tag">New season</span>}
             {next && (
               <Button variant="outline" className="show-next" onClick={goNext}>
                 <span className="show-next-label">Next: {code(next)} {next.name}</span>

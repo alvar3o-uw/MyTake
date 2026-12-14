@@ -100,7 +100,12 @@ afterAll(async () => {
   await pg.close();
 });
 
-test.each(["add", "missing-title fill", "refresh"] as const)("%s stores the R7 season summary on TV titles only", async (path) => {
+const emptyAiring = {
+  lastAiredEpisodeSeason: null, lastAiredEpisodeNumber: null, lastAiredEpisodeAirDate: null,
+  nextEpisodeSeason: null, nextEpisodeNumber: null, nextEpisodeAirDate: null, airingStatus: null, inProduction: null,
+};
+
+test.each(["add", "missing-title fill", "refresh"] as const)("L1 %s stores airing metadata and the season summary on TV titles only", async (path) => {
   const tv = { mediaType: "tv", tmdbId: 1, status: "watchlist" } as const;
   const film = { ...tv, mediaType: "movie" } as const;
   const current = dates(0).toISOString().slice(0, 10);
@@ -117,6 +122,9 @@ test.each(["add", "missing-title fill", "refresh"] as const)("%s stores the R7 s
     ? Response.json({
       id: 1, original_name: "Fixture show", original_language: "en",
       genres: [], origin_country: [], seasons,
+      last_episode_to_air: { season_number: 2, episode_number: 3, air_date: current },
+      next_episode_to_air: { season_number: 3, episode_number: 1, air_date: future },
+      status: "Returning Series", in_production: true,
       translations: { translations: [] }, alternative_titles: { results: [] },
     })
     : reply(1));
@@ -144,9 +152,45 @@ test.each(["add", "missing-title fill", "refresh"] as const)("%s stores the R7 s
   expect(calls.every(({ searchParams }) => searchParams.get("append_to_response") === "translations,alternative_titles"))
     .toBe(true);
   expect(await db.select().from(titles).orderBy(titles.mediaType)).toMatchObject([
-    { mediaType: "movie", lastAiredSeason: null, seasonCount: null },
-    { mediaType: "tv", lastAiredSeason: 2, seasonCount: 5 },
+    { mediaType: "movie", lastAiredSeason: null, seasonCount: null, ...emptyAiring },
+    {
+      mediaType: "tv", lastAiredSeason: 2, seasonCount: 5,
+      lastAiredEpisodeSeason: 2, lastAiredEpisodeNumber: 3, lastAiredEpisodeAirDate: current,
+      nextEpisodeSeason: 3, nextEpisodeNumber: 1, nextEpisodeAirDate: future,
+      airingStatus: "Returning Series", inProduction: true,
+    },
   ]);
+});
+
+test("L1 title refresh clears a no-longer-scheduled episode and clears airing metadata on a 404", async () => {
+  const tv = { mediaType: "tv", tmdbId: 1, status: "watchlist" } as const;
+  fetchCatalog.mockResolvedValueOnce(Response.json({
+    id: 1, original_name: "Fixture show", original_language: "en", genres: [], origin_country: [],
+    translations: { translations: [] }, alternative_titles: { results: [] },
+    last_episode_to_air: { season_number: 2, episode_number: 3, air_date: "2025-01-01" },
+    next_episode_to_air: { season_number: 3, episode_number: 1, air_date: "2026-12-20" },
+    status: "Returning Series", in_production: true,
+  }));
+  expect(await addEntry(tv)).toMatchObject({ ok: true });
+  expect.soft(await stored(1)).toMatchObject({ nextEpisodeSeason: 3 });
+
+  await db.update(titles).set({ refreshedAt: dates(8), checkedAt: dates(8) });
+  fetchCatalog.mockResolvedValueOnce(Response.json({
+    id: 1, original_name: "Fixture show", original_language: "en", genres: [], origin_country: [],
+    translations: { translations: [] }, alternative_titles: { results: [] },
+    last_episode_to_air: { season_number: 2, episode_number: 3, air_date: "2025-01-01" },
+    next_episode_to_air: null, status: "Ended", in_production: false,
+  }));
+  expect(await sweepTitles()).toMatchObject({ refreshed: 1 });
+  expect.soft(await stored(1)).toMatchObject({
+    ...emptyAiring, lastAiredEpisodeSeason: 2, lastAiredEpisodeNumber: 3, lastAiredEpisodeAirDate: "2025-01-01",
+    airingStatus: "Ended", inProduction: false,
+  });
+
+  await db.update(titles).set({ refreshedAt: dates(8), checkedAt: dates(8) });
+  fetchCatalog.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  expect(await sweepTitles()).toMatchObject({ gone: 1 });
+  expect.soft(await stored(1)).toMatchObject({ state: "gone", ...emptyAiring });
 });
 
 test("TV titles are due after 7 days and films after 30, including gone copies", async () => {

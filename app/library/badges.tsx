@@ -14,6 +14,7 @@ export const statuses: { value: Status; label: string }[] = [
 ];
 
 export const RATING_ERROR = "Use 0.0 to 10.0 with one decimal";
+export const CAUGHT_UP_ERROR = "Untick an episode to move back to Watching";
 const RATING_TEXT = /^(?:\d+(?:\.\d)?)?$/; // the server's own rule (lib/entry-input.ts)
 
 /** A typed rating's problem, if any: blank (no rating) or 0.0 to 10.0 with at most one decimal. */
@@ -103,7 +104,7 @@ export function QuoteMark({ className }: { className?: string }) {
 /** An entry's words beside its poster: title, year · medium, a show's progress or "New season" hint, status chip,
  *  score ring and the take bubble. */
 export function EntryBody({ item }: {
-  item: Pick<LibraryItem, "status" | "rating" | "take" | "title" | "progress" | "newSeason">;
+  item: Pick<LibraryItem, "status" | "rating" | "take" | "title" | "progress">;
 }) {
   const { title } = item;
   return (
@@ -114,7 +115,6 @@ export function EntryBody({ item }: {
         {item.status === "watching" && item.progress && (
           <span className="lib-progress">Watched up to {item.progress}</span>
         )}
-        {item.status === "watched" && item.newSeason && <span className="lib-new-season">New season</span>}
         <span className="lib-badges">
           <StatusChip status={item.status} />
           <ScoreRing rating={item.rating} />

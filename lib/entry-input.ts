@@ -17,10 +17,7 @@ const entryFields = z.object({
   status: z.enum(entries.status.enumValues),
   rating: rating.optional().transform((value) => value ?? null),
   take,
-}).transform((fields) => ({
-  ...fields,
-  rating: fields.status === "watchlist" ? null : fields.rating,
-}));
+}).transform((fields) => fields.status === "watchlist" ? { ...fields, rating: null, take: null } : fields);
 
 export const entryKey = z.object({ id: z.uuid() });
 const formInteger = z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)]);
@@ -40,8 +37,8 @@ export const showStatusInput = entryRevision.extend({ status: z.enum(entries.sta
 const episodeKey = entryKey.extend({ seasonNumber: positiveInteger, tmdbEpisodeId: positiveInteger });
 const seasonKey = entryKey.extend({ seasonNumber: positiveInteger, tmdbSeasonId: positiveInteger });
 export const showProgressInput = z.discriminatedUnion("operation", [
-  z.object({ operation: z.enum(["tick", "untick", "tick-up-to"]), input: episodeKey }),
-  z.object({ operation: z.literal("mark-season"), input: seasonKey }),
+  z.object({ operation: z.enum(["tick", "untick", "tick-up-to", "untick-from"]), input: episodeKey }),
+  z.object({ operation: z.enum(["mark-season", "tick-up-to-season"]), input: seasonKey }),
   z.object({ operation: z.literal("rate-season"), input: seasonKey.extend({ rating }) }),
 ]);
 export type ShowProgressInput = z.output<typeof showProgressInput>;

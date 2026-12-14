@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { cacheLife } from "next/cache";
 import ts from "typescript";
 import { afterEach, expect, test, vi } from "vitest";
-import { getTitleDetails, searchTitles } from "../lib/tmdb";
+import { getTitleDetails, normalizeSeasonEpisodeMedia, searchTitles } from "../lib/tmdb";
 import { requestTmdb } from "../lib/tmdb/request";
 import manifest from "../package.json";
 
@@ -49,6 +49,15 @@ test("AC4 cachedTitle declares the remote cache directive", () => {
 
   expect(directive).toHaveProperty("expression.kind", ts.SyntaxKind.StringLiteral);
   expect(directive).toHaveProperty("expression.text", "use cache: remote");
+});
+
+test("L5 AC8 normalizes legacy episode media fields to null", () => {
+  const fetchedAt = new Date("2026-12-12T00:00:00Z");
+  const episode = { id: 311, seasonNumber: 1, episodeNumber: 1, name: "Pilot", airDate: "2024-07-01" };
+  const legacy = { id: 310, seasonNumber: 1, fetchedAt, episodes: [episode] };
+  expect(normalizeSeasonEpisodeMedia([legacy])).toEqual([
+    { ...legacy, episodes: [{ ...episode, stillUrl: null, overview: null }] },
+  ]);
 });
 
 test("AC4 getTitleDetails returns a catalog title with a one-day revalidate and 30-day expiry", async () => {

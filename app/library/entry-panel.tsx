@@ -15,7 +15,7 @@ import type { Entry } from "@/lib/dal";
 import type { CatalogTitle } from "@/lib/tmdb";
 import { cn } from "@/lib/utils";
 import {
-  formatRating, Poster, QuoteMark, RATING_ERROR, ratingProblem, StatusIcon, statuses, titleMeta, UNAVAILABLE,
+  CAUGHT_UP_ERROR, formatRating, Poster, QuoteMark, RATING_ERROR, ratingProblem, StatusIcon, statuses, titleMeta, UNAVAILABLE,
   type Status,
 } from "./badges";
 import { useDelayedFlag, useWide } from "./hooks";
@@ -43,6 +43,7 @@ const messages = {
   "title-unavailable": "TMDB isn't answering, so this title can't be checked. Try again in a minute.",
   "title-not-found": "TMDB no longer has this title.",
   "entry-not-found": "This entry was deleted. Close the panel to refresh.",
+  "caught-up": CAUGHT_UP_ERROR,
 } as const;
 
 const TABBABLE = "button, input, textarea, select, a[href], [tabindex]";
@@ -123,7 +124,23 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
   const takeRef = useRef<HTMLTextAreaElement>(null);
   const takeLength = Array.from(take).length;
 
+  // The show page can change this entry while the panel stays open (Back comes back to it): follow the entry in every
+  // field not edited here, so a Save with no change writes nothing stale (dogfood ISSUE-001, review M5); what was
+  // picked or typed here stays until it's saved.
+  const [touched, setTouched] = useState({ status: false, rating: false, take: false });
+  const [last, setLast] = useState(editing);
+  if (editing && last && editing !== last) {
+    setLast(editing);
+    if (!touched.status && editing.status !== last.status) setStatus(editing.status);
+    if (!touched.rating && editing.rating !== last.rating) {
+      setRating(editing.rating == null ? "" : formatRating(editing.rating));
+    }
+    if (!touched.take && editing.take !== last.take) setTake(editing.take ?? "");
+  }
+  const edit = (name: keyof typeof touched) => setTouched((current) => ({ ...current, [name]: true }));
+
   function pickStatus(next: Status) {
+    edit("status");
     setStatus(next);
     if (next === "watchlist") {
       setRating(""); // a Watchlist entry has no rating (Q5)
@@ -135,7 +152,7 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
     event.preventDefault();
     const problems = {
       rating: status === "watchlist" ? undefined : ratingProblem(rating),
-      take: takeLength > TAKE_LIMIT || take.includes("\0") ? messages.take : undefined,
+      take: status !== "watchlist" && (takeLength > TAKE_LIMIT || take.includes("\0")) ? messages.take : undefined,
     };
     setErrors(problems);
     if (problems.rating) return ratingRef.current?.focus();
@@ -162,7 +179,7 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
     });
   }
 
-  function fields() {
+  function fields(forStatus: Status = status) {
     const form = new FormData();
     if (content.kind === "add") {
       form.set("mediaType", content.title.mediaType);
@@ -170,15 +187,19 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
     } else {
       form.set("id", content.item.id);
     }
-    form.set("status", status);
-    if (status !== "watchlist") form.set("rating", rating.trim());
-    form.set("take", take);
+    form.set("status", forStatus);
+    // A Watchlist entry has no rating or take (Q5, P8); the hidden take stays in the form for a switch back.
+    if (forStatus !== "watchlist") {
+      form.set("rating", rating.trim());
+      form.set("take", take);
+    }
     return form;
   }
 
-  /** The confirmed move to Watchlist, sent with the revision its counts belong to. */
+  /** The confirmed move to Watchlist, sent with the revision its counts belong to; always Watchlist, whatever the
+   * entry did meanwhile (closing verify V-1). */
   function sendConfirmed(progressRevision: number) {
-    const form = fields();
+    const form = fields("watchlist");
     form.set("progressRevision", String(progressRevision));
     return updateEntryAction(form);
   }
@@ -238,7 +259,7 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
                 placeholder="9.4"
                 value={rating}
                 readOnly={saving}
-                onChange={(event) => setRating(event.target.value)}
+                onChange={(event) => { edit("rating"); setRating(event.target.value); }}
                 aria-invalid={errors.rating ? true : undefined}
                 aria-describedby={errors.rating ? `${id}-rating-error` : `${id}-rating-hint`}
                 className="lib-rating-input"
@@ -249,28 +270,30 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
           </div>
         )}
 
-        <div className="lib-field">
-          <Label htmlFor={`${id}-take`} className="lib-label">Your take</Label>
-          <div className="lib-take-box">
-            <QuoteMark className="lib-take-quote" />
-            <Textarea
-              ref={takeRef}
-              id={`${id}-take`}
-              name="take"
-              placeholder="What stayed with you?"
-              value={take}
-              readOnly={saving}
-              onChange={(event) => setTake(event.target.value)}
-              aria-invalid={errors.take ? true : undefined}
-              aria-describedby={`${id}-take-count${errors.take ? ` ${id}-take-error` : ""}`}
-              className="lib-take-input"
-            />
+        {status !== "watchlist" && (
+          <div className="lib-field">
+            <Label htmlFor={`${id}-take`} className="lib-label">Your take</Label>
+            <div className="lib-take-box">
+              <QuoteMark className="lib-take-quote" />
+              <Textarea
+                ref={takeRef}
+                id={`${id}-take`}
+                name="take"
+                placeholder="What stayed with you?"
+                value={take}
+                readOnly={saving}
+                onChange={(event) => { edit("take"); setTake(event.target.value); }}
+                aria-invalid={errors.take ? true : undefined}
+                aria-describedby={`${id}-take-count${errors.take ? ` ${id}-take-error` : ""}`}
+                className="lib-take-input"
+              />
+            </div>
+            <span id={`${id}-take-count`} className="lib-counter" data-over={takeLength > TAKE_LIMIT || undefined}>
+              {takeLength}/{TAKE_LIMIT}
+            </span>
+            {errors.take && <p id={`${id}-take-error`} className="lib-field-error">{errors.take}</p>}
           </div>
-          <span id={`${id}-take-count`} className="lib-counter" data-over={takeLength > TAKE_LIMIT || undefined}>
-            {takeLength}/{TAKE_LIMIT}
-          </span>
-          {errors.take && <p id={`${id}-take-error`} className="lib-field-error">{errors.take}</p>}
-        </div>
+        )}
       </div>
 
       <div className="lib-footer">

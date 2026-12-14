@@ -119,11 +119,11 @@ test("specials open as a list without ticks (R11)", async () => {
   expect(screen.queryByRole("checkbox", { name: /S0E1/ })).toBeNull();
 });
 
-test("Watched with a new season shows the hint", async () => {
+test("Watched with a new season still shows the next episode", async () => {
   await renderShow(watchedNewSeason);
 
   expect(screen.getByRole("heading", { level: 2, name: "Watched up to S1E3" })).toBeTruthy();
-  expect(screen.getByText("New season")).toBeTruthy();
+  expect(screen.queryByText("New season")).toBeNull();
   expect(screen.getByRole("button", { name: "Next: S2E1 Second Draft" })).toBeTruthy();
 });
 
@@ -728,4 +728,25 @@ test("a season list older than the page doesn't undo the page's ticks (C6)", asy
   await user.click(seasonToggle("Season 1"));
   expect(await screen.findByRole("checkbox", { name: "S1E2 · Folded Corners" })).toBeTruthy();
   expect(box("S1E2 · Folded Corners").checked).toBe(true);
+});
+
+// Alvaro's preview (Dec 13): Watching then Watchlist pressed quickly sent two status saves at once, so the pills
+// flicked through three states. Like the library panel, the status buttons wait for the save in flight.
+test("the status buttons are locked while a status save is out, so a quick second press sends nothing", async () => {
+  const save = held<Awaited<ReturnType<typeof setShowStatusAction>>>();
+  setStatus.mockReturnValueOnce(save.promise);
+  const { user } = await renderShow(watching);
+  const status = screen.getByRole("group", { name: "Status" });
+  const button = (name: string) => within(status).getByRole("button", { name }) as HTMLButtonElement;
+
+  await user.click(button("Watched"));
+  expect(button("Watched").getAttribute("aria-pressed")).toBe("true");
+  expect(button("Watchlist").disabled).toBe(true);
+  await user.click(button("Watchlist"));
+  expect(setStatus).toHaveBeenCalledTimes(1);
+  expect(button("Watched").getAttribute("aria-pressed")).toBe("true");
+
+  await act(async () => save.settle({ ok: false, error: "caught-up" }));
+  expect(button("Watching").getAttribute("aria-pressed")).toBe("true");
+  expect(button("Watchlist").disabled).toBe(false);
 });

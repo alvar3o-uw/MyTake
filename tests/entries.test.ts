@@ -167,13 +167,27 @@ test("04 limits takes to 500 Unicode code points and stores blank takes as null"
   await signUp();
   const take = "x".repeat(499) + "🎬";
   const { addEntryAction, updateEntryAction } = await import("../app/actions/entries");
-  const result = await addEntryAction(form({ ...copper, take }));
+  const result = await addEntryAction(form({ ...copper, status: "watching", take }));
   expect(result).toMatchObject({ ok: true, entry: { take } });
   if (!result.ok) throw new Error("Take test setup failed");
   expect(await addEntryAction(form({ ...orchard, take: take + "🎬" })))
     .toEqual({ ok: false, error: "invalid-input" });
-  expect(await updateEntryAction(form({ id: result.entry.id, status: "watchlist", take: "  " })))
+  expect(await updateEntryAction(form({ id: result.entry.id, status: "watching", take: "  " })))
     .toMatchObject({ ok: true, entry: { take: null } });
+});
+
+test("L3 AC9 the library add and edit discard Watchlist takes and ratings", async () => {
+  await signUp();
+  const { addEntryAction, updateEntryAction } = await import("../app/actions/entries");
+  const watchlist = { status: "watchlist", rating: null, take: null };
+  expect.soft(await addEntryAction(form({ ...orchard, rating: "8", take: "Draft for later" })))
+    .toMatchObject({ ok: true, entry: watchlist });
+
+  const saved = await added({ ...copper, status: "watching", rating: "7.5", take: "Existing take" });
+  expect(saved).toMatchObject({ status: "watching", rating: 75, take: "Existing take" });
+  expect.soft(await updateEntryAction(form({ id: saved.id, status: "watchlist", rating: "8", take: "Edited take" })))
+    .toMatchObject({ ok: true, entry: watchlist });
+  expect(await dal.getEntry(saved.id)).toMatchObject(watchlist);
 });
 
 test("05 an invalid save leaves the old values intact", async () => {

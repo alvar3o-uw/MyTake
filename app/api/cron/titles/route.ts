@@ -1,20 +1,9 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import { sweepTitles } from "../../../../lib/dal";
 import { expireTmdbCache } from "../../../../lib/tmdb";
 
+import { authorized, noStore } from "../auth";
+
 export const maxDuration = 60;
-
-const noStore = { "Cache-Control": "no-store" };
-
-function digest(value: string) {
-  return createHash("sha256").update(value).digest();
-}
-
-function authorized(request: Request) {
-  const secret = process.env.CRON_SECRET;
-  const authorization = request.headers.get("authorization") ?? "";
-  return !!secret && timingSafeEqual(digest(authorization), digest(`Bearer ${secret}`));
-}
 
 export async function GET(request: Request) {
   if (!authorized(request)) return new Response("Unauthorized", { status: 401, headers: noStore });

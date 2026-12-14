@@ -76,6 +76,48 @@ const episodeLists = [{
 }];
 
 test.each([
+  {
+    // Relevant fields from https://docs.rs/crate/tmdb-api/0.2.0/source/assets/tv-details-complex.json
+    id: 2,
+    status: "Ended", in_production: false,
+    last_episode_to_air: { season_number: 1, episode_number: 6, air_date: "2002-12-14" },
+    next_episode_to_air: null,
+    last: { seasonNumber: 1, episodeNumber: 6, airDate: "2002-12-14" }, next: null,
+  },
+  {
+    // The Bear capture, figure 87, with the DTO's numeric wrappers removed to match TMDB's wire format.
+    // https://burjcdigital.urjc.es/server/api/core/bitstreams/4c248be2-1532-4964-bd12-ef52cf6344e4/content#page=104
+    id: 136315,
+    status: "Returning Series", in_production: true,
+    last_episode_to_air: { season_number: 3, episode_number: 10, air_date: "2024-06-26" },
+    next_episode_to_air: { season_number: 4, episode_number: 1, air_date: "2025-06-25" },
+    last: { seasonNumber: 3, episodeNumber: 10, airDate: "2024-06-26" },
+    next: { seasonNumber: 4, episodeNumber: 1, airDate: "2025-06-25" },
+  },
+])("L1 TMDB refresh parses captured airing fields for TV $id", async ({ last, next, ...airing }) => {
+  fetchStub.mockResolvedValueOnce(Response.json({ ...tvDetail, ...airing }));
+
+  await expect(catalog.fetchTitleForRefresh("tv", airing.id, new AbortController().signal)).resolves.toMatchObject({
+    summary: { lastEpisodeToAir: last, nextEpisodeToAir: next, airingStatus: airing.status, inProduction: airing.in_production },
+  });
+  expect(fetchStub).toHaveBeenCalledTimes(1);
+  expect(new URL(String(fetchStub.mock.calls[0][0])).pathname).toBe(`/3/tv/${airing.id}`);
+});
+
+test("L1 TMDB airing metadata excludes specials and accepts a regular episode without a date", async () => {
+  fetchStub.mockResolvedValueOnce(Response.json({
+    ...tvDetail,
+    last_episode_to_air: { season_number: 0, episode_number: 1, air_date: "2026-12-01" },
+    next_episode_to_air: { season_number: 1, episode_number: 2, air_date: null },
+  }));
+
+  await expect(catalog.checkTitle("tv", tv.id)).resolves.toMatchObject({
+    lastEpisodeToAir: null, nextEpisodeToAir: { seasonNumber: 1, episodeNumber: 2, airDate: null },
+    airingStatus: null, inProduction: null,
+  });
+});
+
+test.each([
   ["getShowCatalog", { lists: episodeLists }],
   ["getShowEpisodeLists", episodeLists],
 ] as const)("%s uses the summary season ID for an id-less appended season", async (read, expected) => {
@@ -85,6 +127,43 @@ test.each([
 
   await expect(catalog[read](tv.id)).resolves.toMatchObject(expected);
 });
+
+test.each(["season endpoint", "appended catalogue"] as const)(
+  "L3 AC8 %s carries stills and overviews for every episode", async (source) => {
+    // Give this fixture its own TMDB request queue, which is keyed by the clock object.
+    vi.stubGlobal("performance", { now: performance.now.bind(performance) });
+    const [pilot] = appendedSeason.episodes;
+    const season = {
+      ...appendedSeason, id: seasonSummary.id,
+      episodes: [
+        { ...pilot, still_path: null, overview: "" },
+        { ...pilot, id: 312, episode_number: 2, air_date: null,
+          still_path: "/attic.jpg", overview: "They discover what is in the attic." },
+        { ...pilot, id: 313, episode_number: 3, still_path: null, overview: null },
+        { ...pilot, id: 314, episode_number: 4 },
+      ],
+    };
+    const summary = { id: season.id, seasonNumber: 1, episodeCount: season.episodes.length };
+    if (source === "season endpoint") {
+      fetchStub.mockResolvedValueOnce(Response.json(season));
+    } else {
+      fetchStub
+        .mockResolvedValueOnce(Response.json({
+          id: tv.id, seasons: [{ ...seasonSummary, episode_count: summary.episodeCount }],
+        }))
+        .mockResolvedValueOnce(Response.json({ id: tv.id, "season/1": season }));
+    }
+
+    const lists = source === "season endpoint" ? [await catalog.getSeasonEpisodes(tv.id, summary)]
+      : await catalog.getShowEpisodeLists(tv.id);
+    expect(lists).toMatchObject([{ episodes: [
+      { id: 311, stillUrl: null, overview: null },
+      { id: 312, stillUrl: "https://image.tmdb.org/t/p/w300/attic.jpg", overview: "They discover what is in the attic." },
+      { id: 313, stillUrl: null, overview: null },
+      { id: 314, stillUrl: null, overview: null },
+    ] }]);
+  },
+);
 
 test.each([
   ["missing", undefined],

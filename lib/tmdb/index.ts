@@ -1,10 +1,10 @@
 import "server-only";
 
 import { getCache } from "@vercel/functions";
-import { cacheLife, cacheTag, revalidateTag } from "next/cache";
-import { requestTmdb, TmdbError } from "./request";
+import { cacheLife, cacheTag, revalidateTag } from "next/cache.js";
+import { requestTmdb, TmdbError } from "./request.ts";
 
-export { TmdbError } from "./request";
+export { TmdbError } from "./request.ts";
 export type MediaType = "movie" | "tv";
 export type CatalogTitle = {
   mediaType: MediaType;
@@ -18,6 +18,7 @@ export type CatalogTitle = {
 };
 
 const imageBase = "https://image.tmdb.org/t/p";
+const imagePath = /^\/[\w.-]+\.(?:jpe?g|png|webp)$/i;
 const tmdbCacheTag = "mytake-tmdb";
 const catalogCacheLife = { revalidate: 86400, expire: 2592000 };
 
@@ -30,8 +31,12 @@ function requireTmdbAccess() {
   if (!process.env.TMDB_READ_ACCESS_TOKEN) throw new TmdbError("unavailable");
 }
 
+function imageUrl(path: string | null, size: "w300" | "w500" | "w1280") {
+  return path ? `${imageBase}/${size}${path}` : null;
+}
+
 export function posterUrl(path: string | null) {
-  return path ? `${imageBase}/w500${path}` : null;
+  return imageUrl(path, "w500");
 }
 
 const titleKeys = {
@@ -86,7 +91,7 @@ function titleFields(mediaType: MediaType, row: Record<string, unknown>) {
   if (!positiveId(id) || !original || (date && !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
     throw new TmdbError("unavailable");
   }
-  if ([poster, backdrop].some(path => path && !/^\/[\w.-]+\.(?:jpe?g|png|webp)$/i.test(path))) {
+  if ([poster, backdrop].some(path => path && !imagePath.test(path))) {
     throw new TmdbError("unavailable");
   }
 
@@ -97,7 +102,7 @@ function titleFields(mediaType: MediaType, row: Record<string, unknown>) {
     language,
     year: date ? Number(date.slice(0, 4)) : null,
     posterPath: poster || null,
-    stillUrl: backdrop ? `${imageBase}/w1280${backdrop}` : null,
+    stillUrl: imageUrl(backdrop, "w1280"),
   };
 }
 
@@ -149,6 +154,28 @@ function summarizeSeasons(seasons: unknown[]) {
   return { lastAiredSeason, seasonCount };
 }
 
+function regularEpisodeToAir(value: unknown) {
+  if (!isObject(value)) return null;
+  const { season_number, episode_number, air_date } = value;
+  if (!positiveId(season_number) || !positiveId(episode_number)
+    || season_number > 2_147_483_647 || episode_number > 2_147_483_647) return null;
+
+  const airDate = typeof air_date === "string" && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(air_date) ? air_date : null;
+  const date = airDate && new Date(airDate);
+  const validDate = date && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === airDate;
+  return { seasonNumber: season_number, episodeNumber: episode_number, airDate: validDate ? airDate : null };
+}
+
+function summarizeAiring(row: Record<string, unknown>) {
+  const { last_episode_to_air, next_episode_to_air, status, in_production } = row;
+  return {
+    lastEpisodeToAir: regularEpisodeToAir(last_episode_to_air),
+    nextEpisodeToAir: regularEpisodeToAir(next_episode_to_air),
+    airingStatus: typeof status === "string" && !status.includes("\0") ? status.trim() || null : null,
+    inProduction: typeof in_production === "boolean" ? in_production : null,
+  };
+}
+
 async function fetchTitle(
   mediaType: MediaType, id: number, priority: "library" | "interactive",
   signal?: AbortSignal,
@@ -167,7 +194,10 @@ async function fetchTitle(
   const countries = list(row.origin_country).map(string);
   const { name, isRomaji } = displayName(fields, row);
   const seasonRows = mediaType === "tv" && Array.isArray(row.seasons) ? row.seasons : undefined;
-  const summary = seasonRows ? summarizeSeasons(seasonRows) : {};
+  const summary = {
+    ...(seasonRows ? summarizeSeasons(seasonRows) : {}),
+    ...(mediaType === "tv" ? summarizeAiring(row) : {}),
+  };
   return {
     title: catalogTitle(fields, genreIds.includes(16), countries, name, isRomaji),
     posterPath: fields.posterPath, summary, seasonRows, fetchedAt,
@@ -272,12 +302,15 @@ function compactSeason(value: unknown, tmdbId: number, summary: SeasonMembership
     if (episode.season_number !== seasonNumber || (episode.show_id !== undefined && episode.show_id !== tmdbId)) {
       throw new TmdbError("unavailable");
     }
+    const { still_path, overview } = episode;
     return {
       id: tmdbInteger(episode.id),
       seasonNumber,
       episodeNumber: tmdbInteger(episode.episode_number),
       name: string(episode.name),
       airDate: airDate(episode.air_date),
+      stillUrl: typeof still_path === "string" && imagePath.test(still_path) ? imageUrl(still_path, "w300") : null,
+      overview: typeof overview === "string" && overview ? overview : null,
     };
   });
   if (episodes.length < episodeCount || new Set(episodes.map(({ id }) => id)).size !== episodes.length
@@ -332,14 +365,18 @@ async function fetchSeasonBatch(tmdbId: number, seasons: ShowSeason[], signal: A
   });
 }
 
-async function fetchShowCatalog(tmdbId: number, throughSeason: number, partial = false, summary?: ShowSeasonSummary) {
+async function fetchShowCatalog(
+  tmdbId: number, includesSeason: (season: ShowSeason) => boolean, partial = false, summary?: ShowSeasonSummary,
+  outerSignal?: AbortSignal,
+) {
   const deadline = performance.now() + EPISODE_LIST_BUDGET_MS;
   const controller = new AbortController();
-  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(EPISODE_LIST_BUDGET_MS)]);
+  const signals = [controller.signal, AbortSignal.timeout(EPISODE_LIST_BUDGET_MS)];
+  if (outerSignal) signals.push(outerSignal);
+  const signal = AbortSignal.any(signals);
   try {
     const { seasons, fetchedAt } = summary ?? await getShowSeasons(tmdbId, signal);
-    const requested = seasons.filter(({ seasonNumber }) => seasonNumber >= (partial ? 0 : 1)
-      && seasonNumber <= throughSeason);
+    const requested = seasons.filter(includesSeason);
     const batches = [];
     for (let start = 0; start < requested.length; start += TMDB_APPEND_LIMIT) {
       batches.push(fetchSeasonBatch(tmdbId, requested.slice(start, start + TMDB_APPEND_LIMIT), signal, partial)
@@ -356,31 +393,67 @@ async function fetchShowCatalog(tmdbId: number, throughSeason: number, partial =
   }
 }
 
-export async function getShowEpisodeLists(tmdbId: number, throughSeason = Infinity, summary?: ShowSeasonSummary) {
-  return (await fetchShowCatalog(tmdbId, throughSeason, false, summary)).lists;
+export function getShowEpisodeRange(tmdbId: number, throughSeason: number, summary?: ShowSeasonSummary) {
+  return fetchShowCatalog(tmdbId, ({ seasonNumber }) => seasonNumber >= 1 && seasonNumber <= throughSeason, false, summary);
 }
 
-async function cachedShowCatalog(tmdbId: number) {
+export async function getShowEpisodeLists(tmdbId: number, {
+  fromSeason = 1, throughSeason = Infinity, summary, cached = false,
+}: { fromSeason?: number; throughSeason?: number; summary?: ShowSeasonSummary; cached?: boolean } = {}) {
+  const includesSeason = ({ seasonNumber }: { seasonNumber: number }) =>
+    seasonNumber >= fromSeason && seasonNumber <= throughSeason;
+  if (cached) {
+    const { seasons, lists } = await getShowCatalog(tmdbId, false);
+    const requested = lists.filter(includesSeason);
+    if (requested.length !== seasons.filter(includesSeason).length) throw new TmdbError("unavailable");
+    return requested;
+  }
+  return (await fetchShowCatalog(tmdbId, includesSeason, false, summary)).lists;
+}
+
+async function cachedShowCatalog({ tmdbId }: { tmdbId: number; titleVersion?: string }) {
   "use cache: remote";
   cacheTag(tmdbCacheTag);
-  const result = await fetchShowCatalog(tmdbId, Infinity, true);
+  const result = await fetchShowCatalog(tmdbId, () => true, true);
   cacheLife(result.lists.length === result.seasons.length
     ? catalogCacheLife
     : { revalidate: 15, expire: 60 });
   return result;
 }
 
-export async function getShowCatalog(tmdbId: number, rememberSummary = true) {
+type CachedSeasonEpisodes = Omit<SeasonEpisodes, "episodes"> & {
+  episodes: (Omit<SeasonEpisodes["episodes"][number], "stillUrl" | "overview">
+    & Partial<Pick<SeasonEpisodes["episodes"][number], "stillUrl" | "overview">>)[];
+};
+
+export function normalizeSeasonEpisodeMedia(lists: CachedSeasonEpisodes[]): SeasonEpisodes[] {
+  return lists.map((list) => ({
+    ...list,
+    episodes: list.episodes.map((episode) => ({
+      ...episode,
+      stillUrl: episode.stillUrl ?? null,
+      overview: episode.overview ?? null,
+    })),
+  }));
+}
+
+export async function getShowCatalog(tmdbId: number, rememberSummary = true, titleVersion?: string) {
   requireTmdbAccess();
-  const catalog = await cachedShowCatalog(tmdbId).catch(restoreTmdbError);
+  const catalog = await cachedShowCatalog({ tmdbId, titleVersion }).catch(restoreTmdbError);
   if (rememberSummary) await rememberShowSeasons(tmdbId, catalog.seasons, catalog.fetchedAt);
-  return catalog;
+  return { ...catalog, lists: normalizeSeasonEpisodeMedia(catalog.lists) };
 }
 
 export async function refreshShowEpisodeLists(
   tmdbId: number, seasonRows: unknown[], priority: number[], signal: AbortSignal,
+  fullSnapshotAt?: Date,
 ) {
-  const regular = showSeasons(seasonRows).filter(({ seasonNumber }) => seasonNumber >= 1);
+  const seasons = showSeasons(seasonRows);
+  const regular = seasons.filter(({ seasonNumber }) => seasonNumber >= 1);
+  if (fullSnapshotAt) {
+    const { lists } = await fetchShowCatalog(tmdbId, () => true, false, { seasons: regular, fetchedAt: fullSnapshotAt }, signal);
+    return { lists, complete: true };
+  }
   const byNumber = new Map(regular.map((season) => [season.seasonNumber, season]));
   const selected = [...new Set([...priority, ...byNumber.keys()])]
     .flatMap((number) => byNumber.get(number) ?? []).slice(0, TMDB_APPEND_LIMIT);

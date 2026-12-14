@@ -172,8 +172,9 @@ test("picking a new title opens the add form; picking a logged one opens its ent
   await user.click(await screen.findByRole("option", { name: /Shizuka Minato/ }));
   const edit = await screen.findByRole("dialog", { name: "Shizuka Minato" });
   expect(within(edit).getByRole("button", { name: "Save changes" })).toBeTruthy();
-  expect((within(edit).getByRole("textbox", { name: "Your take" }) as HTMLTextAreaElement).value)
-    .toBe(quietHarbor.take);
+  // The entry's own fields: Watchlist, so no rating or take box (F5b P8).
+  expect(within(edit).getByRole("button", { name: "Watchlist" }).getAttribute("aria-pressed")).toBe("true");
+  expect(within(edit).queryByRole("textbox", { name: "Your take" })).toBeNull();
 });
 
 test("results from an older text stay in view but can't be picked until the new text's reply lands", async () => {

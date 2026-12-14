@@ -255,7 +255,8 @@ export function LibraryScreen({ library, search }: {
     // clears the hint, and progress shows on Watching only).
     const before = content.kind === "edit" && content.item.status === status ? content.item : null;
     const item: LibraryItem = {
-      id, mediaType, tmdbId, status, rating, take, title, progress: before?.progress ?? null, newSeason: !!before?.newSeason,
+      id, mediaType, tmdbId, status, rating, take, title, progress: before?.progress ?? null,
+      progressLabel: before?.progressLabel ?? null,
     };
     setAdded((items) => [...items.filter((other) => other.id !== id), item]);
     if (content.kind === "add") {

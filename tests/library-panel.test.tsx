@@ -1,8 +1,12 @@
 // The entry panel: add and edit (Q40, Q41), saves (busy, rollback), errors, and delete's in-place confirm (Q42).
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { addEntryAction, deleteEntryAction, updateEntryAction } from "@/app/actions/entries";
-import { addField, copperKite, kiteResult, paperMaze, renderLibrary, reply, stubSearch } from "./library-fixtures";
+import { LibraryScreen } from "@/app/library/library-screen";
+import {
+  addField, copperKite, kiteResult, libraryView, paperMaze, renderLibrary, reply, stubSearch,
+} from "./library-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
   addEntryAction: vi.fn(), updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
@@ -61,6 +65,22 @@ test("Watchlist hides and clears the rating", async () => {
   expect(within(dialog).queryByRole("textbox", { name: "Rating" })).toBeNull();
   await user.click(within(dialog).getByRole("button", { name: "Watching" }));
   expect(field(dialog, "Rating").value).toBe("");
+});
+
+test("AC15 Watchlist hides the take box, keeps the text for a switch back, and saves without it", async () => {
+  update.mockResolvedValue({ ok: true, entry: { ...copperKite, ...saved, status: "watchlist", rating: null, take: null } });
+  const { user, dialog } = await openEdit();
+
+  await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
+  expect(within(dialog).queryByRole("textbox", { name: "Your take" })).toBeNull();
+  expect(within(dialog).queryByText(/\/500$/)).toBeNull();
+  await user.click(within(dialog).getByRole("button", { name: "Watched" }));
+  expect(field(dialog, "Your take").value).toBe(copperKite.take);
+
+  await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: copperKite.id, status: "watchlist" });
 });
 
 test("the submit stays enabled until the save starts, then shows busy with its label kept", async () => {
@@ -347,4 +367,128 @@ test("the selected status is the status group's Tab stop", async () => {
   expect(inPanel(dialog, "Watched").tabIndex).toBe(0);
   expect(inPanel(dialog, "Watchlist").tabIndex).toBe(-1);
   expect(inPanel(dialog, "Watching").tabIndex).toBe(-1);
+});
+
+// Dogfood ISSUE-001 (Dec 13): ticks on the show page move a started show's status, and Back returns to the library
+// with the panel still open. The panel follows the entry's new status, so Save with no change writes nothing stale.
+test.each([
+  { from: "watched", to: "watching" }, // an episode unticked on the show page
+  { from: "watching", to: "watched" }, // the show finished on the show page
+] as const)("an open panel follows the entry's status when it changes elsewhere ($from to $to)", async ({ from, to }) => {
+  const label = { watched: "Watched", watching: "Watching" };
+  const show = { ...paperMaze, status: from };
+  update.mockResolvedValue({ ok: true, entry: { ...show, ...saved, status: to } });
+  const user = userEvent.setup();
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(<LibraryScreen library={libraryView([copperKite, show])} />);
+  });
+  await user.click(card("Paper Maze"));
+  const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
+  expect(inPanel(dialog, label[from]).getAttribute("aria-pressed")).toBe("true");
+
+  await act(async () => {
+    view.rerender(<LibraryScreen library={libraryView([copperKite, { ...show, status: to }])} />);
+  });
+  expect(inPanel(dialog, label[to]).getAttribute("aria-pressed")).toBe("true");
+  expect(inPanel(dialog, label[from]).getAttribute("aria-pressed")).toBe("false");
+
+  await user.click(inPanel(dialog, "Save changes"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(Object.fromEntries(update.mock.calls[0][0])).toMatchObject({ id: paperMaze.id, status: to });
+});
+
+// The Dec 13 verify's edge case: a status picked here but not saved wins over a change from elsewhere, so an open
+// Watchlist confirm still moves the entry to Watchlist (it sent the refreshed status with a cleared rating).
+test("an unsaved status pick, and an open Watchlist confirm, survive a status change from elsewhere", async () => {
+  const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, progressRevision: 3 });
+  update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watchlist", rating: null, take: null } });
+  const user = userEvent.setup();
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(<LibraryScreen library={libraryView([copperKite, show])} />);
+  });
+  await user.click(card("Paper Maze"));
+  const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
+
+  await user.click(inPanel(dialog, "Watchlist"));
+  await user.click(inPanel(dialog, "Save changes"));
+  const confirm = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
+  await act(async () => {
+    view.rerender(<LibraryScreen library={libraryView([copperKite, { ...show, status: "watching" }])} />);
+  });
+  // The confirm hides the panel from the accessibility tree while it's open.
+  expect(within(dialog).getByRole("button", { name: "Watchlist", hidden: true }).getAttribute("aria-pressed")).toBe("true");
+
+  await act(() => new Promise((resolve) => setTimeout(resolve, 450))); // the confirm arms after 400 ms
+  await user.click(within(confirm).getByRole("button", { name: "Move to Watchlist" }));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+  expect(Object.fromEntries(update.mock.calls[1][0])).toEqual({ id: paperMaze.id, status: "watchlist", progressRevision: "3" });
+});
+
+// The Dec 13 closing verify (V-1) and fresh review (M5): the panel follows every field it hasn't been edited in, keeps
+// what was typed or picked, and the Watchlist confirm always sends Watchlist.
+async function openShow(show: typeof paperMaze) {
+  const user = userEvent.setup();
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(<LibraryScreen library={libraryView([copperKite, show])} />);
+  });
+  await user.click(card("Paper Maze"));
+  const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
+  const refresh = (next: Partial<typeof paperMaze>) => act(async () => {
+    view.rerender(<LibraryScreen library={libraryView([copperKite, { ...show, ...next }])} />);
+  });
+  return { user, dialog, refresh };
+}
+
+test("an open Watchlist confirm sends Watchlist after two status changes from elsewhere", async () => {
+  const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, progressRevision: 3 });
+  update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watchlist", rating: null, take: null } });
+  const { user, dialog, refresh } = await openShow(show);
+
+  await user.click(inPanel(dialog, "Watchlist"));
+  await user.click(inPanel(dialog, "Save changes"));
+  const confirm = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
+  await refresh({ status: "watchlist", rating: null, take: null });
+  await refresh({ status: "watching", rating: null, take: null });
+
+  await act(() => new Promise((resolve) => setTimeout(resolve, 450))); // the confirm arms after 400 ms
+  await user.click(within(confirm).getByRole("button", { name: "Move to Watchlist" }));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+  expect(Object.fromEntries(update.mock.calls[1][0])).toEqual({ id: paperMaze.id, status: "watchlist", progressRevision: "3" });
+});
+
+test("a rating and take cleared elsewhere stay cleared in an open panel", async () => {
+  const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
+  update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching", rating: null, take: null } });
+  const { user, dialog, refresh } = await openShow(show);
+
+  await refresh({ status: "watchlist", rating: null, take: null }); // moved to Watchlist on the show page
+  await user.click(inPanel(dialog, "Watching"));
+  expect(field(dialog, "Rating").value).toBe("");
+  expect(field(dialog, "Your take").value).toBe("");
+  await user.click(inPanel(dialog, "Save changes"));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+  expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: paperMaze.id, status: "watching", rating: "", take: "" });
+});
+
+test("an unsaved status pick and a typed rating survive status changes from elsewhere that pass through them", async () => {
+  const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
+  update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching", rating: 70 } });
+  const { user, dialog, refresh } = await openShow(show);
+
+  await user.click(inPanel(dialog, "Watching"));
+  await user.clear(field(dialog, "Rating"));
+  await user.type(field(dialog, "Rating"), "7");
+  await refresh({ status: "watching" });
+  await refresh({ status: "watched" });
+  expect(inPanel(dialog, "Watching").getAttribute("aria-pressed")).toBe("true");
+  expect(field(dialog, "Rating").value).toBe("7");
+  expect(field(dialog, "Your take").value).toBe("Saved take");
+  await user.click(inPanel(dialog, "Save changes"));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+  expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: paperMaze.id, status: "watching", rating: "7", take: "Saved take" });
 });
