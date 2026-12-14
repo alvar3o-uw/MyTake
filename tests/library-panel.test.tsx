@@ -397,3 +397,32 @@ test.each([
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(Object.fromEntries(update.mock.calls[0][0])).toMatchObject({ id: paperMaze.id, status: to });
 });
+
+// The Dec 13 verify's edge case: a status picked here but not saved wins over a change from elsewhere, so an open
+// Watchlist confirm still moves the entry to Watchlist (it sent the refreshed status with a cleared rating).
+test("an unsaved status pick, and an open Watchlist confirm, survive a status change from elsewhere", async () => {
+  const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, progressRevision: 3 });
+  update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watchlist", rating: null, take: null } });
+  const user = userEvent.setup();
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(<LibraryScreen library={libraryView([copperKite, show])} />);
+  });
+  await user.click(card("Paper Maze"));
+  const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
+
+  await user.click(inPanel(dialog, "Watchlist"));
+  await user.click(inPanel(dialog, "Save changes"));
+  const confirm = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
+  await act(async () => {
+    view.rerender(<LibraryScreen library={libraryView([copperKite, { ...show, status: "watching" }])} />);
+  });
+  // The confirm hides the panel from the accessibility tree while it's open.
+  expect(within(dialog).getByRole("button", { name: "Watchlist", hidden: true }).getAttribute("aria-pressed")).toBe("true");
+
+  await act(() => new Promise((resolve) => setTimeout(resolve, 450))); // the confirm arms after 400 ms
+  await user.click(within(confirm).getByRole("button", { name: "Move to Watchlist" }));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+  expect(Object.fromEntries(update.mock.calls[1][0])).toEqual({ id: paperMaze.id, status: "watchlist", progressRevision: "3" });
+});
