@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 // A spinner waits 150–300 ms before showing, and once shown stays at least 300–500 ms (craft.md behaviour rules).
 export const SPINNER_DELAY_MS = 200;
@@ -31,15 +31,23 @@ export async function spinnerGone(since: number) {
   }
 }
 
-const WIDE = "(min-width: 768px)";
-
-function subscribeWide(onChange: () => void) {
-  const query = window.matchMedia(WIDE);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
+/** Whether a media query matches; false on the server and until hydration. */
+function useMediaQuery(query: string) {
+  const subscribe = useCallback((onChange: () => void) => {
+    const list = window.matchMedia(query);
+    list.addEventListener("change", onChange);
+    return () => list.removeEventListener("change", onChange);
+  }, [query]);
+  return useSyncExternalStore(subscribe, () => window.matchMedia(query).matches, () => false);
 }
 
 /** 768px and up: poster cards, the side panel, the long Add placeholder. */
 export function useWide() {
-  return useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => false);
+  return useMediaQuery("(min-width: 768px)");
+}
+
+/** A screen with no hover (touch), or under 768px whatever the pointer: the show page's row actions go in a "⋯" menu
+ *  instead of a hover column, so descriptions keep the row's width (dogfood ISSUE-002). */
+export function useRowMenu() {
+  return useMediaQuery("(hover: none), (max-width: 767px)");
 }

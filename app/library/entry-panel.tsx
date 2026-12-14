@@ -2,7 +2,9 @@
 
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, useState, useTransition, type FormEvent, type KeyboardEvent } from "react";
-import { addEntryAction, deleteEntryAction, updateEntryAction } from "@/app/actions/entries";
+import {
+  addEntryAction, deleteEntryAction, saveShowEditsAction, updateEntryAction,
+} from "@/app/actions/entries";
 import type { LibrarySearchParams } from "@/lib/library-query";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerClose, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
@@ -21,7 +23,7 @@ import {
 import { useDelayedFlag, useWide } from "./hooks";
 import { ShowHandle } from "./show-handle";
 import type { LibraryItem } from "./types";
-import { WatchlistConfirm, type ConfirmAsk } from "./watchlist-confirm";
+import { WatchedConfirm, WatchlistConfirm, type ConfirmAsk, type WatchedAsk } from "./status-confirm";
 
 export type PanelContent = { kind: "add"; title: CatalogTitle } | { kind: "edit"; item: LibraryItem };
 /** Where an added title landed: its page in the current view, or (`hidden`) in every title under the same sort. */
@@ -44,6 +46,7 @@ const messages = {
   "title-not-found": "TMDB no longer has this title.",
   "entry-not-found": "This entry was deleted. Close the panel to refresh.",
   "caught-up": CAUGHT_UP_ERROR,
+  "on-watchlist": "This show is on your Watchlist now. Close the panel to refresh.",
 } as const;
 
 const TABBABLE = "button, input, textarea, select, a[href], [tabindex]";
@@ -69,22 +72,34 @@ export function contentKey(content: PanelContent) {
 /** One panel for adding and editing an entry (Q52): a drawer from the right, or a bottom sheet on phones.
  *  `instant`: opened from the keyboard (or the URL), so it appears without motion. `returnFocus`: where focus goes
  *  on close (the card that opened it, or the Add field). */
-export function EntryPanel({ open, content, instant, returnFocus, onClose, onSaved, onDeleted, search }: {
+export function EntryPanel({
+  open, away, content, instant, returnFocus, onClose, onClosed, onSaved, onDeleted, search,
+}: {
   open: boolean;
+  /** The route was left (hidden by Next's <Activity>) and the panel hasn't opened since: it isn't drawn (AC12). */
+  away: boolean;
   content: PanelContent | null;
   instant: boolean;
   returnFocus: () => HTMLElement | null;
   onClose: () => void;
+  /** The panel has finished closing (its exit over, unmounted). */
+  onClosed: () => void;
   onSaved: (entry: Entry, content: PanelContent, placement: Placement | null) => void;
   onDeleted: (id: string) => void;
   search?: LibrarySearchParams;
 }) {
   const wide = useWide();
   return (
-    <Drawer open={open} onOpenChange={(next) => { if (!next) onClose(); }} swipeDirection={wide ? "right" : "down"}>
+    <Drawer
+      open={open}
+      onOpenChange={(next) => { if (!next) onClose(); }}
+      onOpenChangeComplete={(next) => { if (!next) onClosed(); }}
+      swipeDirection={wide ? "right" : "down"}
+    >
       <DrawerContent
         className="data-[swipe-axis=x]:max-w-[calc(100vw-2rem)]"
-        data-instant={instant || undefined}
+        data-instant={instant || away || undefined}
+        data-away={away || undefined}
         onKeyDown={wrapTab}
         finalFocus={() => returnFocus() ?? true}
       >
@@ -93,6 +108,7 @@ export function EntryPanel({ open, content, instant, returnFocus, onClose, onSav
             key={contentKey(content)}
             content={content}
             instant={instant}
+            onClose={onClose}
             onSaved={onSaved}
             onDeleted={onDeleted}
             search={search}
@@ -103,9 +119,10 @@ export function EntryPanel({ open, content, instant, returnFocus, onClose, onSav
   );
 }
 
-function EntryForm({ content, instant, onSaved, onDeleted, search }: {
+function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
   content: PanelContent;
   instant: boolean;
+  onClose: () => void;
   onSaved: (entry: Entry, content: PanelContent, placement: Placement | null) => void;
   onDeleted: (id: string) => void;
   search?: LibrarySearchParams;
@@ -119,14 +136,15 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
   const [errors, setErrors] = useState<{ rating?: string; take?: string; form?: string }>({});
   const [saving, startSave] = useTransition();
   const [ask, setAsk] = useState<ConfirmAsk | null>(null); // the Watchlist confirm's counts (AC7)
+  const [watchedAsk, setWatchedAsk] = useState<WatchedAsk | null>(null);
   const showSpinner = useDelayedFlag(saving);
   const ratingRef = useRef<HTMLInputElement>(null);
   const takeRef = useRef<HTMLTextAreaElement>(null);
   const takeLength = Array.from(take).length;
 
   // The show page can change this entry while the panel stays open (Back comes back to it): follow the entry in every
-  // field not edited here, so a Save with no change writes nothing stale (dogfood ISSUE-001, review M5); what was
-  // picked or typed here stays until it's saved.
+  // field not edited here (dogfood ISSUE-001, review M5); what was picked or typed here stays until it's saved, and
+  // a show's save sends only that (`saveEdit`, F5b review M1).
   const [touched, setTouched] = useState({ status: false, rating: false, take: false });
   const [last, setLast] = useState(editing);
   if (editing && last && editing !== last) {
@@ -139,13 +157,12 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
   }
   const edit = (name: keyof typeof touched) => setTouched((current) => ({ ...current, [name]: true }));
 
+  // A Watchlist entry has no rating or take (Q5, P8): Watchlist hides both and a save sends neither, while what was
+  // typed or saved stays for a switch back until the panel is saved (AC11h).
   function pickStatus(next: Status) {
     edit("status");
     setStatus(next);
-    if (next === "watchlist") {
-      setRating(""); // a Watchlist entry has no rating (Q5)
-      setErrors((current) => ({ ...current, rating: undefined }));
-    }
+    if (next === "watchlist") setErrors((current) => ({ ...current, rating: undefined, take: undefined }));
   }
 
   function submit(event: FormEvent) {
@@ -158,14 +175,22 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
     if (problems.rating) return ratingRef.current?.focus();
     if (problems.take) return takeRef.current?.focus();
 
-    const form = fields();
+    if (editing?.mediaType === "tv" && editing.status !== "watched" && touched.status && status === "watched") {
+      setWatchedAsk({ remaining: null }); // the library has no aired episode count
+      return;
+    }
+    save();
+  }
+
+  function save() {
     startSave(async () => {
-      let result: SaveResult;
+      let result: SaveResult | null;
       try {
-        result = await (content.kind === "add" ? addEntryAction(form, search) : updateEntryAction(form));
+        result = await (content.kind === "add" ? addEntryAction(fields(), search) : saveEdit(content.item));
       } catch {
         result = { ok: false, error: "save-failed" };
       }
+      if (!result) return onClose(); // nothing touched: nothing to write
       // A save closes the panel at once, with its cards changed in the same commit (the URL's entry, which closes it,
       // updates outside any transition, and the refreshed page, held in the router's transition, comes after). A
       // failure joins the transition (updates after an await join it only when wrapped), so the error and the button
@@ -179,6 +204,20 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
     });
   }
 
+  /** A show's panel can outlive changes made on its show page, so apply its touched fields together. */
+  async function saveEdit(item: LibraryItem): Promise<SaveResult | null> {
+    if (item.mediaType !== "tv") return updateEntryAction(fields());
+    if (status === "watchlist") return touched.status ? updateEntryAction(fields()) : null;
+    if (!touched.status && !touched.rating && !touched.take) return null;
+
+    const form = new FormData();
+    form.set("id", item.id);
+    if (touched.status) form.set("status", status);
+    if (touched.rating) form.set("rating", rating.trim());
+    if (touched.take) form.set("take", take);
+    return saveShowEditsAction(form);
+  }
+
   function fields(forStatus: Status = status) {
     const form = new FormData();
     if (content.kind === "add") {
@@ -188,7 +227,7 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
       form.set("id", content.item.id);
     }
     form.set("status", forStatus);
-    // A Watchlist entry has no rating or take (Q5, P8); the hidden take stays in the form for a switch back.
+    // A Watchlist entry has no rating or take (Q5, P8); the hidden ones stay in the form for a switch back.
     if (forStatus !== "watchlist") {
       form.set("rating", rating.trim());
       form.set("take", take);
@@ -272,7 +311,7 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
 
         {status !== "watchlist" && (
           <div className="lib-field">
-            <Label htmlFor={`${id}-take`} className="lib-label">Your take</Label>
+            <Label htmlFor={`${id}-take`} className="lib-label">Your Take</Label>
             <div className="lib-take-box">
               <QuoteMark className="lib-take-quote" />
               <Textarea
@@ -300,12 +339,13 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
         {errors.form && <p role="alert" className="lib-alert">{errors.form}</p>}
         <Button type="submit" disabled={saving} aria-busy={saving || undefined}>
           {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
-          {editing ? "Save changes" : "Add to library"}
+          {editing ? "Save Changes" : "Add to Library"}
         </Button>
         {editing && <DeleteControl id={editing.id} locked={saving} onDeleted={onDeleted} />}
       </div>
 
       {editing?.mediaType === "tv" && <ShowHandle id={editing.id} bounce={!instant} />}
+      <WatchedConfirm ask={watchedAsk} onConfirm={save} onClose={() => setWatchedAsk(null)} />
       {editing && (
         <WatchlistConfirm
           ask={ask}
@@ -388,7 +428,7 @@ function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean;
       <Button ref={cancelRef} type="button" variant="outline" onClick={cancel} disabled={deleting}>Cancel</Button>
       <Button type="button" variant="destructive" onClick={confirm} disabled={deleting} aria-busy={deleting || undefined}>
         {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
-        Yes, delete
+        Yes, Delete
       </Button>
     </div>
   );

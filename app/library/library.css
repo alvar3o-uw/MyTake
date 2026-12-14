@@ -732,6 +732,60 @@ a.lib-entry:active:not(:focus-visible) {
   font-variant-numeric: tabular-nums;
 }
 
+/* A show's P4 label under the meta and progress (F5b AC11i, the show page's look): Caught Up wears the calm "All
+   Watched" look (surface-2, text-2, the orange check dot); New Episode and New Season the orange tint. A label that
+   comes or goes with a state change fades (200ms); on load it's simply there. */
+.lib-card-label {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin-top: var(--mt-space-2);
+  padding: 0 10px;
+  border-radius: var(--mt-radius-pill);
+  font: 800 var(--mt-size-chip) / 1 var(--mt-body);
+  white-space: nowrap;
+  transition: opacity var(--mt-hover) var(--mt-ease);
+}
+
+.lib-card-label[data-leaving] {
+  opacity: 0;
+}
+
+@starting-style {
+  .lib-card-label[data-enter] {
+    opacity: 0;
+  }
+}
+
+.lib-card-label-new {
+  background: var(--mt-accent-soft);
+  color: var(--mt-accent);
+}
+
+.lib-card-label-calm {
+  padding-left: var(--mt-space-1);
+  background: var(--mt-surface-2);
+  color: var(--mt-text-2);
+  font-weight: 700;
+}
+
+.lib-card-label-dot {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--mt-radius-pill);
+  background: var(--mt-accent);
+  color: var(--mt-on-accent);
+}
+
+.lib-card-label-dot svg {
+  width: 11px;
+  height: 11px;
+}
+
 .lib-badges {
   margin-top: auto;
   padding-top: var(--mt-space-3);
@@ -945,10 +999,11 @@ a.lib-entry:active:not(:focus-visible) {
   }
 }
 
-/* ---------- The "Open show" handle (Motion 1): down the panel's right edge on shows ---------- */
-/* The panel's content moves left to make room; the close button sits centred over the handle. */
+/* ---------- The "Open Show" handle (Motion 1): down the panel's right edge on shows ---------- */
+/* The panel's content moves left to make room, 16px clear of the handle (F5b AC11a: the handle 45px, a quarter
+   thinner than F5's 60px, so the fields keep their width); the close button sits centred over the handle. */
 .lib-panel[data-handle] {
-  padding-right: calc(60px + var(--mt-space-3) + var(--mt-space-3));
+  padding-right: calc(45px + var(--mt-space-3) + var(--mt-space-3) + 16px);
 }
 
 .lib-panel[data-handle] .lib-panel-head {
@@ -956,7 +1011,7 @@ a.lib-entry:active:not(:focus-visible) {
 }
 
 .lib-panel[data-handle] .lib-close {
-  right: calc(var(--mt-space-3) + 8px);
+  right: calc(var(--mt-space-3) + 0.5px);
 }
 
 .lib-handle {
@@ -970,8 +1025,8 @@ a.lib-entry:active:not(:focus-visible) {
   align-items: center;
   justify-content: center;
   gap: var(--mt-space-3);
-  width: 60px;
-  border-radius: 30px;
+  width: 45px;
+  border-radius: 23px;
   background: var(--mt-accent-soft);
   box-shadow: inset 0 0 0 1.5px var(--mt-accent-line);
   color: var(--mt-accent);
@@ -1012,6 +1067,12 @@ a.lib-entry:active:not(:focus-visible) {
 [data-slot="drawer-popup"][data-instant],
 [data-slot="drawer-overlay"]:has(~ [data-slot="drawer-viewport"] [data-instant]) {
   transition: none;
+}
+
+/* A panel left behind when its route was hidden isn't drawn while it closes (AC12). */
+[data-slot="drawer-popup"][data-away],
+[data-slot="drawer-overlay"]:has(~ [data-slot="drawer-viewport"] [data-away]) {
+  display: none;
 }
 
 .lib-fields {
@@ -1232,7 +1293,33 @@ a.lib-entry:active:not(:focus-visible) {
   }
 }
 
+/* Filters and sort crossfade the list (F5b AC11g; `<ViewTransition>` in library-screen.tsx, its type only on a
+   filter or sort change). */
+::view-transition-group(.lib-crossfade),
+::view-transition-old(.lib-crossfade),
+::view-transition-new(.lib-crossfade) {
+  animation-duration: 150ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Only the list fades: the rest of the page (React's root layer) swaps without the browser's 250ms default fade. */
+:root:active-view-transition-type(library-list)::view-transition-group(root),
+:root:active-view-transition-type(library-list)::view-transition-old(root),
+:root:active-view-transition-type(library-list)::view-transition-new(root) {
+  animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(.lib-crossfade),
+  ::view-transition-old(.lib-crossfade),
+  ::view-transition-new(.lib-crossfade) {
+    animation: none;
+  }
+
+  .lib-card-label {
+    transition: none;
+  }
+
   a.lib-entry,
   a.lib-entry:hover,
   a.lib-entry:active:not(:focus-visible),

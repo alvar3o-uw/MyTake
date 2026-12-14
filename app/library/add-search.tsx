@@ -177,7 +177,7 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false, cleared = 0
             {message && (
               <div className="lib-status">
                 <Autocomplete.Status>{message}</Autocomplete.Status>
-                {reply?.down && <Button variant="outline" size="sm" onClick={retry}>Try again</Button>}
+                {reply?.down && <Button variant="outline" size="sm" onClick={retry}>Try Again</Button>}
               </div>
             )}
             {hasResults && <Autocomplete.List className="lib-results" aria-label="Matching titles" aria-busy={!fresh || undefined}>

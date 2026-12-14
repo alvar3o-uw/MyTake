@@ -3,7 +3,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
-import { addEntryAction, updateEntryAction } from "@/app/actions/entries";
+import { addEntryAction, saveShowEditsAction, updateEntryAction } from "@/app/actions/entries";
 import { LibraryScreen } from "@/app/library/library-screen";
 import type { LibraryItem, LibraryView } from "@/app/library/types";
 import type { LibrarySearchParams } from "@/lib/library-query";
@@ -12,6 +12,7 @@ import { addField, copperKite, kiteResult, paperMaze, reply, stubSearch } from "
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }));
 vi.mock("@/app/actions/entries", () => ({
   addEntryAction: vi.fn(), updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
+  saveShowEditsAction: vi.fn(),
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
@@ -20,7 +21,8 @@ const stamps = { userId: "u1", progressRevision: 0, createdAt: new Date(), updat
 
 beforeEach(() => {
   vi.unstubAllGlobals();
-  for (const mock of [vi.mocked(addEntryAction), vi.mocked(updateEntryAction), router.push, router.replace]) mock.mockReset();
+  const actions = [addEntryAction, updateEntryAction, saveShowEditsAction].map((action) => vi.mocked(action));
+  for (const mock of [...actions, router.push, router.replace]) mock.mockReset();
 });
 
 function view(items: LibraryItem[], { pageCount = 1, linkedEntry = null as LibraryItem | null } = {}) {
@@ -46,11 +48,12 @@ const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull
 const keysOf = (href: string | null) => Object.fromEntries(new URL(href ?? "", window.location.origin).searchParams);
 
 async function saveWatched(user: ReturnType<typeof userEvent.setup>) {
-  vi.mocked(updateEntryAction).mockResolvedValueOnce({ ok: true, entry: { ...paperMaze, ...stamps, status: "watched" } });
+  // A show's panel saves only what was touched (F5b review M1): here its status.
+  vi.mocked(saveShowEditsAction).mockResolvedValueOnce({ ok: true, entry: { ...paperMaze, ...stamps, status: "watched" } });
   await user.click(card("Paper Maze")!);
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
   await user.click(within(dialog).getByRole("button", { name: "Watched" }));
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
   await closed();
 }
 
@@ -64,7 +67,7 @@ test("M4 a saved copy retires on the first refreshed listing, so a later server 
 
   const newer = { ...paperMaze, take: "Newer server edit" }; // back in Watching, edited elsewhere
   await next(view([newer]));
-  expect(screen.getByText("1 title · Your rating")).toBeTruthy();
+  expect(screen.getByText("1 title · Your Rating")).toBeTruthy();
   expect(within(card("Paper Maze")!).getByText("Newer server edit")).toBeTruthy();
 });
 
@@ -77,7 +80,7 @@ test("M4 after the refreshed listing, a linked entry's server values win over th
   window.history.replaceState(null, "", `/library?status=watching&entry=${paperMaze.id}`);
   await next(view([], { linkedEntry: linked }), { status: "watching", entry: paperMaze.id });
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
-  expect((within(dialog).getByRole("textbox", { name: "Your take" }) as HTMLTextAreaElement).value).toBe("Newer server edit");
+  expect((within(dialog).getByRole("textbox", { name: "Your Take" }) as HTMLTextAreaElement).value).toBe("Newer server edit");
 });
 
 // ---- L2 ----
@@ -100,7 +103,7 @@ test("L2 the after-add notice goes when its own link is followed, even to the pa
   await user.type(addField(), "kite");
   await user.click(await screen.findByRole("option", { name: /Copper Kite/ }));
   const dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
-  await user.click(within(dialog).getByRole("button", { name: "Add to library" }));
+  await user.click(within(dialog).getByRole("button", { name: "Add to Library" }));
   await closed();
 
   await user.click(screen.getByRole("link", { name: "page 1" }));

@@ -140,7 +140,7 @@ export function ResetPasswordForm() {
     return (
       <div className="auth-form auth-done">
         <h2 ref={focusOnArrival} tabIndex={-1} className="auth-done-head">This link is broken or has expired</h2>
-        <Link className={cn(buttonVariants(), "auth-submit")} href="/forgot-password">Get a new link</Link>
+        <Link className={cn(buttonVariants(), "auth-submit")} href="/forgot-password">Get a New Link</Link>
       </div>
     );
   }
@@ -164,7 +164,7 @@ export function ResetPasswordForm() {
               className={cn(buttonVariants({ variant: "outline", size: "sm" }), "auth-done-action hover:text-foreground")}
               href="/sign-in"
             >
-              Sign in
+              Sign In
             </Link>
           </>
         )}
@@ -178,7 +178,7 @@ export function ResetPasswordForm() {
       <Field
         ref={passwordRef}
         id={`${id}-password`}
-        label="New password"
+        label="New Password"
         hint="At least 8 characters"
         error={errors.password}
         name="new-password"
@@ -192,7 +192,7 @@ export function ResetPasswordForm() {
       <Field
         ref={confirmRef}
         id={`${id}-confirm`}
-        label="Confirm new password"
+        label="Confirm New Password"
         error={errors.confirm}
         name="confirm-password"
         type="password"
@@ -203,7 +203,7 @@ export function ResetPasswordForm() {
         onChange={(event) => edit("confirm", event.target.value)}
       />
       {errors.form && <p ref={alertRef} role="alert" tabIndex={-1} className="auth-alert">{errors.form}</p>}
-      <Submit busy={busy}>Save new password</Submit>
+      <Submit busy={busy}>Save New Password</Submit>
     </form>
   );
 }

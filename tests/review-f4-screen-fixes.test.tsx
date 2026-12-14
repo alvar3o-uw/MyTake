@@ -4,28 +4,31 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { addEntryAction, updateEntryAction } from "@/app/actions/entries";
+import { addEntryAction, saveShowEditsAction, updateEntryAction } from "@/app/actions/entries";
 import { LibraryScreen } from "@/app/library/library-screen";
 import type { LibraryItem, LibraryView } from "@/app/library/types";
 import type { LibrarySearchParams } from "@/lib/library-query";
 import { addField, copperKite, kiteResult, paperMaze, reply, stubSearch } from "./library-fixtures";
+import { markWatched } from "./mark-watched";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }));
 
 vi.mock("@/app/actions/entries", () => ({
   addEntryAction: vi.fn(), updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
+  saveShowEditsAction: vi.fn(),
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router, unstable_rethrow: () => {} }));
 
 const add = vi.mocked(addEntryAction);
 const update = vi.mocked(updateEntryAction);
+const saveShow = vi.mocked(saveShowEditsAction);
 const stamps = { userId: "u1", progressRevision: 0, createdAt: new Date(), updatedAt: new Date() };
 const FAILED = "Couldn't load your library. Check your connection and try again.";
 
 beforeEach(() => {
   vi.unstubAllGlobals();
-  for (const mock of [add, update, router.push, router.replace, router.refresh]) mock.mockReset();
+  for (const mock of [add, update, saveShow, router.push, router.replace, router.refresh]) mock.mockReset();
   stubSearch(() => reply([kiteResult]));
 });
 
@@ -82,18 +85,18 @@ test("3 a first load that can't be read says so in the list's place, with Try ag
   expect(group("Medium").closest("[inert]")).toBeNull(); // not held: the picks can change
   expect(screen.queryByRole("list", { name: "Your library" })).toBeNull();
 
-  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await user.click(screen.getByRole("button", { name: "Try Again" }));
   expect(router.refresh).toHaveBeenCalledOnce();
   await next({ medium: "film" }, view([copperKite]));
   expect(screen.queryByText(FAILED)).toBeNull();
   expect(card("Copper Kite")).toBeTruthy();
-  expect(count()).toBe("1 title · Your rating");
+  expect(count()).toBe("1 title · Your Rating");
 });
 
 test("3 a filter change that can't be read hides the previous view's count and pager, and keeps the requested pick", async () => {
   quiet();
   const { user, next } = await show({}, view([copperKite, paperMaze], { total: 30, pageCount: 2 }));
-  expect(count()).toBe("30 titles · Your rating");
+  expect(count()).toBe("30 titles · Your Rating");
   expect(pager()).toBeTruthy();
 
   await user.click(within(group("Medium")).getByRole("button", { name: "TV" }));
@@ -105,11 +108,11 @@ test("3 a filter change that can't be read hides the previous view's count and p
   expect(pressed("Medium", "TV")).toBe("true");
 
   // Try again re-reads the requested view; until it's in, nothing shows the old view's count.
-  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await user.click(screen.getByRole("button", { name: "Try Again" }));
   expect(router.refresh).toHaveBeenCalledOnce();
   expect(count()).toBeNull();
   await next({ medium: "tv" }, view([paperMaze], { total: 5 }));
-  expect(count()).toBe("5 titles · Your rating");
+  expect(count()).toBe("5 titles · Your Rating");
   expect(card("Paper Maze")).toBeTruthy();
 });
 
@@ -120,7 +123,7 @@ for (const [search, message] of [[{ medium: "tv" }, "No titles match these filte
     quiet();
     const { user, next } = await show(search, failing());
 
-    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await user.click(screen.getByRole("button", { name: "Try Again" }));
     await next(search, view([]));
     expect(document.activeElement).toBe(screen.getByText(message));
   });
@@ -130,7 +133,7 @@ test("3 when Try again reads a nonempty view, focus still goes to its list", asy
   quiet();
   const { user, next } = await show({}, failing());
 
-  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await user.click(screen.getByRole("button", { name: "Try Again" }));
   await next({}, view([copperKite]));
   expect(document.activeElement).toBe(screen.getByRole("list", { name: "Your library" }));
 });
@@ -149,8 +152,8 @@ test("6 Back from a view that couldn't be read to the last good view announces i
   await next({}, view([paperMaze])); // the same view refreshed
   observer.disconnect();
 
-  expect(count()).toBe("1 title · Your rating");
-  expect(said.filter(Boolean)).toEqual(["1 title · Your rating"]);
+  expect(count()).toBe("1 title · Your Rating");
+  expect(said.filter(Boolean)).toEqual(["1 title · Your Rating"]);
 });
 
 test("6 a retry that reads the view whose read failed announces its head once", async () => {
@@ -162,12 +165,12 @@ test("6 a retry that reads the view whose read failed announces its head once", 
   observer.observe(region, { childList: true, characterData: true, subtree: true });
 
   await next({ medium: "film" }, failing());
-  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await user.click(screen.getByRole("button", { name: "Try Again" }));
   await next({ medium: "film" }, view([copperKite])); // the retry's page
   await next({ medium: "film" }, view([copperKite])); // the same view refreshed
   observer.disconnect();
 
-  expect(said.filter(Boolean)).toEqual(["1 title · Your rating"]);
+  expect(said.filter(Boolean)).toEqual(["1 title · Your Rating"]);
 });
 
 test("3 Try again stays busy with its label while the re-read is pending, and is enabled again when it fails again", async () => {
@@ -191,9 +194,9 @@ test("3 Try again stays busy with its label while the re-read is pending, and is
   // that isn't awaited, and in jsdom React then never retries a transition that suspended there, even in a few lines
   // with no MyTake code; the outer await act(async ...) lets it finish (verify fix, Dec 9).
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
   });
-  const busy = screen.getByRole<HTMLButtonElement>("button", { name: "Try again" });
+  const busy = screen.getByRole<HTMLButtonElement>("button", { name: "Try Again" });
   expect(busy.disabled).toBe(true);
   expect(busy.getAttribute("aria-busy")).toBe("true");
   expect(count()).toBeNull();
@@ -201,7 +204,7 @@ test("3 Try again stays busy with its label while the re-read is pending, and is
   await act(async () => failAgain(new Error("Still unavailable")));
   await waitFor(() => {
     expect(screen.getByRole("alert").textContent).toBe(FAILED);
-    const ready = screen.getByRole<HTMLButtonElement>("button", { name: "Try again" });
+    const ready = screen.getByRole<HTMLButtonElement>("button", { name: "Try Again" });
     expect(ready.disabled).toBe(false);
     expect(ready.hasAttribute("aria-busy")).toBe(false);
   });
@@ -221,7 +224,7 @@ test("4 after an add, focus returns to the Add field with its text cleared and i
   const { user } = await show({}, view([paperMaze]));
 
   const dialog = await pickKite(user);
-  await user.click(within(dialog).getByRole("button", { name: "Add to library" }));
+  await user.click(within(dialog).getByRole("button", { name: "Add to Library" }));
   await closed();
   await waitFor(() => expect(document.activeElement).toBe(addField()));
   expect((addField() as HTMLInputElement).value).toBe("");
@@ -246,7 +249,7 @@ test("4 a cancelled add keeps the Add field's text", async () => {
 
 test("5 a card this tab saved shows the saved status, rating and take until the refreshed list has them", async () => {
   const take = "Better than I hoped.";
-  update.mockResolvedValue({ ok: true, entry: { ...paperMaze, ...stamps, status: "watched", rating: 75, take } });
+  saveShow.mockResolvedValue({ ok: true, entry: { ...paperMaze, ...stamps, status: "watched", rating: 75, take } });
   const search = { sort: "title" };
   const { user, next } = await show(search, view([copperKite, paperMaze]));
 
@@ -254,8 +257,9 @@ test("5 a card this tab saved shows the saved status, rating and take until the 
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
   await user.click(within(dialog).getByRole("button", { name: "Watched" }));
   await user.type(within(dialog).getByRole("textbox", { name: "Rating" }), "7.5");
-  await user.type(within(dialog).getByRole("textbox", { name: "Your take" }), take);
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.type(within(dialog).getByRole("textbox", { name: "Your Take" }), take);
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+  await markWatched(user);
   await closed();
 
   // The list here is still the one from before the save.
@@ -287,5 +291,5 @@ test("6 Back to a view whose head reads the same is still announced, once", asyn
   await next(first, view([])); // the same view refreshed
   observer.disconnect();
 
-  expect(said.filter(Boolean)).toEqual(["0 titles · Your rating", "0 titles · Your rating"]);
+  expect(said.filter(Boolean)).toEqual(["0 titles · Your Rating", "0 titles · Your Rating"]);
 });

@@ -247,7 +247,7 @@
   text-align: center;
 }
 
-/* The panel that stands in for a form once it's done or can't go on: "Check your email", a broken link, a changed
+/* The panel that stands in for a form once it's done or can't go on: "Check Your Email", a broken link, a changed
    password. Focus moves to it (or to its message) when it replaces the form. */
 .auth-done {
   gap: var(--mt-space-4);

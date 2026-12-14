@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, useTransition, type KeyboardEvent, type RefObject } from "react";
 import type { updateEntryAction } from "@/app/actions/entries";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
@@ -15,6 +15,7 @@ import { useDelayedFlag } from "./hooks";
 type UpdateResult = Awaited<ReturnType<typeof updateEntryAction>>;
 /** What a "confirm-needed" reply said: the counts the move deletes and the progress revision they belong to. */
 export type ConfirmAsk = { tickCount: number; seasonRatingCount: number; progressRevision: number };
+export type WatchedAsk = { remaining: number | null };
 
 const CONFIRM_ARM_MS = 400; // the confirm ignores clicks this long (craft.md's double-click Ban), as "Yes, delete"
 
@@ -37,6 +38,64 @@ function countsLine({ tickCount, seasonRatingCount }: Pick<ConfirmAsk, "tickCoun
   return `This deletes ${ticks} and ${ratings}.`;
 }
 
+function useConfirmArmed(ask: object | null) {
+  const [armedFor, setArmedFor] = useState<object | null>(null);
+  useEffect(() => {
+    if (!ask) return;
+    const timer = setTimeout(() => setArmedFor(ask), CONFIRM_ARM_MS);
+    return () => clearTimeout(timer);
+  }, [ask]);
+  return ask !== null && armedFor === ask;
+}
+
+// Base UI's focus guards move focus a frame later, so wrap Tab at once to keep a quick second Tab in the dialog.
+function keepTabInside(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== "Tab") return;
+  const actions = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled)")];
+  const [first, last] = [actions[0], actions.at(-1)];
+  if (!first || !last) return;
+  const edge = event.shiftKey ? first : last;
+  if (document.activeElement !== edge && actions.includes(document.activeElement as HTMLElement)) return;
+  event.preventDefault();
+  (event.shiftKey ? last : first).focus();
+}
+
+export function WatchedConfirm({ ask, returnFocus, onConfirm, onClose }: {
+  ask: WatchedAsk | null;
+  returnFocus?: RefObject<HTMLElement | null>;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  const armed = useConfirmArmed(ask);
+  const [shown, setShown] = useState(ask);
+  if (ask && ask !== shown) setShown(ask); // keep the copy visible during the exit
+  const remaining = shown?.remaining ?? null;
+  const description = remaining === null ? "This ticks every remaining aired episode."
+    : `This ticks the ${remaining} remaining aired ${remaining === 1 ? "episode" : "episodes"}.`;
+
+  return (
+    <AlertDialog open={ask !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <AlertDialogContent initialFocus={cancel} finalFocus={returnFocus} onKeyDown={keepTabInside}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Mark as Watched?</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel ref={cancel} className={FOCUS_RING}>Cancel</AlertDialogCancel>
+          <Button type="button" className={FOCUS_RING} onClick={() => {
+            if (!armed) return;
+            onClose();
+            onConfirm();
+          }}>
+            Mark Watched
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 /** The Watchlist confirm (AC7): moving a show with ticks or season ratings to Watchlist deletes them, so the counts
  *  come first. OK sends the move again with the revision the counts belong to (`send`); if the progress moved since
  *  (a second tab), the reply asks again with the new counts. Cancel changes nothing. */
@@ -49,7 +108,7 @@ export function WatchlistConfirm({ ask, send, onSaved, onClose }: {
   const [shown, setShown] = useState<(ConfirmAsk & { stale: boolean }) | null>(null);
   const [asked, setAsked] = useState<ConfirmAsk | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [armedFor, setArmedFor] = useState<ConfirmAsk | null>(null);
+  const armed = useConfirmArmed(shown);
   const [busy, startConfirm] = useTransition();
   const showSpinner = useDelayedFlag(busy);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -64,15 +123,8 @@ export function WatchlistConfirm({ ask, send, onSaved, onClose }: {
     }
   }
 
-  // Each new set of counts ignores clicks for its first 400 ms.
-  useEffect(() => {
-    if (!shown) return;
-    const timer = setTimeout(() => setArmedFor(shown), CONFIRM_ARM_MS);
-    return () => clearTimeout(timer);
-  }, [shown]);
-
   function confirm() {
-    if (!shown || armedFor !== shown || busy) return;
+    if (!shown || !armed || busy) return;
     const { progressRevision } = shown;
     startConfirm(async () => {
       const result = await send(progressRevision).catch(() => null);
@@ -98,19 +150,6 @@ export function WatchlistConfirm({ ask, send, onSaved, onClose }: {
     const popup = cancel.current?.closest('[role="alertdialog"]');
     if (popup && (shown?.stale || !popup.contains(document.activeElement))) cancel.current?.focus();
   }, [busy, ask, shown]);
-
-  // Tab and Shift+Tab wrap between the two actions at once. Base UI's focus guards move focus a frame later, so a
-  // quick second Tab could land on the page behind (WCAG 2.4.3).
-  function keepTabInside(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key !== "Tab") return;
-    const actions = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled)")];
-    const [first, last] = [actions[0], actions.at(-1)];
-    if (!first || !last) return;
-    const edge = event.shiftKey ? first : last;
-    if (document.activeElement !== edge && actions.includes(document.activeElement as HTMLElement)) return;
-    event.preventDefault();
-    (event.shiftKey ? last : first).focus();
-  }
 
   // Focus starts on Cancel, the safe choice. It gets there by script after a click, where :focus-visible stays off,
   // so both actions ring on any focus (WCAG 2.4.7).

@@ -29,7 +29,7 @@ const refused = (status: number, code?: string) =>
   ({ data: null, error: { status, code, statusText: "", message: "Refused" } }) as never;
 
 const password = () => screen.getByLabelText("Password") as HTMLInputElement;
-const deleteButton = () => screen.getByRole("button", { name: "Delete account" }) as HTMLButtonElement;
+const deleteButton = () => screen.getByRole("button", { name: "Delete Account" }) as HTMLButtonElement;
 const description = (element: HTMLElement) => (element.getAttribute("aria-describedby") ?? "").split(" ")
   .map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
 
@@ -47,8 +47,8 @@ test("Account shows its heading, the account's email, and the delete section wit
   expect(within(main).getByRole("heading", { level: 1, name: "Account" })).toBeTruthy();
   expect(within(main).getByText("Email")).toBeTruthy();
   expect(within(main).getByText("name@example.com")).toBeTruthy();
-  const section = within(main).getByRole("region", { name: "Delete account" });
-  expect(within(section).getByRole("heading", { level: 2, name: "Delete account" })).toBeTruthy();
+  const section = within(main).getByRole("region", { name: "Delete Account" });
+  expect(within(section).getByRole("heading", { level: 2, name: "Delete Account" })).toBeTruthy();
   expect(within(section).getByText("Deletes your account and all your entries. This can't be undone.")).toBeTruthy();
   expect(password().type).toBe("password");
   expect(password().autocomplete).toBe("current-password");
@@ -64,7 +64,7 @@ test("the Account top bar links MyTake. and Library to the library, then Sign ou
   const links = within(bar).getAllByRole("link");
   expect(links.map((link) => link.textContent)).toEqual(["MyTake.", "Library"]);
   expect(links.map((link) => link.getAttribute("href"))).toEqual(["/library", "/library"]);
-  const signOut = within(bar).getByRole("button", { name: "Sign out" });
+  const signOut = within(bar).getByRole("button", { name: "Sign Out" });
   expect(links[1].parentElement!.contains(signOut)).toBe(true);
   expect(within(bar).queryByRole("combobox")).toBeNull(); // no Add field
 });

@@ -1,6 +1,8 @@
 // Shared fixtures for the show page's view tests (F5 slice 5). Names, ids and dates are made up (no TMDB data in git).
 import type { ShowView } from "@/app/shows/[id]/types";
 
+export const seasonFetchedAt = new Date("2026-12-12");
+
 export const SHOW_ID = "0b6c9a52-6f0e-4d7c-9a51-5d0f2f4f0b01";
 
 type Episode = ShowView["openSeason"] extends infer S ? S extends { episodes: (infer E)[] } ? E : never : never;
@@ -40,17 +42,18 @@ const tick = ({ id, seasonNumber, episodeNumber }: Episode) => ({ tmdbEpisodeId:
 export const watching: ShowView = {
   header: {
     id: SHOW_ID, mediaType: "tv", tmdbId: 98124002, status: "watching", rating: 91, progressRevision: 1,
+    updatedAt: new Date("2026-12-12T00:00:00Z"),
     take: "Office satire that turns into a thriller.",
     title: { mediaType: "tv", id: 98124002, name: "Paper Maze", isRomaji: false, year: 2022, medium: "TV",
       posterUrl: "https://image.tmdb.org/t/p/w500/folded-street.jpg", stillUrl: null },
   },
   seasons: [
-    { id: 701, seasonNumber: 1, name: "Season 1", episodeCount: 3, airDate: "2022-02-17", aired: true, rating: 88 },
-    { id: 702, seasonNumber: 2, name: "Season 2", episodeCount: 4, airDate: "2025-01-16", aired: true, rating: null },
-    { id: 703, seasonNumber: 3, name: "Season 3", episodeCount: 0, airDate: null, aired: false, rating: null },
+    { id: 701, seasonNumber: 1, name: "Season 1", episodeCount: 3, airedCount: 3, airDate: "2022-02-17", aired: true, rating: 88 },
+    { id: 702, seasonNumber: 2, name: "Season 2", episodeCount: 4, airedCount: 3, airDate: "2025-01-16", aired: true, rating: null },
+    { id: 703, seasonNumber: 3, name: "Season 3", episodeCount: 0, airedCount: 0, airDate: null, aired: false, rating: null },
   ],
   specials: { id: 700, seasonNumber: 0, name: "Specials", episodeCount: 1, airDate: "2021-12-15", aired: true, rating: null },
-  openSeason: { seasonNumber: 2, unavailable: false, episodes: seasonTwo },
+  openSeason: { seasonNumber: 2, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonTwo },
   ticks: [...seasonOne, ...seasonTwo.slice(0, 2)].map(tick),
   progress: "S2E2",
   nextEpisode: { id: seasonTwo[2].id, seasonNumber: 2, episodeNumber: 3, name: "Attic Window" },
@@ -64,7 +67,7 @@ export const watching: ShowView = {
 export const watchedNewSeason: ShowView = {
   ...watching,
   header: { ...watching.header, status: "watched" },
-  openSeason: { seasonNumber: 2, unavailable: false, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })) },
+  openSeason: { seasonNumber: 2, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })) },
   ticks: seasonOne.map(tick),
   progress: "S1E3",
   nextEpisode: { id: seasonTwo[0].id, seasonNumber: 2, episodeNumber: 1, name: "Second Draft" },
@@ -77,7 +80,7 @@ export const watchlist: ShowView = {
   ...watching,
   header: { ...watching.header, status: "watchlist", rating: null },
   seasons: watching.seasons.map((season) => ({ ...season, rating: null })),
-  openSeason: { seasonNumber: 1, unavailable: false, episodes: seasonOne.map((one) => ({ ...one, ticked: false })) },
+  openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonOne.map((one) => ({ ...one, ticked: false })) },
   ticks: [],
   progress: null,
   nextEpisode: { id: seasonOne[0].id, seasonNumber: 1, episodeNumber: 1, name: "Pilot Light" },
@@ -89,7 +92,7 @@ export const finished: ShowView = {
   ...watching,
   header: { ...watching.header, status: "watched" },
   seasons: watching.seasons.slice(0, 1),
-  openSeason: { seasonNumber: 1, unavailable: false, episodes: seasonOne },
+  openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonOne },
   ticks: seasonOne.map(tick),
   progress: "S1E3",
   nextEpisode: null,
@@ -100,10 +103,10 @@ export const finished: ShowView = {
 /** One long season: progress reads "Ep 3"; no specials. */
 export const oneSeason: ShowView = {
   ...watching,
-  seasons: [{ id: 801, seasonNumber: 1, name: "Season 1", episodeCount: 4, airDate: "2022-02-17", aired: true, rating: null }],
+  seasons: [{ id: 801, seasonNumber: 1, name: "Season 1", episodeCount: 4, airedCount: 4, airDate: "2022-02-17", aired: true, rating: null }],
   specials: null,
   openSeason: {
-    seasonNumber: 1, unavailable: false,
+    seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false,
     episodes: [...seasonOne, episode(1, 4, "Long Fold", "2022-03-10")],
   },
   ticks: seasonOne.map(tick),

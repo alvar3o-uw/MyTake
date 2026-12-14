@@ -14,7 +14,7 @@ const refusal = (status: number) =>
       : "Couldn't send the link. Check your connection and try again.";
 
 /** Ask for a reset link (F3 AC2): the email checked before sending, busy with the label kept and the field locked,
- *  then the same "Check your email" whether or not an account uses that address. */
+ *  then the same "Check Your Email" whether or not an account uses that address. */
 export function ForgotPasswordForm() {
   const id = useId();
   const [email, setEmail] = useState("");
@@ -53,7 +53,7 @@ export function ForgotPasswordForm() {
     try {
       const { error: refused } = await requestPasswordReset({ email: address });
       if (!refused) {
-        await spinnerGone(since); // "Check your email" replaces the form, spinner and all
+        await spinnerGone(since); // "Check Your Email" replaces the form, spinner and all
         flushSync(() => {
           setBusy(false);
           setSentTo(address);
@@ -92,13 +92,13 @@ export function ForgotPasswordForm() {
               onChange={(event) => edit(event.target.value)}
             />
             {alert && <p ref={alertRef} role="alert" tabIndex={-1} className="auth-alert">{alert}</p>}
-            <Submit busy={busy}>Send reset link</Submit>
+            <Submit busy={busy}>Send Reset Link</Submit>
           </form>
         </>
       ) : (
         // The same words for every address (AC2): nothing here says whether an account uses it.
         <div ref={sentRef} tabIndex={-1} className="auth-form auth-done">
-          <h2 className="auth-done-head">Check your email</h2>
+          <h2 className="auth-done-head">Check Your Email</h2>
           <p className="auth-done-line">
             If an account uses <span className="auth-done-email">{sentTo}</span>, we&apos;ve sent a link to set a new
             password. It works for 1 hour. Check your spam folder too.
@@ -106,7 +106,7 @@ export function ForgotPasswordForm() {
         </div>
       )}
       <p className="site-switch">
-        Remembered it? <Link className="site-link" href="/sign-in">Sign in</Link>
+        Remembered it? <Link className="site-link" href="/sign-in">Sign In</Link>
       </p>
     </>
   );

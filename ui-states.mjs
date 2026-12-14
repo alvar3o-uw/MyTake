@@ -51,7 +51,7 @@ const fillPassword = { fill: ['input[name="password"]', "not the password"] };
 
 // F3b slice 5's helpers: a made-up confirm token shaped like Better Auth's (base64url header and public payload for
 // new@example.test, then a signature no secret made), and the confirm POST, which every recipe that can click
-// "Confirm email" mocks: a real one never reaches the app.
+// "Confirm Email" mocks: a real one never reaches the app.
 const madeUpToken = [
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
   "eyJlbWFpbCI6Im5ld0BleGFtcGxlLnRlc3QiLCJ1c2VySWQiOiJ1aS11c2VyIiwiZXhwIjo0MTAyNDQ0ODAwfQ",
@@ -62,16 +62,17 @@ const confirmPost = "**/api/auth/confirm-email";
 const holdConfirm = { url: confirmPost, hold: true };
 
 // F4 slice 4's helper: search, pick and add a title (Enter in the rating field submits; at 375 next dev's badge sits
-// over the sheet's "Add to library"), then wait out the save and the panel's exit. The add clears the Add field, so
+// over the sheet's "Add to Library"), then wait out the save and the panel's exit. The add clears the Add field, so
 // its results stay closed when focus returns to it.
 const addAndWait = (name) => [
   settle, { fill: [addField, name.toLowerCase()] }, { click: `[role=option]:has-text("${name}")` }, settle,
   { click: 'role=textbox[name="Rating"]' }, { press: "Enter" }, { wait: 3000 },
 ];
 
-// F5 slice 5's helpers: the show page, reached the way a person does: a show's card, its panel, then the "Open show"
+// F5 slice 5's helpers: the show page, reached the way a person does: a show's card, its panel, then the "Open Show"
 // handle (the page slides in). Run through tools/ui-session.mjs started with --seed shows (six real TMDB shows with
-// ticks: Severance Watching up to S2E5 with S1 rated, Arcane Watched with only S1 ticked, Mushi-Shi on the Watchlist,
+// ticks: Severance Watching up to S2E5 with S1 rated, Arcane Watching with only S1 ticked (the nightly job moved it
+// back from Watched when S2 aired: New Season), Mushi-Shi on the Watchlist,
 // Breaking Bad fully watched, Chernobyl Watching up to E3, Stranger Things Watching up to S1E8). The page's writes post
 // to /shows/<entry id> (no query), its route loads with a query (?_rsc=…), so a pattern on the bare path catches only
 // the writes.
@@ -87,6 +88,12 @@ const staleConfirm = [
   "",
 ].join("\n");
 const statusPick = (label) => `main .show-status [role="group"] button:has-text("${label}")`;
+// F5b slice U2's helpers: a server action's reply streamed as next dev does (as staleConfirm): the rating saved alone,
+// and Watching refused on a caught-up show. Mocked, so the seeded shows stay as they are.
+const actionReply = (body) => ['0:{"a":"$@1","q":"","i":true,"b":"development"}', `1:${JSON.stringify(body)}`, ""].join("\n");
+const fieldSaved = actionReply({ ok: true, entry: { id: "00000000-0000-4000-8000-000000000000", mediaType: "tv", status: "watching", rating: null, take: null } });
+const caughtUp = actionReply({ ok: false, error: "caught-up" });
+const ring = "main button.show-ring";
 
 const states = [
   {
@@ -109,7 +116,7 @@ const states = [
     route: "/library",
     mock: [results],
     steps: [{ fill: [addField, "frost"] }],
-    ready: { text: "In library" },
+    ready: { text: "In Library" },
   },
   {
     name: "search-empty",
@@ -130,28 +137,28 @@ const states = [
     route: "/library",
     mock: [results],
     steps: [{ fill: [addField, "frost"] }, { click: '[role=option]:has-text("Frost Garden")' }, settle],
-    ready: { text: "Add to library" },
+    ready: { text: "Add to Library" },
   },
-  { name: "edit-panel", route: "/library", steps: [...openFirst, settle], ready: { text: "Save changes" } },
+  { name: "edit-panel", route: "/library", steps: [...openFirst, settle], ready: { text: "Save Changes" } },
   // F5b AC15: Watchlist picked in the edit panel hides the rating and the take box (nothing saved).
   {
     name: "edit-panel-watchlist",
     route: "/library",
     steps: [...openFirst, settle, { click: 'role=button[name="Watchlist"]' }],
-    ready: { text: "Save changes" },
+    ready: { text: "Save Changes" },
   },
   {
     name: "saving",
     route: "/library",
     mock: [{ url: saveAction, hold: true }],
-    steps: [...openFirst, { click: 'role=button[name="Save changes"]' }],
+    steps: [...openFirst, { click: 'role=button[name="Save Changes"]' }],
     ready: { selector: 'button[aria-busy="true"]' },
   },
   {
     name: "save-failed",
     route: "/library",
     mock: [{ url: saveAction, status: 500, body: "Internal Server Error", contentType: "text/plain" }],
-    steps: [...openFirst, { click: 'role=button[name="Save changes"]' }],
+    steps: [...openFirst, { click: 'role=button[name="Save Changes"]' }],
     ready: { text: "Couldn't save. Check your connection and try again." },
   },
   {
@@ -165,7 +172,7 @@ const states = [
     name: "sign-out-failed",
     route: "/library",
     mock: [{ url: "**/api/auth/sign-out", status: 500, body: "Internal Server Error", contentType: "text/plain" }],
-    steps: [settle, { click: 'role=button[name="Sign out"]' }],
+    steps: [settle, { click: 'role=button[name="Sign Out"]' }],
     ready: { text: "Couldn't sign out. Try again." },
   },
 
@@ -176,7 +183,7 @@ const states = [
   { name: "landing-tmdb-down", route: "/", steps: scrollThrough, ready: { text: "Title unavailable right now" } },
   // settle: let hydration finish before the capture, whose caret hiding writes an inline style on the fields that a
   // hydration in progress reads as a mismatch.
-  { name: "sign-up", route: "/sign-up", steps: [settle], ready: { text: "Sign up for MyTake" } },
+  { name: "sign-up", route: "/sign-up", steps: [settle], ready: { text: "Sign Up for MyTake" } },
   {
     name: "sign-up-field-errors",
     route: "/sign-up",
@@ -208,7 +215,7 @@ const states = [
     name: "sign-in",
     route: "/sign-in",
     steps: [settle], // let hydration finish before the probe locates the submit
-    ready: { text: "Sign in to MyTake" },
+    ready: { text: "Sign In to MyTake" },
     probe: { selector: submitButton, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },
   {
@@ -232,19 +239,21 @@ const states = [
     steps: [...fillIn("someone@example.test", "a password"), submit, spinner],
     ready: { selector: 'main button[aria-busy="true"]' },
   },
-  { name: "about", route: "/about", ready: { text: "About MyTake" } },
+  // Static pages show their text before the dev build hydrates; ui-check's eager images and hidden caret then trip a
+  // hydration mismatch, so wait for hydration first.
+  { name: "about", route: "/about", steps: [settle], ready: { text: "About MyTake" } },
 
   // ---- F3 slice 4, signed out, straight on the app's port (http://127.0.0.1:3000): forgot password, set a new
   // password, sign-in after a reset, the landing after a delete. Better Auth's client posts to
   // /api/auth/request-password-reset and /api/auth/reset-password and reads /api/auth/get-session; those are mocked,
   // and the token in the reset link is made up. ----
-  { name: "forgot-password", route: "/forgot-password", ready: { text: "Reset your password" } },
+  { name: "forgot-password", route: "/forgot-password", steps: [settle], ready: { text: "Reset Your Password" } },
   {
     name: "forgot-password-sent",
     route: "/forgot-password",
     mock: [authAt("request-password-reset", 200, { status: true, message: "If this email exists in our system, check your email for the reset link" })],
     steps: [fillEmail, submit],
-    ready: { text: "Check your email" },
+    ready: { text: "Check Your Email" },
   },
   {
     name: "forgot-password-too-many",
@@ -271,7 +280,7 @@ const states = [
     name: "reset-password",
     route: resetLink,
     steps: [settle], // let hydration read the fragment before the probe locates the submit
-    ready: { text: "Save new password" },
+    ready: { text: "Save New Password" },
     probe: { selector: submitButton, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },
   {
@@ -294,10 +303,10 @@ const states = [
     steps: [...fillNew("long enough", "long enough"), submit],
     ready: { text: "Password changed. Sign out to sign in with the new password." },
   },
-  { name: "sign-in-reset-done", route: "/sign-in?reset=done", ready: { text: "Password changed. Sign in with your new password." } },
+  { name: "sign-in-reset-done", route: "/sign-in?reset=done", steps: [settle], ready: { text: "Password changed. Sign in with your new password." } },
   { name: "landing-account-deleted", route: "/?account=deleted", steps: scrollThrough, ready: { text: "Your account was deleted." } },
 
-  // ---- F3b slice 5, signed out, straight on the app's port (http://127.0.0.1:3000): sign-up's "Check your email"
+  // ---- F3b slice 5, signed out, straight on the app's port (http://127.0.0.1:3000): sign-up's "Check Your Email"
   // and 503, sign-in's unconfirmed 403 and its notice, and /confirm-email. Every auth reply is mocked; the confirm
   // link's token is made up. ----
   {
@@ -305,7 +314,7 @@ const states = [
     route: "/sign-up",
     mock: [auth("sign-up", 200, { status: true })],
     steps: [...fillIn("new@example.test", "long enough"), submit],
-    ready: { text: "Check your email" },
+    ready: { text: "Check Your Email" },
   },
   {
     name: "sign-up-unavailable",
@@ -435,8 +444,19 @@ const states = [
     steps: [...openShow("Severance"), { click: 'main button.show-season-toggle[aria-expanded="false"]:has-text("Season 1")' }],
     ready: { selector: 'main section[aria-busy="true"] .show-skeleton-row:first-child' },
   },
-  { name: "show-new-season", route: "/library", steps: openShow("Arcane"), ready: { selector: "main .show-progress .show-tag" } },
-  { name: "show-watchlist", route: "/library", steps: openShow("Mushi-Shi"), ready: { text: "Not started yet" } },
+  {
+    name: "show-new-season",
+    route: "/library",
+    steps: openShow("Arcane"),
+    ready: { selector: 'main .show-progress .show-label:has-text("New Season")' },
+  },
+  // Nothing to edit on the Watchlist: no ring, no take (AC11d).
+  {
+    name: "show-watchlist",
+    route: "/library",
+    steps: openShow("Mushi-Shi"),
+    ready: { selector: 'main .show-head:not(:has(.show-ring, .show-take)) .show-segments' },
+  },
   { name: "show-finished", route: "/library", steps: openShow("Breaking Bad"), ready: { text: "62 of 62 aired episodes" } },
   {
     name: "show-one-season",
@@ -451,6 +471,34 @@ const states = [
     ready: { selector: 'main .show-progress-title:has-text("S1E8")' },
   },
   { name: "show-tmdb-down", route: "/library", steps: openShow("Severance"), ready: { text: "Episode list unavailable right now" } },
+  // F5b slice U2: the rating and take edited in place (AC11d) and Watching refused on a caught-up show (AC11j).
+  {
+    name: "show-rating-editing",
+    route: "/library",
+    steps: [...openShow("Severance"), { click: ring }],
+    ready: { selector: "main input.show-ring-input:focus" },
+  },
+  {
+    name: "show-take-editing",
+    route: "/library",
+    steps: [...openShow("Severance"), { click: "main button.show-take-btn" }],
+    ready: { selector: "main .show-take-form textarea:focus" },
+  },
+  {
+    // Chernobyl has no take; its rating is cleared through a mocked save, so "Rate" and "Add Your Take" both show.
+    name: "show-empty-rating-take",
+    route: "/library",
+    mock: [{ url: showWrites, status: 200, body: fieldSaved, contentType: "text/x-component" }],
+    steps: [...openShow("Chernobyl"), { click: ring }, { fill: ["main input.show-ring-input", ""] }, { press: "Enter" }, { wait: 400 }],
+    ready: { selector: "main .show-head:has(button.show-take-empty) button.show-ring-empty" },
+  },
+  {
+    name: "show-refusal",
+    route: "/library",
+    mock: [{ url: showWrites, status: 200, body: caughtUp, contentType: "text/x-component" }],
+    steps: [...openShow("Breaking Bad"), { click: statusPick("Watching") }, { wait: 400 }],
+    ready: { selector: 'main .show-refusal:has-text("Untick an episode to move back to Watching")' },
+  },
   {
     name: "show-tick-failed",
     route: "/library",
@@ -475,11 +523,11 @@ const states = [
     ready: { text: "Your progress changed. Check the numbers and confirm again." },
   },
   {
-    // The editor in its own row under Season 2's head: "Season rating", "0.0–10.0", the box and its error.
+    // The editor in its own row under Season 2's head: "Season Rating", "0.0–10.0", the box and its error.
     name: "show-rating-error",
     route: "/library",
-    steps: [...openShow("Severance"), { click: 'role=button[name="Rate season 2"]' },
-      { fill: ['role=textbox[name="Season 2 rating"]', "11"] }, { press: "Enter" }],
+    steps: [...openShow("Severance"), { click: 'role=button[name="Rate Season 2"]' },
+      { fill: ['role=textbox[name="Season 2 Rating"]', "11"] }, { press: "Enter" }],
     ready: { selector: 'main form.show-rate-form [role="alert"]:has-text("Use 0.0 to 10.0 with one decimal")' },
   },
   {
@@ -487,12 +535,56 @@ const states = [
     name: "show-marking",
     route: "/library",
     mock: [{ url: showWrites, hold: true }],
-    steps: [...openShow("Stranger Things"), { click: 'role=button[name="Mark season 3 watched"]' }, spinner],
+    steps: [...openShow("Stranger Things"), { click: 'role=button[name="Mark Season 3 Watched"]' }, spinner],
     ready: { selector: 'main button.show-mark[aria-busy="true"] [data-slot="spinner"]' },
   },
-  { name: "library-show-progress", route: "/library", steps: [settle], ready: { text: "Watched up to S2E5" } },
-  { name: "library-show-one-season", route: "/library", steps: [settle], ready: { text: "Watched up to Ep 3" } },
-  { name: "library-show-new-season", route: "/library", steps: [settle], ready: { text: "New season" } },
+  // ---- F5b slice U1, the same session: the episode rows' stills, descriptions and row actions. ----
+  {
+    // TMDB's image server answers 404 for every still (w300), so each row shows its numbered tile, as an episode
+    // TMDB has no still for does.
+    name: "show-no-stills",
+    route: "/library",
+    mock: [{ url: "https://image.tmdb.org/t/p/w300/**", status: 404, body: "Not Found", contentType: "text/plain" }],
+    steps: openShow("Severance"),
+    ready: { selector: "main li.show-ep-next .show-still-tile" },
+  },
+  {
+    // Mushi-Shi's long descriptions: the first cut one opened with "More" ("Less" now).
+    name: "show-description-open",
+    route: "/library",
+    steps: [...openShow("Mushi-Shi"), { click: "main .show-eps button.show-desc-toggle >> nth=0" }],
+    ready: { selector: 'main .show-eps button.show-desc-toggle[aria-expanded="true"]' },
+  },
+  {
+    // Touch (375 and 768, no hover): the next row's "⋯" menu open over its button (the menu is portalled out of
+    // <main>). At 1440 (a fine pointer, no "⋯") a click on the row's date leaves the pointer on the row, so its
+    // Tick Up to Here shows.
+    name: "show-row-menu",
+    route: "/library",
+    steps: [...openShow("Severance"),
+      { click: "main li.show-ep-next button.show-ep-more, main li.show-ep-next:not(:has(.show-ep-more)) .show-ep-date" },
+      { wait: 300 }],
+    ready: { selector: '[role="menu"], main li.show-ep-next:hover .show-upto' },
+  },
+  { name: "library-show-progress", route: "/library", steps: [settle], ready: { text: "Watched Up to S2E5" } },
+  { name: "library-show-one-season", route: "/library", steps: [settle], ready: { text: "Watched Up to Ep 3" } },
+  // F5b AC11i: Arcane's card (Watching, the seed's New Season flag) carries the New Season label under its progress.
+  {
+    name: "library-show-new-season",
+    route: "/library",
+    steps: [settle],
+    ready: { selector: `${showCard("Arcane")} .lib-details .lib-card-label-new:has-text("New Season")` },
+  },
+  // F5b AC11i, the contract's "library labels on cards" state: whichever cards carry a label (with --seed shows,
+  // Arcane's New Season; Caught Up and New Episode need the nightly job, so view tests cover them).
+  { name: "library-labels", route: "/library", steps: [settle], ready: { selector: "main li:has(.lib-card-label) .lib-card-label" } },
+  // F5b AC11a: a show's edit panel open, 40% wide from 768px (576px at 1440), with the thinner Open Show handle.
+  {
+    name: "library-panel-open",
+    route: "/library",
+    steps: [settle, { click: showCard("Severance") }, settle],
+    ready: { selector: '[data-slot="drawer-popup"][data-open] a.lib-handle' },
+  },
   {
     name: "edit-panel-show",
     route: "/library",

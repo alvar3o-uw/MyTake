@@ -63,7 +63,7 @@ export function EntryList({ library, query, urlKeys, present, listStart, onOpen,
     return (
       <div className="lib-empty">
         <p ref={listStart} tabIndex={-1} className="lib-empty-title">No titles match these filters</p>
-        <Button onClick={onClear}>Clear filters</Button>
+        <Button onClick={onClear}>Clear Filters</Button>
       </div>
     );
   }
@@ -77,7 +77,7 @@ export function EntryList({ library, query, urlKeys, present, listStart, onOpen,
         </p>
         <Button onClick={onAdd}>
           <Plus aria-hidden="true" strokeWidth={2.75} />
-          Add a title
+          Add a Title
         </Button>
       </div>
     );
@@ -141,7 +141,7 @@ function LoadFailed({ onRetry }: { onRetry: () => void }) {
       </p>
       <Button onClick={() => startRetry(onRetry)} disabled={retrying} aria-busy={retrying || undefined}>
         {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
-        Try again
+        Try Again
       </Button>
     </div>
   );

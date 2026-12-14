@@ -3,7 +3,7 @@ import { SiteFooter, SiteHeader, SitePage } from "@/app/_site/chrome";
 import { ResetPasswordForm } from "./reset-password-form";
 
 export const metadata: Metadata = {
-  title: "Set a new password · MyTake",
+  title: "Set a New Password · MyTake",
 };
 
 // The reset email's link lands here with the token in its fragment. next.config.ts answers with no-referrer and
@@ -13,7 +13,7 @@ export default function ResetPasswordPage() {
     <SitePage>
       <SiteHeader />
       <main className="auth">
-        <h1 className="auth-title">Set a new password</h1>
+        <h1 className="auth-title">Set a New Password</h1>
         <ResetPasswordForm />
       </main>
       <SiteFooter />

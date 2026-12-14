@@ -47,7 +47,7 @@ const spinnerIn = (element: HTMLElement) => element.querySelector('[data-slot="s
 // ---- /forgot-password (AC2) ----
 
 const email = () => screen.getByRole("textbox", { name: "Email" }) as HTMLInputElement;
-const sendLink = () => button("Send reset link");
+const sendLink = () => button("Send Reset Link");
 
 async function askFor(address: string) {
   const user = userEvent.setup();
@@ -62,14 +62,14 @@ const sent = (address: string) =>
 test("forgot-password asks for the account's email, says what happens, and links back to sign in", () => {
   render(<ForgotPasswordPage />);
 
-  expect(screen.getByRole("heading", { level: 1, name: "Reset your password" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: "Reset Your Password" })).toBeTruthy();
   expect(screen.getByText(/we'll send you a link to set a new password/)).toBeTruthy();
   expect(email().type).toBe("email");
   expect(email().autocomplete).toBe("email");
   expect(sendLink().disabled).toBe(false);
   const main = screen.getByRole("main");
   expect(within(main).getByText(/Remembered it\?/)).toBeTruthy();
-  expect(within(main).getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+  expect(within(main).getByRole("link", { name: "Sign In" }).getAttribute("href")).toBe("/sign-in");
 });
 
 test("forgot-password refuses an email that isn't an address before sending, and focuses the field", async () => {
@@ -91,13 +91,13 @@ test("after a 200, the form gives way to Check your email: the same words for ev
 
   await user.click(sendLink());
   expect(request).toHaveBeenCalledWith({ email: "someone@example.com" });
-  const done = await screen.findByRole("heading", { name: "Check your email" });
+  const done = await screen.findByRole("heading", { name: "Check Your Email" });
   expect(screen.getByText((_, element) => element?.tagName === "P" && element.textContent === sent("someone@example.com")))
     .toBeTruthy();
   expect(screen.queryByRole("textbox")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Send reset link" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send Reset Link" })).toBeNull();
   expect(done.closest("[tabindex='-1']")).toBe(document.activeElement); // focus moves to the message
-  expect(within(screen.getByRole("main")).getByRole("link", { name: "Sign in" })).toBeTruthy();
+  expect(within(screen.getByRole("main")).getByRole("link", { name: "Sign In" })).toBeTruthy();
 });
 
 test.each([
@@ -113,7 +113,7 @@ test.each([
   expect(alert.textContent).toBe(message);
   expect(document.activeElement).toBe(alert);
   expect(email().value).toBe("someone@example.com");
-  expect(screen.queryByText("Check your email")).toBeNull();
+  expect(screen.queryByText("Check Your Email")).toBeNull();
 });
 
 test("forgot-password that can't reach the server says to check the connection", async () => {
@@ -142,7 +142,7 @@ test("Send reset link shows busy with its label kept and the field locked, ignor
   expect(spinnerIn(submit)).toBeNull();
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(spinnerIn(submit)).not.toBeNull();
-  expect(submit.textContent).toBe("Send reset link");
+  expect(submit.textContent).toBe("Send Reset Link");
 });
 
 /** A reply held until `answer` is called with what Better Auth's client resolves with. */
@@ -180,14 +180,14 @@ test.each([
 
   fireEvent.click(sendLink());
   await answerAt(at, swap, () => reply.answer(ok()), sendLink,
-    () => screen.queryByRole("heading", { name: "Check your email" }));
+    () => screen.queryByRole("heading", { name: "Check Your Email" }));
 });
 
 // ---- /reset-password (AC5–AC8) ----
 
-const newPassword = () => screen.getByLabelText("New password") as HTMLInputElement;
-const confirm = () => screen.getByLabelText("Confirm new password") as HTMLInputElement;
-const save = () => button("Save new password");
+const newPassword = () => screen.getByLabelText("New Password") as HTMLInputElement;
+const confirm = () => screen.getByLabelText("Confirm New Password") as HTMLInputElement;
+const save = () => button("Save New Password");
 const BROKEN = "This link is broken or has expired";
 
 /** Open /reset-password the way the email's link does (or with `hash` instead), and return a user. */
@@ -213,7 +213,7 @@ test("reset-password reads the token from the URL fragment, clears the fragment 
   expect(window.location.href).not.toContain(TOKEN);
   expect(document.documentElement.outerHTML).not.toContain(TOKEN);
 
-  expect(screen.getByRole("heading", { level: 1, name: "Set a new password" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: "Set a New Password" })).toBeTruthy();
   expect(newPassword().type).toBe("password");
   expect(newPassword().autocomplete).toBe("new-password");
   expect(description(newPassword())).toBe("At least 8 characters");
@@ -232,18 +232,18 @@ test("reset-password reads the token from the URL fragment, clears the fragment 
 test("before the fragment is read (the server's HTML), the page shows neither the form's fields nor the broken state", () => {
   const html = renderToString(<ResetPasswordPage />);
 
-  expect(html).toContain("Set a new password");
+  expect(html).toContain("Set a New Password");
   expect(html).not.toContain(BROKEN);
-  expect(html).not.toContain("Get a new link");
+  expect(html).not.toContain("Get a New Link");
 });
 
 test("a link without a token shows the broken state with Get a new link", async () => {
   await openLink("");
 
   expect(screen.getByText(BROKEN)).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Get a new link" }).getAttribute("href")).toBe("/forgot-password");
-  expect(screen.queryByLabelText("New password")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save new password" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Get a New Link" }).getAttribute("href")).toBe("/forgot-password");
+  expect(screen.queryByLabelText("New Password")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save New Password" })).toBeNull();
 });
 
 test("a fragment without a token is cleared and shows the broken state", async () => {
@@ -258,8 +258,8 @@ test("an empty token counts as no token: the fragment is cleared and the broken 
 
   expect(window.location.hash).toBe("");
   expect(screen.getByText(BROKEN)).toBeTruthy();
-  expect(screen.queryByLabelText("New password")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save new password" })).toBeNull();
+  expect(screen.queryByLabelText("New Password")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save New Password" })).toBeNull();
 });
 
 test.each([["no fragment", ""], ["a fragment without a token", "#other=1"], ["an empty token", "#token="]])(
@@ -344,9 +344,9 @@ test("after a reset with another account still signed in, it stays and says to s
   const notice = await screen.findByRole("status");
   expect(notice.textContent).toBe("Password changed. Sign out to sign in with the new password.");
   expect(router.replace).not.toHaveBeenCalled();
-  expect(screen.queryByLabelText("New password")).toBeNull();
+  expect(screen.queryByLabelText("New Password")).toBeNull();
 
-  await user.click(button("Sign out"));
+  await user.click(button("Sign Out"));
   expect(out).toHaveBeenCalledTimes(1);
   expect(router.replace).toHaveBeenCalledWith("/sign-in?reset=done");
 });
@@ -359,7 +359,7 @@ test("after a reset whose session read fails, it says the password changed with 
 
   await user.click(save());
   expect((await screen.findByRole("status")).textContent).toBe("Password changed. Sign in with your new password.");
-  expect(within(screen.getByRole("main")).getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+  expect(within(screen.getByRole("main")).getByRole("link", { name: "Sign In" }).getAttribute("href")).toBe("/sign-in");
   expect(router.replace).not.toHaveBeenCalled();
 });
 
@@ -371,8 +371,8 @@ test("a used or expired token (400 INVALID_TOKEN) shows the broken state with fo
   await user.click(save());
   const message = await screen.findByText(BROKEN);
   expect(document.activeElement).toBe(message);
-  expect(screen.getByRole("link", { name: "Get a new link" }).getAttribute("href")).toBe("/forgot-password");
-  expect(screen.queryByLabelText("New password")).toBeNull();
+  expect(screen.getByRole("link", { name: "Get a New Link" }).getAttribute("href")).toBe("/forgot-password");
+  expect(screen.queryByLabelText("New Password")).toBeNull();
   expect(session).not.toHaveBeenCalled();
 });
 
@@ -523,7 +523,7 @@ test("Couldn't sign out under the reset page's notice is 16px body text, as the 
   await user.click(save());
   await screen.findByRole("status");
 
-  await user.click(button("Sign out"));
+  await user.click(button("Sign Out"));
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toBe("Couldn't sign out. Try again.");
   expect(getComputedStyle(alert).fontSize).toBe("16px");

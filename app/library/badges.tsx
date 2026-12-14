@@ -2,6 +2,7 @@
 import { Circle, CircleCheck, Contrast } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { CatalogTitle } from "@/lib/tmdb";
+import { CardLabel } from "./card-label";
 import type { LibraryItem } from "./types";
 
 export const UNAVAILABLE = "Title unavailable right now";
@@ -101,10 +102,10 @@ export function QuoteMark({ className }: { className?: string }) {
   );
 }
 
-/** An entry's words beside its poster: title, year · medium, a show's progress or "New season" hint, status chip,
- *  score ring and the take bubble. */
+/** An entry's words beside its poster: title, year · medium, a show's progress and its label (Caught Up, New Episode,
+ *  New Season), status chip, score ring and the take bubble. */
 export function EntryBody({ item }: {
-  item: Pick<LibraryItem, "status" | "rating" | "take" | "title" | "progress">;
+  item: Pick<LibraryItem, "status" | "rating" | "take" | "title" | "progress" | "progressLabel">;
 }) {
   const { title } = item;
   return (
@@ -113,8 +114,9 @@ export function EntryBody({ item }: {
       <span className="lib-details">
         {title && <span className="lib-meta">{titleMeta(title)}</span>}
         {item.status === "watching" && item.progress && (
-          <span className="lib-progress">Watched up to {item.progress}</span>
+          <span className="lib-progress">Watched Up to {item.progress}</span>
         )}
+        <CardLabel label={item.progressLabel ?? null} />
         <span className="lib-badges">
           <StatusChip status={item.status} />
           <ScoreRing rating={item.rating} />
@@ -132,7 +134,7 @@ export function EntryBody({ item }: {
   );
 }
 
-/** A search result's row: poster, name, year · medium, and "In library" with its status once logged. */
+/** A search result's row: poster, name, year · medium, and "In Library" with its status once logged. */
 export function ResultContent({ title, logged, status }: {
   title: CatalogTitle | null;
   logged: boolean;
@@ -147,7 +149,7 @@ export function ResultContent({ title, logged, status }: {
       </span>
       {logged && (
         <span className="lib-result-logged">
-          <span>In library</span>
+          <span>In Library</span>
           {status && <StatusChip status={status} />}
         </span>
       )}

@@ -5,7 +5,7 @@ import { getSignedInEmail } from "@/lib/dal";
 import { ConfirmEmailForm } from "./confirm-email-form";
 
 export const metadata: Metadata = {
-  title: "Confirm your email · MyTake",
+  title: "Confirm Your Email · MyTake",
 };
 
 // The confirm email's link lands here with the token in its fragment. next.config.ts answers with no-referrer and
@@ -16,7 +16,7 @@ export default function ConfirmEmailPage() {
     <SitePage>
       <SiteHeader />
       <main className="auth">
-        <h1 className="auth-title">Confirm your email</h1>
+        <h1 className="auth-title">Confirm Your Email</h1>
         <Suspense fallback={null}>
           <ConfirmEmailForm signedInAs={getSignedInEmail()} />
         </Suspense>

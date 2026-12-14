@@ -1,5 +1,5 @@
 // The show page's way in (F5 slice 5): the library card's progress line (R8, AC9), the edit panel's
-// "Open show" handle with its three double bounces (contract Motion 1), the page slide (Motion 2) and the panel's
+// "Open Show" handle with its three double bounces (contract Motion 1), the page slide (Motion 2) and the panel's
 // Watchlist confirm (AC7).
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi, type Mock } from "vitest";
@@ -73,23 +73,23 @@ async function openByPointer(item: LibraryItem, others: LibraryItem[] = []) {
 test("cards: Watched up to S2E5, Ep 1071 for a one-season show, no old hint on a Watched show (R8)", async () => {
   await renderLibrary([watchingShow, longShow, watchedShow, film]);
 
-  expect(within(card("Paper Maze")).getByText("Watched up to S2E5")).toBeTruthy();
-  expect(within(card("Long Voyage")).getByText("Watched up to Ep 1071")).toBeTruthy();
-  expect(within(card("Quiet Lake")).queryByText("New season")).toBeNull();
-  expect(within(card("Quiet Lake")).queryByText(/Watched up to/)).toBeNull();
-  expect(within(card("Copper Kite")).queryByText(/Watched up to|New season/)).toBeNull();
+  expect(within(card("Paper Maze")).getByText("Watched Up to S2E5")).toBeTruthy();
+  expect(within(card("Long Voyage")).getByText("Watched Up to Ep 1071")).toBeTruthy();
+  expect(within(card("Quiet Lake")).queryByText("New Season")).toBeNull();
+  expect(within(card("Quiet Lake")).queryByText(/Watched Up to/)).toBeNull();
+  expect(within(card("Copper Kite")).queryByText(/Watched Up to|New Season/)).toBeNull();
 });
 
 test("a Watching card with no ticks shows nothing extra", async () => {
   await renderLibrary([{ ...watchingShow, progress: null }]);
 
-  expect(within(card("Paper Maze")).queryByText(/Watched up to|New season/)).toBeNull();
+  expect(within(card("Paper Maze")).queryByText(/Watched Up to|New Season/)).toBeNull();
 });
 
 test("the edit panel of a show has the Open show handle, a link with prefetch off; films and adds don't", async () => {
   const { dialog } = await openByPointer(watchingShow, [film]);
 
-  const handle = within(dialog).getByRole("link", { name: "Open show" });
+  const handle = within(dialog).getByRole("link", { name: "Open Show" });
   expect(handle.getAttribute("href")).toBe(`/shows/${watchingShow.id}`);
   expect(handle.getAttribute("data-prefetch")).toBe("false");
 });
@@ -97,7 +97,7 @@ test("the edit panel of a show has the Open show handle, a link with prefetch of
 test("no handle on a film's panel", async () => {
   const { dialog } = await openByPointer(film);
 
-  expect(within(dialog).queryByRole("link", { name: "Open show" })).toBeNull();
+  expect(within(dialog).queryByRole("link", { name: "Open Show" })).toBeNull();
 });
 
 test("the handle bounces three times, 2 s apart from 0.4 s, all motion over within 5 s (Motion 1, WCAG 2.2.2)", async () => {
@@ -124,7 +124,7 @@ test("the handle bounces three times, 2 s apart from 0.4 s, all motion over with
 test("after the third bounce nothing replays: hover and leave don't restart it (C12)", async () => {
   const { dialog } = await openByPointer(watchingShow);
   const [{ animation }] = handleBounces();
-  const handle = within(dialog).getByRole("link", { name: "Open show" });
+  const handle = within(dialog).getByRole("link", { name: "Open Show" });
 
   animation.dispatchEvent(new Event("finish"));
   fireEvent.pointerEnter(handle);
@@ -137,7 +137,7 @@ test("the bounce ends at 5 s even after a pause, and never resumes past it (C12)
   onTestFinished(() => { vi.useRealTimers(); });
   const { dialog } = await openByPointer(watchingShow);
   const [{ animation }] = handleBounces();
-  const handle = within(dialog).getByRole("link", { name: "Open show" });
+  const handle = within(dialog).getByRole("link", { name: "Open Show" });
 
   fireEvent.pointerEnter(handle); // paused mid-bounce, then the pointer stays past 5 s
   expect(animation.pause).toHaveBeenCalledTimes(1);
@@ -151,7 +151,7 @@ test("the bounce ends at 5 s even after a pause, and never resumes past it (C12)
 test("the bounce pauses while the pointer is on the handle or a field has focus, and stops when the panel closes", async () => {
   const { user, dialog } = await openByPointer(watchingShow);
   const [{ animation }] = handleBounces();
-  const handle = within(dialog).getByRole("link", { name: "Open show" });
+  const handle = within(dialog).getByRole("link", { name: "Open Show" });
 
   fireEvent.pointerEnter(handle);
   expect(animation.pause).toHaveBeenCalledTimes(1);
@@ -202,7 +202,7 @@ test("a pointer click on the handle starts the page slide and the navigation at 
   render(<ShowSlideHost />); // lives in the root layout, so the arriving page outlasts the library
   const { user, dialog } = await openByPointer(watchingShow);
 
-  await user.click(within(dialog).getByRole("link", { name: "Open show" }));
+  await user.click(within(dialog).getByRole("link", { name: "Open Show" }));
   expect(push).toHaveBeenCalledWith(`/shows/${watchingShow.id}`);
   expect(transition).toHaveBeenCalledTimes(1);
   expect(push.mock.invocationCallOrder[0]).toBeLessThan(transition.mock.invocationCallOrder[0]);
@@ -219,19 +219,19 @@ test("while the page's loading state rides in, the library under it is inert: no
   render(<ShowSlideHost />);
   const { user, dialog } = await openByPointer(watchingShow);
 
-  await user.click(within(dialog).getByRole("link", { name: "Open show" }));
+  await user.click(within(dialog).getByRole("link", { name: "Open Show" }));
   const focusable = "a[href], button, input, select, textarea, [tabindex]";
   const hiddenFocusable = [...document.querySelectorAll(`[aria-hidden="true"]:is(${focusable}), [aria-hidden="true"] :is(${focusable})`)];
   expect(hiddenFocusable.length).toBeGreaterThan(0); // the panel's focus guards and the page behind it
   for (const element of hiddenFocusable) expect(element.closest("[inert]"), element.outerHTML.slice(0, 80)).toBeTruthy();
-  expect(within(dialog).getByRole("link", { name: "Open show", hidden: true }).closest("[inert]")).toBeTruthy();
+  expect(within(dialog).getByRole("link", { name: "Open Show", hidden: true }).closest("[inert]")).toBeTruthy();
 });
 
 test("Enter or Space on the handle navigates without the slide (C12)", async () => {
   const transition = vi.fn();
   Object.assign(document, { startViewTransition: transition });
   const { user, dialog } = await openByPointer(watchingShow);
-  const handle = within(dialog).getByRole("link", { name: "Open show" });
+  const handle = within(dialog).getByRole("link", { name: "Open Show" });
 
   handle.focus();
   await user.keyboard("{Enter}");
@@ -251,7 +251,7 @@ test("the panel's Watchlist confirm: both counts, OK resubmits with the revision
   const { user, dialog } = await openByPointer(watchingShow);
 
   await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
   expect(Object.fromEntries(update.mock.calls[0][0]).progressRevision).toBeUndefined();
   let confirm = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
   expect(within(confirm).getByText("This deletes 14 ticked episodes and 2 season ratings.")).toBeTruthy();
@@ -274,12 +274,12 @@ test("AC15 Cancel on the panel's Watchlist confirm keeps the take", async () => 
   const { user, dialog } = await openByPointer({ ...watchingShow, take: "Slow start, great finish." });
 
   await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
-  expect(within(dialog).queryByRole("textbox", { name: "Your take" })).toBeNull();
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  expect(within(dialog).queryByRole("textbox", { name: "Your Take" })).toBeNull();
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
   await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await user.click(within(dialog).getByRole("button", { name: "Watching" }));
-  expect((within(dialog).getByRole("textbox", { name: "Your take" }) as HTMLTextAreaElement).value)
+  expect((within(dialog).getByRole("textbox", { name: "Your Take" }) as HTMLTextAreaElement).value)
     .toBe("Slow start, great finish.");
 });
 
@@ -288,7 +288,7 @@ test("Cancel on the panel's confirm keeps the panel open and saves nothing", asy
   const { user, dialog } = await openByPointer(watchingShow);
 
   await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
-  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
   const confirm = await screen.findByRole("alertdialog");
   expect(within(confirm).getByText("This deletes 1 ticked episode and no season ratings.")).toBeTruthy();
   await user.click(within(confirm).getByRole("button", { name: "Cancel" }));

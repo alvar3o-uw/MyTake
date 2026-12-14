@@ -22,7 +22,7 @@ const BOUNCE_KEYFRAMES: Keyframe[] = [
   { offset: 1, transform: "translateX(0px)" },
 ];
 
-/** The edit panel's way to the show page (R14): a vertical "Open show" handle down the panel's right edge, a link
+/** The edit panel's way to the show page (R14): a vertical "Open Show" handle down the panel's right edge, a link
  *  to /shows/<entry id> with prefetch off (the page costs TMDB calls). A pointer click slides the page in (Motion 2);
  *  Enter or Space navigate without it. `bounce`: the panel opened from a pointer (not the keyboard or the URL). */
 export function ShowHandle({ id, bounce }: { id: string; bounce: boolean }) {
@@ -100,7 +100,7 @@ export function ShowHandle({ id, bounce }: { id: string; bounce: boolean }) {
   return (
     <Link ref={ref} href={href} prefetch={false} className="lib-handle" onClick={open} onKeyDown={key}>
       <ChevronLeft aria-hidden="true" strokeWidth={2.5} />
-      <span className="lib-handle-label">Open show</span>
+      <span className="lib-handle-label">Open Show</span>
       <ChevronLeft aria-hidden="true" strokeWidth={2.5} />
     </Link>
   );

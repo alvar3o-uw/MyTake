@@ -144,6 +144,49 @@ function ratings(id: string) {
 
 const first = { seasonNumber: 1, tmdbEpisodeId: 1100 };
 const last = { seasonNumber: 2, tmdbEpisodeId: 1201 };
+
+test("R1 failure writing touched fields rolls back the status and its progress", async () => {
+  const entry = await add();
+  const { id } = entry;
+  const fields = { id, status: "watched", rating: "8.5" };
+  expect.soft(await actions.saveShowEditsAction?.(form({ ...fields, rating: "8.55" }))).toEqual(invalid);
+  await pg.exec(`
+    CREATE FUNCTION reject_fixture_take() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'fixture take write failed'; END $$;
+    CREATE TRIGGER reject_fixture_take BEFORE UPDATE ON entries FOR EACH ROW
+    WHEN (NEW.take = 'Reject this take') EXECUTE FUNCTION reject_fixture_take();
+  `);
+  try {
+    const result = await actions.saveShowEditsAction?.(form({ ...fields, take: "Reject this take" }))
+      .catch((error: unknown) => error);
+    expect.soft(result).toBeInstanceOf(Error);
+    expect.soft(await dal.getEntry(id)).toMatchObject(entry);
+    expect.soft(await ticks(id)).toEqual([]);
+    expect.soft(revalidatePath).not.toHaveBeenCalled();
+  } finally {
+    await pg.exec("DROP TRIGGER reject_fixture_take ON entries; DROP FUNCTION reject_fixture_take()");
+  }
+  expect(await actions.saveShowEditsAction?.(form({ ...fields, take: "Valid take" }))).toMatchObject({
+    ok: true, entry: { status: "watched", rating: 85, take: "Valid take" },
+  });
+  expect(await tickNumbers(id)).toEqual(aired);
+  expect(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
+});
+
+test("R1 partial saves scope the show to its owner and refuse fields on Watchlist", async () => {
+  const { id } = await add("watchlist");
+  const fields = form({ id, take: "A take" });
+  requestHeaders = other;
+  expect.soft(await actions.saveShowEditsAction?.(fields)).toEqual({ ok: false, error: "entry-not-found" });
+  requestHeaders = owner;
+  expect.soft(await actions.saveShowEditsAction?.(fields)).toEqual({ ok: false, error: "on-watchlist" });
+  expect.soft(await dal.getEntry(id)).toMatchObject({ status: "watchlist", take: null });
+  expect(revalidatePath).not.toHaveBeenCalled();
+
+  expect(await actions.saveShowEditsAction?.(form({ id, status: "watching", take: "A take" }))).toMatchObject({
+    ok: true, entry: { status: "watching", take: "A take" },
+  });
+});
 const firstSeason = { seasonNumber: 1, tmdbSeasonId: 501 };
 const seasonTwo = { seasonNumber: 2, tmdbSeasonId: 502 };
 const aired = [[1, 1], [1, 3], [2, 1], [2, 2]];
@@ -451,11 +494,17 @@ test("L2 AC6 Untick from here removes the current TMDB range by ID and keeps unl
   const input = form({ id, seasonNumber: 2, tmdbEpisodeId: 1205 });
 
   const result = await actions.untickFromHereAction(input);
-  expect(result).toMatchObject({ ok: true, entry: { status: "watching", progressRevision: 2 } });
+  const deletedIds = [1101, 1205, 1206, 1300, 1301, 1302, 1303];
+  expect.soft(result).toMatchObject({
+    ok: true, entry: { status: "watching", progressRevision: 2 },
+    deletedTmdbEpisodeIds: expect.arrayContaining(deletedIds),
+  });
+  if (!result.ok) throw new Error("Untick from Here failed");
+  expect.soft(result.deletedTmdbEpisodeIds).toHaveLength(deletedIds.length);
   const kept = before.filter(({ tmdbEpisodeId }) => [1100, 1200, 1201, 1202, 1203, 1204, 1207, 1304].includes(tmdbEpisodeId));
   expect(await ticks(id)).toEqual(kept);
   expect(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
-  expect(await actions.untickFromHereAction(input)).toEqual(result);
+  expect(await actions.untickFromHereAction(input)).toEqual({ ...result, deletedTmdbEpisodeIds: [] });
   expect(await ticks(id)).toEqual(kept);
 });
 
@@ -720,6 +769,99 @@ test("C1 status-only action keeps concurrent Watched edits and L3 AC9 clears the
   expect(await ratings(id)).toEqual([]);
 });
 
+test.each(["watching", "watched"] as const)("L6 AC16 rating and take saves preserve %s show progress", async (status) => {
+  const { id } = await add(status);
+  if (status === "watching") await dal.tickEpisode({ id, ...first });
+  await dal.updateEntry({ id, status, rating: "8", take: "Original take" });
+  const before = await dal.getEntry(id);
+  expect(before).toMatchObject({ status, rating: 80, take: "Original take", progressRevision: 1 });
+  const beforeTicks = await ticks(id);
+  expect(beforeTicks).not.toHaveLength(0);
+
+  const rated = { ...before, rating: 0 };
+  expect(await dal.saveEntryField(id, "rating", " 0.0 ")).toMatchObject({ ok: true, entry: { id, status, rating: 0 } });
+  expect(await ticks(id)).toEqual(beforeTicks);
+  expect(await dal.getEntry(id)).toEqual(rated);
+
+  const take = " " + "x".repeat(497) + "🎬 ";
+  const reviewed = { ...rated, take };
+  expect(await actions.saveEntryFieldAction(id, "take", take)).toMatchObject({ ok: true, entry: { id, status, take } });
+  expect(await ticks(id)).toEqual(beforeTicks);
+  expect(await dal.getEntry(id)).toEqual(reviewed);
+  expect(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
+});
+
+test.each([["blank", "", "  "], ["null", null, null]] as const)("%s field saves clear a started film's rating and take independently", async (_, rating, take) => {
+  const { id, status } = await add("watched", film);
+  await dal.updateEntry({ id, status, rating: "8", take: "Original take" });
+  const before = await dal.getEntry(id);
+  expect(before).toMatchObject({ status, rating: 80, take: "Original take" });
+
+  expect(await actions.saveEntryFieldAction(id, "rating", rating)).toMatchObject({ ok: true, entry: { rating: null } });
+  expect(await dal.getEntry(id)).toEqual({ ...before, rating: null });
+  expect(await actions.saveEntryFieldAction(id, "take", take)).toMatchObject({ ok: true, entry: { take: null } });
+  expect(await dal.getEntry(id)).toEqual({ ...before, rating: null, take: null });
+  expect(revalidatePath.mock.calls).toEqual([["/library"], ["/library"]]);
+});
+
+test.each(["rating", "take"] as const)("L7 an omitted %s value is invalid and leaves the entry untouched", async (field) => {
+  const { id, status } = await add("watched", film);
+  await dal.updateEntry({ id, status, rating: "8", take: "Original take" });
+  const before = await dal.getEntry(id);
+  expect(before).toMatchObject({ rating: 80, take: "Original take" });
+
+  // @ts-expect-error Exercise the action at runtime without its required third argument.
+  expect.soft(await actions.saveEntryFieldAction(id, field)).toEqual(invalid);
+  expect.soft(await dal.getEntry(id)).toEqual(before);
+  expect.soft(await dal.saveEntryField(id, field, undefined)).toEqual(invalid);
+  expect.soft(await dal.getEntry(id)).toEqual(before);
+  expect(revalidatePath).not.toHaveBeenCalled();
+});
+
+test("L6 AC16 Watchlist refuses rating and take saves with a distinct result", async () => {
+  const { id } = await add("watchlist");
+  const before = await dal.getEntry(id);
+  const refused = { ok: false, error: "on-watchlist" };
+  expect(await dal.saveEntryField(id, "rating", "8")).toEqual(refused);
+  expect(await actions.saveEntryFieldAction(id, "take", "A take")).toEqual(refused);
+  expect(await dal.getEntry(id)).toEqual(before);
+  expect(revalidatePath).not.toHaveBeenCalled();
+});
+
+test("L6 AC16 field saves reject invalid ratings, takes, ids and field names", async () => {
+  const { id } = await add();
+  const before = await dal.getEntry(id);
+  for (const [field, value] of [
+    ["rating", "7.55"], ["rating", "10.1"], ["rating", "-0.1"],
+    ["take", "🎬".repeat(501)], ["take", "A\0take"],
+  ] as const) {
+    expect(await actions.saveEntryFieldAction(id, field, value)).toEqual(invalid);
+  }
+  expect(await dal.saveEntryField("invalid-id", "take", "A take")).toEqual(invalid);
+  expect(await dal.saveEntryField(id, "status", "watched")).toEqual(invalid);
+  expect(await dal.getEntry(id)).toEqual(before);
+  expect(revalidatePath).not.toHaveBeenCalled();
+});
+
+test("L6 AC16 another account cannot save either field", async () => {
+  const { id } = await add();
+  const before = await dal.getEntry(id);
+  requestHeaders = other;
+  const refused = { ok: false, error: "entry-not-found" };
+  expect(await dal.saveEntryField(id, "rating", "9.5")).toEqual(refused);
+  expect(await actions.saveEntryFieldAction(id, "take", "A take")).toEqual(refused);
+  requestHeaders = owner;
+  expect(await dal.getEntry(id)).toEqual(before);
+  expect(revalidatePath).not.toHaveBeenCalled();
+});
+
+test("L6 AC16 a signed-out field save requires a session", async () => {
+  const { id } = await add();
+  requestHeaders = new Headers();
+  await expect(actions.saveEntryFieldAction(id, "rating", "9.5")).rejects.toThrow("Unauthorized");
+  expect(revalidatePath).not.toHaveBeenCalled();
+});
+
 test.each(["watched", "mark-season", "tick-up-to", "rate-season"] as const)(
   "C4 %s renews copies it observes without incrementing revision for copy changes",
   async (operation) => {
@@ -797,4 +939,34 @@ test("L4 an incomplete scope fetches only the remaining seasons for completion",
 
   expect(await dal.tickUpToSeason({ id, ...seasonTwo })).toMatchObject({ ok: true, entry: { status: "watched" } });
   expect(batches()).toEqual([["season/1", "season/2"], ["season/3"]]);
+});
+
+test("R3 a status-only save advances the entry timestamp while keeping the progress revision", async () => {
+  const { id, progressRevision } = await add("watchlist");
+  const previous = new Date("2099-01-01T00:00:00Z");
+  await db.update(entries).set({ updatedAt: previous }).where(eq(entries.id, id));
+  const changed = await actions.setShowStatusAction(id, "watching");
+  expect(changed).toMatchObject({ ok: true, entry: { status: "watching", progressRevision } });
+  if (!changed.ok) throw new Error(changed.error);
+  expect(+changed.entry.updatedAt).toBeGreaterThan(+previous);
+  expect((await dal.getShow(id))?.header.updatedAt).toEqual(changed.entry.updatedAt);
+});
+
+test("N9 an episode tick changes progress without writing rating or take", async () => {
+  const { id } = await add();
+  await dal.updateEntry({ id, status: "watching", rating: "8", take: "Original take" });
+  await pg.exec(`
+    CREATE FUNCTION reject_fixture_fields() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'fixture progress write included a rating or take'; END $$;
+    CREATE TRIGGER reject_fixture_fields BEFORE UPDATE OF rating, take ON entries
+    FOR EACH ROW EXECUTE FUNCTION reject_fixture_fields();
+  `);
+  try {
+    expect(await actions.tickEpisodeAction(form({ id, ...first }))).toMatchObject({
+      ok: true, entry: { rating: 80, take: "Original take", progressRevision: 1 },
+    });
+    expect(await tickNumbers(id)).toEqual([[1, 1]]);
+  } finally {
+    await pg.exec("DROP TRIGGER reject_fixture_fields ON entries; DROP FUNCTION reject_fixture_fields()");
+  }
 });

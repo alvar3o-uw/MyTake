@@ -4,7 +4,7 @@ import { AuthForm } from "@/app/_site/auth-form";
 import { Notice, SiteFooter, SiteHeader, SitePage } from "@/app/_site/chrome";
 
 export const metadata: Metadata = {
-  title: "Sign in · MyTake",
+  title: "Sign In · MyTake",
 };
 
 type Search = Promise<{ reset?: string | string[]; verified?: string | string[] }>;
@@ -24,7 +24,7 @@ export default function SignInPage({ searchParams }: { searchParams?: Search }) 
     <SitePage>
       <SiteHeader current="/sign-in" />
       <main className="auth">
-        <h1 className="auth-title">Sign in to MyTake</h1>
+        <h1 className="auth-title">Sign In to MyTake</h1>
         {searchParams && (
           <Suspense fallback={null}>
             <Arrived searchParams={searchParams} />

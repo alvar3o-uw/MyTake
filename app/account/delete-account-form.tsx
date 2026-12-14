@@ -82,7 +82,7 @@ export function DeleteAccountForm() {
         onChange={(event) => edit(event.target.value)}
       />
       {alert && <p ref={alertRef} role="alert" tabIndex={-1} className="auth-alert">{alert}</p>}
-      <Submit busy={busy} variant="destructive">Delete account</Submit>
+      <Submit busy={busy} variant="destructive">Delete Account</Submit>
     </form>
   );
 }

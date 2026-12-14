@@ -15,7 +15,7 @@ import { useWide } from "./hooks";
 
 type Sort = LibraryQuery["sort"];
 
-const sortNames: Record<Sort, string> = { rating: "Your rating", title: "Title A–Z", recent: "Recently added" };
+const sortNames: Record<Sort, string> = { rating: "Your Rating", title: "Title A–Z", recent: "Recently Added" };
 const sortItems = Object.entries(sortNames).map(([value, label]) => ({ value: value as Sort, label }));
 
 /** The head's count line: every match (not just this page's) and the sort, "24 titles · Your rating". */

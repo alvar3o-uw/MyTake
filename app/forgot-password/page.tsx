@@ -3,7 +3,7 @@ import { SiteFooter, SiteHeader, SitePage } from "@/app/_site/chrome";
 import { ForgotPasswordForm } from "./forgot-password-form";
 
 export const metadata: Metadata = {
-  title: "Reset your password · MyTake",
+  title: "Reset Your Password · MyTake",
 };
 
 // Open to everyone, signed in or not (proxy.ts doesn't look at it).
@@ -12,7 +12,7 @@ export default function ForgotPasswordPage() {
     <SitePage>
       <SiteHeader />
       <main className="auth">
-        <h1 className="auth-title">Reset your password</h1>
+        <h1 className="auth-title">Reset Your Password</h1>
         <ForgotPasswordForm />
       </main>
       <SiteFooter />
