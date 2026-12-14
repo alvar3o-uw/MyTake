@@ -139,7 +139,8 @@ test("a take save sends only the take: click the take, edit, Save", async () => 
   expect(update).not.toHaveBeenCalled();
   await waitFor(() => expect(screen.queryByRole("textbox", { name: "Your Take" })).toBeNull());
   expect(screen.getByText("Slow start, great finale.")).toBeTruthy();
-  expect(document.activeElement).toBe(button("Your Take: Slow start, great finale. Edit Take"));
+  // Focus comes back in an effect after the editor leaves, a step after the textbox goes.
+  await waitFor(() => expect(document.activeElement).toBe(button("Your Take: Slow start, great finale. Edit Take")));
 });
 
 test("Escape cancels either editor, nothing saved, focus back on its button", async () => {
