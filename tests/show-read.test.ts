@@ -158,15 +158,15 @@ test("AC1 header, current season, exact aired count and on-demand episodes with 
   const id = await entry({ progressRevision: 6 });
   await tick(id, 11, 1, 1);
   await rate(id, 702, 2);
-  expect(await dal.getShow(id)).toMatchObject({
+  expect.soft(await dal.getShow(id)).toMatchObject({
     header: {
       id, status: "watching", rating: 85, take: "Private take", progressRevision: 6,
       title: { name: "Signal", year: 2001, medium: "Anime", posterUrl: "https://image.tmdb.org/t/p/w500/signal.jpg" },
     },
     seasons: [
-      { seasonNumber: 1, id: 701, name: "Season 1", episodeCount: 2, airDate: past, aired: true, rating: null },
-      { seasonNumber: 2, id: 702, name: "Season 2", episodeCount: 2, airDate: past, aired: true, rating: 75 },
-      { seasonNumber: 3, id: 703, name: "Season 3", episodeCount: 1, airDate: future, aired: false, rating: null },
+      { seasonNumber: 1, id: 701, name: "Season 1", episodeCount: 2, airedCount: 1, airDate: past, aired: true, rating: null },
+      { seasonNumber: 2, id: 702, name: "Season 2", episodeCount: 2, airedCount: 1, airDate: past, aired: true, rating: 75 },
+      { seasonNumber: 3, id: 703, name: "Season 3", episodeCount: 1, airedCount: 0, airDate: future, aired: false, rating: null },
     ],
     specials: null,
     openSeason: { seasonNumber: 2, episodes: [
@@ -176,6 +176,7 @@ test("AC1 header, current season, exact aired count and on-demand episodes with 
     progress: "S1E1", nextEpisode: { seasonNumber: 2, episodeNumber: 1, name: "Episode 21", id: 21 },
     airedCount: 2, tickedCount: 1, progressLabel: null, unavailable: false,
   });
+  expect(fetchTmdb).toHaveBeenCalledTimes(2);
   expect(await dal.getShowSeason(id, 1)).toMatchObject({
     seasonNumber: 1, unavailable: false, episodes: [{ id: 11, ticked: true }, { id: 12, ticked: false }],
   });
@@ -189,10 +190,12 @@ test("R7b/R8/R11 specials are separate and never count toward aired progress", a
   ];
   catalog(lists);
   const id = await entry({ status: "watched" });
-  expect(await dal.getShow(id)).toMatchObject({
+  const show = await dal.getShow(id);
+  expect(show).toMatchObject({
     progress: null, progressLabel: null, airedCount: 2, tickedCount: 0,
     specials: { id: 700, seasonNumber: 0, rating: null },
   });
+  expect(show?.specials).not.toHaveProperty("airedCount");
   await tick(id, 11, 1, 1071);
   expect(await dal.getShow(id)).toMatchObject({ progressLabel: null, progress: "S1E1071", tickedCount: 1 });
   expect(await dal.getShowSeason(id, 0)).toMatchObject({
@@ -443,6 +446,7 @@ test("C3 a readable season opens despite a failed peer, and expansion reuses the
   catalog([season(1, [episode(11, 1, 1)]), season(2, [episode(21, 2, 1)])], 2);
   expect.soft(await dal.getShow(id)).toMatchObject({
     unavailable: false, airedCount: null, tickedCount: 1,
+    seasons: [{ seasonNumber: 1, airedCount: 1 }, { seasonNumber: 2, airedCount: null }],
     openSeason: { seasonNumber: 1, episodes: [{ id: 11 }] },
   });
   const tmdb = await import("../lib/tmdb");

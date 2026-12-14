@@ -45,9 +45,9 @@ export const watching: ShowView = {
       posterUrl: "https://image.tmdb.org/t/p/w500/folded-street.jpg", stillUrl: null },
   },
   seasons: [
-    { id: 701, seasonNumber: 1, name: "Season 1", episodeCount: 3, airDate: "2022-02-17", aired: true, rating: 88 },
-    { id: 702, seasonNumber: 2, name: "Season 2", episodeCount: 4, airDate: "2025-01-16", aired: true, rating: null },
-    { id: 703, seasonNumber: 3, name: "Season 3", episodeCount: 0, airDate: null, aired: false, rating: null },
+    { id: 701, seasonNumber: 1, name: "Season 1", episodeCount: 3, airedCount: 3, airDate: "2022-02-17", aired: true, rating: 88 },
+    { id: 702, seasonNumber: 2, name: "Season 2", episodeCount: 4, airedCount: 3, airDate: "2025-01-16", aired: true, rating: null },
+    { id: 703, seasonNumber: 3, name: "Season 3", episodeCount: 0, airedCount: 0, airDate: null, aired: false, rating: null },
   ],
   specials: { id: 700, seasonNumber: 0, name: "Specials", episodeCount: 1, airDate: "2021-12-15", aired: true, rating: null },
   openSeason: { seasonNumber: 2, unavailable: false, episodes: seasonTwo },
@@ -100,7 +100,7 @@ export const finished: ShowView = {
 /** One long season: progress reads "Ep 3"; no specials. */
 export const oneSeason: ShowView = {
   ...watching,
-  seasons: [{ id: 801, seasonNumber: 1, name: "Season 1", episodeCount: 4, airDate: "2022-02-17", aired: true, rating: null }],
+  seasons: [{ id: 801, seasonNumber: 1, name: "Season 1", episodeCount: 4, airedCount: 4, airDate: "2022-02-17", aired: true, rating: null }],
   specials: null,
   openSeason: {
     seasonNumber: 1, unavailable: false,

@@ -451,11 +451,17 @@ test("L2 AC6 Untick from here removes the current TMDB range by ID and keeps unl
   const input = form({ id, seasonNumber: 2, tmdbEpisodeId: 1205 });
 
   const result = await actions.untickFromHereAction(input);
-  expect(result).toMatchObject({ ok: true, entry: { status: "watching", progressRevision: 2 } });
+  const deletedIds = [1101, 1205, 1206, 1300, 1301, 1302, 1303];
+  expect.soft(result).toMatchObject({
+    ok: true, entry: { status: "watching", progressRevision: 2 },
+    deletedTmdbEpisodeIds: expect.arrayContaining(deletedIds),
+  });
+  if (!result.ok) throw new Error("Untick from Here failed");
+  expect.soft(result.deletedTmdbEpisodeIds).toHaveLength(deletedIds.length);
   const kept = before.filter(({ tmdbEpisodeId }) => [1100, 1200, 1201, 1202, 1203, 1204, 1207, 1304].includes(tmdbEpisodeId));
   expect(await ticks(id)).toEqual(kept);
   expect(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
-  expect(await actions.untickFromHereAction(input)).toEqual(result);
+  expect(await actions.untickFromHereAction(input)).toEqual({ ...result, deletedTmdbEpisodeIds: [] });
   expect(await ticks(id)).toEqual(kept);
 });
 
@@ -724,33 +730,49 @@ test.each(["watching", "watched"] as const)("L6 AC16 rating and take saves prese
   const { id } = await add(status);
   if (status === "watching") await dal.tickEpisode({ id, ...first });
   await dal.updateEntry({ id, status, rating: "8", take: "Original take" });
-  const before = await dal.getShow(id);
-  if (!before) throw new Error("Show setup failed");
-  expect(before.header).toMatchObject({ status, rating: 80, take: "Original take", progressRevision: 1 });
-  expect(before.ticks).not.toHaveLength(0);
+  const before = await dal.getEntry(id);
+  expect(before).toMatchObject({ status, rating: 80, take: "Original take", progressRevision: 1 });
+  const beforeTicks = await ticks(id);
+  expect(beforeTicks).not.toHaveLength(0);
 
-  const rated = { ...before.header, rating: 0 };
+  const rated = { ...before, rating: 0 };
   expect(await dal.saveEntryField(id, "rating", " 0.0 ")).toMatchObject({ ok: true, entry: { id, status, rating: 0 } });
-  expect(await dal.getShow(id)).toMatchObject({ header: rated, ticks: before.ticks });
+  expect(await ticks(id)).toEqual(beforeTicks);
+  expect(await dal.getEntry(id)).toEqual(rated);
 
   const take = " " + "x".repeat(497) + "🎬 ";
   const reviewed = { ...rated, take };
   expect(await actions.saveEntryFieldAction(id, "take", take)).toMatchObject({ ok: true, entry: { id, status, take } });
-  expect(await dal.getShow(id)).toMatchObject({ header: reviewed, ticks: before.ticks });
+  expect(await ticks(id)).toEqual(beforeTicks);
+  expect(await dal.getEntry(id)).toEqual(reviewed);
   expect(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
 });
 
-test("L6 AC16 blank field saves clear a started film's rating and take independently", async () => {
+test.each([["blank", "", "  "], ["null", null, null]] as const)("%s field saves clear a started film's rating and take independently", async (_, rating, take) => {
   const { id, status } = await add("watched", film);
   await dal.updateEntry({ id, status, rating: "8", take: "Original take" });
   const before = await dal.getEntry(id);
   expect(before).toMatchObject({ status, rating: 80, take: "Original take" });
 
-  expect(await actions.saveEntryFieldAction(id, "rating", "")).toMatchObject({ ok: true, entry: { rating: null } });
+  expect(await actions.saveEntryFieldAction(id, "rating", rating)).toMatchObject({ ok: true, entry: { rating: null } });
   expect(await dal.getEntry(id)).toEqual({ ...before, rating: null });
-  expect(await actions.saveEntryFieldAction(id, "take", "  ")).toMatchObject({ ok: true, entry: { take: null } });
+  expect(await actions.saveEntryFieldAction(id, "take", take)).toMatchObject({ ok: true, entry: { take: null } });
   expect(await dal.getEntry(id)).toEqual({ ...before, rating: null, take: null });
   expect(revalidatePath.mock.calls).toEqual([["/library"], ["/library"]]);
+});
+
+test.each(["rating", "take"] as const)("L7 an omitted %s value is invalid and leaves the entry untouched", async (field) => {
+  const { id, status } = await add("watched", film);
+  await dal.updateEntry({ id, status, rating: "8", take: "Original take" });
+  const before = await dal.getEntry(id);
+  expect(before).toMatchObject({ rating: 80, take: "Original take" });
+
+  // @ts-expect-error Exercise the action at runtime without its required third argument.
+  expect.soft(await actions.saveEntryFieldAction(id, field)).toEqual(invalid);
+  expect.soft(await dal.getEntry(id)).toEqual(before);
+  expect.soft(await dal.saveEntryField(id, field, undefined)).toEqual(invalid);
+  expect.soft(await dal.getEntry(id)).toEqual(before);
+  expect(revalidatePath).not.toHaveBeenCalled();
 });
 
 test("L6 AC16 Watchlist refuses rating and take saves with a distinct result", async () => {
