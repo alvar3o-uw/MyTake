@@ -1,4 +1,4 @@
-// The show page's way in (F5 slice 5): the library card's progress line and hint (R8, AC9), the edit panel's
+// The show page's way in (F5 slice 5): the library card's progress line (R8, AC9), the edit panel's
 // "Open show" handle with its three double bounces (contract Motion 1), the page slide (Motion 2) and the panel's
 // Watchlist confirm (AC7).
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -26,16 +26,16 @@ vi.mock("next/link", () => ({
 
 const update = vi.mocked(updateEntryAction);
 
-const watchingShow: LibraryItem = { ...paperMaze, progress: "S2E5", newSeason: false };
+const watchingShow: LibraryItem = { ...paperMaze, progress: "S2E5", progressLabel: null };
 const longShow: LibraryItem = {
-  ...paperMaze, id: "0b6c9a52-6f0e-4d7c-9a51-5d0f2f4f0a05", tmdbId: 98124005, progress: "Ep 1071", newSeason: false,
+  ...paperMaze, id: "0b6c9a52-6f0e-4d7c-9a51-5d0f2f4f0a05", tmdbId: 98124005, progress: "Ep 1071", progressLabel: null,
   title: { ...paperMaze.title!, id: 98124005, name: "Long Voyage", medium: "Anime" },
 };
 const watchedShow: LibraryItem = {
   ...paperMaze, id: "0b6c9a52-6f0e-4d7c-9a51-5d0f2f4f0a06", tmdbId: 98124006, status: "watched", rating: 85,
-  progress: null, newSeason: true, title: { ...paperMaze.title!, id: 98124006, name: "Quiet Lake" },
+  progress: null, progressLabel: null, title: { ...paperMaze.title!, id: 98124006, name: "Quiet Lake" },
 };
-const film: LibraryItem = { ...copperKite, progress: null, newSeason: false };
+const film: LibraryItem = { ...copperKite, progress: null, progressLabel: null };
 
 /** A running animation as the handle sees it: its timing read back from its effect, and a "finish" event. */
 type FakeAnimation = EventTarget & { pause: Mock; play: Mock; cancel: Mock; effect: { getTiming: () => EffectTiming } };
@@ -70,12 +70,12 @@ async function openByPointer(item: LibraryItem, others: LibraryItem[] = []) {
   return { user, dialog };
 }
 
-test("cards: Watched up to S2E5, Ep 1071 for a one-season show, New season on a Watched show (R8, AC9)", async () => {
+test("cards: Watched up to S2E5, Ep 1071 for a one-season show, no old hint on a Watched show (R8)", async () => {
   await renderLibrary([watchingShow, longShow, watchedShow, film]);
 
   expect(within(card("Paper Maze")).getByText("Watched up to S2E5")).toBeTruthy();
   expect(within(card("Long Voyage")).getByText("Watched up to Ep 1071")).toBeTruthy();
-  expect(within(card("Quiet Lake")).getByText("New season")).toBeTruthy();
+  expect(within(card("Quiet Lake")).queryByText("New season")).toBeNull();
   expect(within(card("Quiet Lake")).queryByText(/Watched up to/)).toBeNull();
   expect(within(card("Copper Kite")).queryByText(/Watched up to|New season/)).toBeNull();
 });

@@ -45,7 +45,10 @@ drizzle/      Versioned PostgreSQL migrations
 tests/        Vitest unit, integration (PGlite), and screen-component tests
 check         Local/CI quality gate (gitleaks, eslint, next build, session-log probe, vitest)
 deploy        Migration-gated staged production deploy script for Vercel
+tools/        Maintenance and local verification scripts
 ```
+
+Use `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --conditions=react-server tools/reconcile-progress.ts --host <database-host> --preview <new-file-outside-repo>` with `DATABASE_URL` and `TMDB_READ_ACCESS_TOKEN` in the environment. After Alvaro approves the preview, replace `--preview <file>` with `--apply <file> --only <comma-separated-entry-ids>`.
 
 ## Run locally
 

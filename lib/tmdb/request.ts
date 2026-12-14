@@ -1,10 +1,12 @@
 import "server-only";
 
 export class TmdbError extends Error {
+  readonly code: "not-found" | "unavailable";
   readonly digest: string;
 
-  constructor(readonly code: "not-found" | "unavailable") {
+  constructor(code: "not-found" | "unavailable") {
     super(code === "not-found" ? "TMDB title not found" : "TMDB unavailable", { cause: undefined });
+    this.code = code;
     this.name = "TmdbError";
     this.digest = `MYTAKE_TMDB_${code}`;
   }

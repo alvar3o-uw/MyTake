@@ -104,7 +104,7 @@ export function QuoteMark({ className }: { className?: string }) {
 /** An entry's words beside its poster: title, year · medium, a show's progress or "New season" hint, status chip,
  *  score ring and the take bubble. */
 export function EntryBody({ item }: {
-  item: Pick<LibraryItem, "status" | "rating" | "take" | "title" | "progress" | "newSeason">;
+  item: Pick<LibraryItem, "status" | "rating" | "take" | "title" | "progress">;
 }) {
   const { title } = item;
   return (
@@ -115,7 +115,6 @@ export function EntryBody({ item }: {
         {item.status === "watching" && item.progress && (
           <span className="lib-progress">Watched up to {item.progress}</span>
         )}
-        {item.status === "watched" && item.newSeason && <span className="lib-new-season">New season</span>}
         <span className="lib-badges">
           <StatusChip status={item.status} />
           <ScoreRing rating={item.rating} />

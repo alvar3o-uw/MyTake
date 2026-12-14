@@ -1,8 +1,8 @@
 import { Pool, type PoolClient } from "@neondatabase/serverless";
 import { sql } from "drizzle-orm";
 import { drizzle, type NeonDatabase } from "drizzle-orm/neon-serverless";
-import type { getDb } from "./index";
-import * as schema from "./schema";
+import type { getDb } from "./index.ts";
+import * as schema from "./schema.ts";
 
 const timeouts = [
   "SET LOCAL statement_timeout = '10s'",

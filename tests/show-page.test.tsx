@@ -119,11 +119,11 @@ test("specials open as a list without ticks (R11)", async () => {
   expect(screen.queryByRole("checkbox", { name: /S0E1/ })).toBeNull();
 });
 
-test("Watched with a new season shows the hint", async () => {
+test("Watched with a new season still shows the next episode", async () => {
   await renderShow(watchedNewSeason);
 
   expect(screen.getByRole("heading", { level: 2, name: "Watched up to S1E3" })).toBeTruthy();
-  expect(screen.getByText("New season")).toBeTruthy();
+  expect(screen.queryByText("New season")).toBeNull();
   expect(screen.getByRole("button", { name: "Next: S2E1 Second Draft" })).toBeTruthy();
 });
 

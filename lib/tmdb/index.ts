@@ -1,10 +1,10 @@
 import "server-only";
 
 import { getCache } from "@vercel/functions";
-import { cacheLife, cacheTag, revalidateTag } from "next/cache";
-import { requestTmdb, TmdbError } from "./request";
+import { cacheLife, cacheTag, revalidateTag } from "next/cache.js";
+import { requestTmdb, TmdbError } from "./request.ts";
 
-export { TmdbError } from "./request";
+export { TmdbError } from "./request.ts";
 export type MediaType = "movie" | "tv";
 export type CatalogTitle = {
   mediaType: MediaType;
@@ -367,10 +367,13 @@ async function fetchSeasonBatch(tmdbId: number, seasons: ShowSeason[], signal: A
 
 async function fetchShowCatalog(
   tmdbId: number, includesSeason: (season: ShowSeason) => boolean, partial = false, summary?: ShowSeasonSummary,
+  outerSignal?: AbortSignal,
 ) {
   const deadline = performance.now() + EPISODE_LIST_BUDGET_MS;
   const controller = new AbortController();
-  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(EPISODE_LIST_BUDGET_MS)]);
+  const signals = [controller.signal, AbortSignal.timeout(EPISODE_LIST_BUDGET_MS)];
+  if (outerSignal) signals.push(outerSignal);
+  const signal = AbortSignal.any(signals);
   try {
     const { seasons, fetchedAt } = summary ?? await getShowSeasons(tmdbId, signal);
     const requested = seasons.filter(includesSeason);
@@ -434,8 +437,14 @@ export async function getShowCatalog(tmdbId: number, rememberSummary = true) {
 
 export async function refreshShowEpisodeLists(
   tmdbId: number, seasonRows: unknown[], priority: number[], signal: AbortSignal,
+  fullSnapshotAt?: Date,
 ) {
-  const regular = showSeasons(seasonRows).filter(({ seasonNumber }) => seasonNumber >= 1);
+  const seasons = showSeasons(seasonRows);
+  const regular = seasons.filter(({ seasonNumber }) => seasonNumber >= 1);
+  if (fullSnapshotAt) {
+    const { lists } = await fetchShowCatalog(tmdbId, () => true, false, { seasons: regular, fetchedAt: fullSnapshotAt }, signal);
+    return { lists, complete: true };
+  }
   const byNumber = new Map(regular.map((season) => [season.seasonNumber, season]));
   const selected = [...new Set([...priority, ...byNumber.keys()])]
     .flatMap((number) => byNumber.get(number) ?? []).slice(0, TMDB_APPEND_LIMIT);

@@ -111,6 +111,7 @@ export const entries = pgTable(
     rating: smallint("rating"),
     take: text("take"),
     progressRevision: integer("progress_revision").default(0).notNull(),
+    sweepNewSeason: boolean("sweep_new_season"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
   },
@@ -127,6 +128,7 @@ export const entries = pgTable(
     check("entries_take_length_check", sql`${table.take} IS NULL OR char_length(${table.take}) <= 500`),
     check("entries_watchlist_rating_check", sql`${table.status} <> 'watchlist' OR ${table.rating} IS NULL`),
     check("entries_watchlist_take_check", sql`${table.status} <> 'watchlist' OR ${table.take} IS NULL`),
+    check("entries_sweep_notice_check", sql`${table.sweepNewSeason} IS NULL OR (${table.mediaType} = 'tv' AND ${table.status} = 'watching')`),
   ],
 );
 
@@ -199,6 +201,11 @@ export const titles = pgTable(
     inProduction: boolean("in_production"),
     refreshedAt: timestamp("refreshed_at"),
     checkedAt: timestamp("checked_at"),
+    progressAttemptedAt: timestamp("progress_attempted_at"),
+    progressCheckedAt: timestamp("progress_checked_at"),
+    progressWasAiring: boolean("progress_was_airing"),
+    progressLastSeason: integer("progress_last_season"),
+    progressLastEpisode: integer("progress_last_episode"),
   },
   (table) => [
     primaryKey({ columns: [table.mediaType, table.tmdbId] }),

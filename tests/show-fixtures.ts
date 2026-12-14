@@ -56,7 +56,7 @@ export const watching: ShowView = {
   nextEpisode: { id: seasonTwo[2].id, seasonNumber: 2, episodeNumber: 3, name: "Attic Window" },
   airedCount: 6,
   tickedCount: 5,
-  newSeason: false,
+  progressLabel: null,
   unavailable: false,
 };
 
@@ -69,7 +69,7 @@ export const watchedNewSeason: ShowView = {
   progress: "S1E3",
   nextEpisode: { id: seasonTwo[0].id, seasonNumber: 2, episodeNumber: 1, name: "Second Draft" },
   tickedCount: 3,
-  newSeason: true,
+  progressLabel: null,
 };
 
 /** Watchlist: no ticks, no season ratings. */

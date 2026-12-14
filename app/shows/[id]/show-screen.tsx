@@ -190,8 +190,6 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const next = show.unavailable ? null
     : known.find((episode) => episode.aired && !progress.ticks.has(episode.id) && after(episode))
       ?? (show.nextEpisode && !progress.ticks.has(show.nextEpisode.id) && after(show.nextEpisode) ? show.nextEpisode : null);
-  const serverLatest = show.ticks.at(-1)?.seasonNumber ?? 0;
-  const newSeason = show.newSeason && progress.status === "watched" && (latest?.seasonNumber ?? 0) <= serverLatest;
 
   // "Next" (and a season opened for it) focuses its row's tick once the row is on the page.
   useEffect(() => {
@@ -404,7 +402,6 @@ export function ShowScreen({ show }: { show: ShowView }) {
                   : `${tickedCount} of ${show.airedCount} aired episodes${show.specials ? " · specials not counted" : ""}`}
               </p>
             </div>
-            {newSeason && <span className="show-tag">New season</span>}
             {next && (
               <Button variant="outline" className="show-next" onClick={goNext}>
                 <span className="show-next-label">Next: {code(next)} {next.name}</span>
