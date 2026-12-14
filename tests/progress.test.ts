@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -8,15 +9,37 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { GET as sweepTitles } from "../app/api/cron/titles/route";
-import { getShow, listLibrary, setShowStatus, tickEpisode } from "../lib/dal";
+import { getShow, listLibrary, setShowStatus, tickEpisode, updateEntry } from "../lib/dal";
 import { entries, episodeTicks, titles, user } from "../lib/db/schema";
 import { parseLibraryQuery } from "../lib/library-query";
+import { getShowSeasonSummary } from "../lib/tmdb";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("../lib/session", () => ({ readSession: async () => ({ user: { id: owner } }) }));
-vi.mock("../lib/db", () => ({ getDb: () => db }));
+const getTestDb = vi.fn(() => db);
+vi.mock("../lib/db", () => ({ getDb: () => getTestDb() }));
+vi.mock("../lib/tmdb", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/tmdb")>();
+  return {
+    ...actual,
+    getShowCatalog: (...args: Parameters<typeof actual.getShowCatalog>) => {
+      if (!cachedCatalogue || args.length > 2) return actual.getShowCatalog(...args);
+      const fetchedAt = new Date(Date.now() - day);
+      return Promise.resolve({
+        fetchedAt,
+        lists: cachedCatalogue,
+        seasons: cachedCatalogue.map(({ id, seasonNumber, episodes }) => ({
+          id, seasonNumber, episodeCount: episodes.length, name: "Season " + seasonNumber, airDate: past,
+        })),
+      });
+    },
+    getShowEpisodeLists: (...args: Parameters<typeof actual.getShowEpisodeLists>) =>
+      args[1]?.cached && cachedCatalogue ? Promise.resolve(cachedCatalogue) : actual.getShowEpisodeLists(...args),
+  };
+});
+let cachedCatalogue: Awaited<ReturnType<typeof import("../lib/tmdb").getShowEpisodeLists>> | undefined;
 
 const pg = new PGlite();
 const db = drizzle(pg);
@@ -130,6 +153,7 @@ beforeEach(async () => {
   await pg.exec("TRUNCATE entries, titles CASCADE");
   fixtures.clear();
   unavailable.clear();
+  cachedCatalogue = undefined;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.stubGlobal("performance", { now: () => realPerformance.now() });
   vi.setSystemTime(new Date(today + "T06:00:00Z"));
@@ -300,27 +324,27 @@ test("AC10 the reconcile entry point previews changes and applies only reviewed,
     expect(dryOutput).toContain("Fixture 42");
     expect(await db.select().from(entries)).toEqual(before);
     expect(await db.select().from(episodeTicks).where(eq(episodeTicks.entryId, fill))).toEqual([]);
-    expect(JSON.parse(await readFile(preview, "utf8"))).toEqual({
-      cutoff: today, entries: expect.arrayContaining([
+    expect(JSON.parse(await readFile(preview, "utf8"))).toMatchObject({
+      cutoff: today, entries: [
         { id: fill, progressRevision: 0 }, { id: finish, progressRevision: 0 }, { id: unapproved, progressRevision: 0 },
-        { id: changed, progressRevision: 0 }, { id: behind, progressRevision: 0 }, { id: neverAired, progressRevision: 0 },
-      ]),
+        { id: changed, progressRevision: 0 }, { id: behind, progressRevision: 0 },
+      ],
     });
 
     await db.update(entries).set({ progressRevision: 1 }).where(eq(entries.id, changed));
     vi.setSystemTime(new Date(tomorrow + "T00:01:00Z"));
     print.mockClear();
-    const apply = [...host, "--apply", preview, "--only", [fill, finish, changed, behind, neverAired].join(",")];
+    const apply = [...host, "--apply", preview, "--only", [fill, finish, changed, behind].join(",")];
     await runReconcile(apply, options);
     const appliedOutput = print.mock.calls.flat().join("\n");
-    for (const tmdbId of [41, 42, 45, 46]) expect(appliedOutput).toContain("Fixture " + tmdbId);
-    for (const tmdbId of [43, 44]) expect(appliedOutput).not.toContain("Fixture " + tmdbId);
+    for (const tmdbId of [41, 42, 45]) expect(appliedOutput).toContain("Fixture " + tmdbId);
+    for (const tmdbId of [43, 44, 46]) expect(appliedOutput).not.toContain("Fixture " + tmdbId);
     expect(appliedOutput).not.toMatch(/fixture\.invalid|@|postgresql/);
     const applied = await cards();
     expect(applied.get(fill)).toMatchObject({ status: "watched", progressRevision: 1 });
     expect(applied.get(finish)).toMatchObject({ status: "watched", progressRevision: 1 });
     expect(applied.get(behind)).toMatchObject({ status: "watching", progressLabel: null, progressRevision: 1 });
-    expect(applied.get(neverAired)).toMatchObject({ status: "watching", progressRevision: 1 });
+    expect(applied.get(neverAired)).toMatchObject({ status: "watched", progressRevision: 0 });
     expect(applied.get(unapproved)).toMatchObject({ status: "watched", progressRevision: 0 });
     expect(applied.get(changed)).toMatchObject({ status: "watching", progressRevision: 1 });
     expect((await db.select().from(episodeTicks).where(eq(episodeTicks.entryId, fill))
@@ -334,18 +358,297 @@ test("AC10 the reconcile entry point previews changes and applies only reviewed,
 });
 
 test("AC10 apply rejects approval for an entry absent from the preview", async () => {
-  const id = await seed(51, { ticked: false });
+  const id = await seed(51, { episodes: [premiere] });
   const directory = await mkdtemp(join(tmpdir(), "mytake-reconcile-"));
   const preview = join(directory, "preview.json");
   const connect = vi.fn(() => db);
   try {
-    await writeFile(preview, JSON.stringify({ cutoff: today, entries: [] }));
     const { runReconcile } = await import("../tools/reconcile-progress");
-    await expect(runReconcile(["--host", "fixture.invalid", "--apply", preview, "--only", id], {
-      databaseUrl: "postgresql://fixture.invalid/mytake", connect, print: vi.fn(),
-    })).rejects.toThrow(/preview/i);
+    const host = ["--host", "fixture.invalid"];
+    const options = { databaseUrl: "postgresql://fixture.invalid/mytake", connect, print: vi.fn() };
+    await runReconcile([...host, "--preview", preview], options);
+    connect.mockClear();
+    await expect(runReconcile([...host, "--apply", preview, "--only", id], options)).rejects.toThrow(/preview/i);
     expect(connect).not.toHaveBeenCalled();
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test.each([
+  ["watching", false], ["watching", true], ["watchlist", true],
+] as const)("M1 stale cached S1 after an ended S2 finale: %s, fresh lookup fails: %s", async (status, fails) => {
+  const id = await seed(61, { status: "watching", ticked: false, episodes: [premiere] });
+  await getShowSeasonSummary(61);
+  fixtures.set(61, { status: "Ended", episodes: [premiere, laterSeason] });
+  expect(await (await sweep()).json()).toMatchObject({ checked: 1, moved: 0 });
+  await db.update(entries).set({ status }).where(eq(entries.id, id));
+  cachedCatalogue = [{
+    id: 801, seasonNumber: 1, fetchedAt: new Date(Date.now() - day),
+    episodes: [{
+      id: premiere.id, seasonNumber: 1, episodeNumber: 1, name: premiere.name,
+      airDate: premiere.air_date, stillUrl: null, overview: null,
+    }],
+  }];
+  if (fails) {
+    fetchTmdb.mockImplementation(async (input) => new URL(String(input)).searchParams.get("append_to_response")?.includes("season/2")
+      ? new Response(null, { status: 503 }) : tmdbReply(input));
+  }
+
+  expect(await tickEpisode({ id, seasonNumber: 1, tmdbEpisodeId: premiere.id }))
+    .toMatchObject({ ok: true, entry: { status: "watching", progressRevision: 1 } });
+  expect(batchesForSeason(2)).toBe(2); // Sweep and completion.
+  fetchTmdb.mockImplementation(async (input) => tmdbReply(input));
+  expect(await getShow(id)).toMatchObject({
+    header: { status: "watching" }, nextEpisode: { id: laterSeason.id }, airedCount: 2, tickedCount: 1,
+  });
+});
+
+function batchesForSeason(season: number) {
+  return fetchTmdb.mock.calls.filter(([input]) => new URL(String(input)).searchParams.get("append_to_response")
+    ?.split(",").includes("season/" + season)).length;
+}
+
+test("M2 the oldest routine title gets through a three-night always-due backlog", async () => {
+  const ordinary = 63;
+  const oldest = await seed(ordinary);
+  for (let title = 64; title < 75; title++) {
+    await seed(title, { next: followUp });
+    unavailable.add(title);
+  }
+  await seed(75);
+  await db.update(titles).set({ progressAttemptedAt: new Date(Date.now() - 3 * day) }).where(eq(titles.tmdbId, ordinary));
+  await db.update(titles).set({ progressAttemptedAt: new Date(Date.now() - 2 * day) }).where(eq(titles.tmdbId, 75));
+  fetchTmdb.mockImplementation(async (input) => {
+    const title = Number(new URL(String(input)).pathname.split("/").at(-1));
+    if (unavailable.has(title)) vi.setSystemTime(Date.now() + 5_000);
+    return tmdbReply(input);
+  });
+  for (let night = 0; night < 3; night++) {
+    expect((await sweep()).status).toBe(200);
+    vi.setSystemTime(Date.now() + day);
+  }
+  expect(detailsRequests().find((id) => id === ordinary || id === 75)).toBe(ordinary);
+  expect((await cards()).get(oldest)?.status).toBe("watching");
+});
+
+test("M2 a failed due title backs off before rejoining the queue", async () => {
+  await seed(76, { next: followUp });
+  unavailable.add(76);
+  expect(await (await sweep()).json()).toMatchObject({ failed: 1 });
+
+  vi.setSystemTime(Date.now() + day);
+  fetchTmdb.mockClear();
+  expect(await (await sweep()).json()).toMatchObject({ failed: 0 });
+  expect(detailsRequests()).toEqual([]);
+
+  vi.setSystemTime(Date.now() + day);
+  expect(await (await sweep()).json()).toMatchObject({ failed: 1 });
+  expect(detailsRequests()).toEqual([76]);
+});
+
+test("M3 a title lock timeout records a failed attempt and the next title is swept", async () => {
+  const first = await seed(78, { next: followUp });
+  const next = await seed(79, { next: followUp });
+  await pg.exec(`
+    CREATE FUNCTION fail_progress_update() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.tmdb_id = 78 AND NEW.progress_checked_at IS NOT NULL THEN
+        RAISE EXCEPTION 'Fixture lock timeout' USING ERRCODE = '55P03';
+      END IF;
+      RETURN NEW;
+    END $$;
+    CREATE TRIGGER fail_progress_update BEFORE UPDATE ON titles
+      FOR EACH ROW EXECUTE FUNCTION fail_progress_update();
+  `);
+  try {
+    const run = await sweep();
+    expect(run.status).toBe(200);
+    expect(await run.json()).toMatchObject({ checked: 1, moved: 1, failed: 1 });
+    expect(detailsRequests()).toEqual([78, 79]);
+    const [copy] = await db.select().from(titles).where(eq(titles.tmdbId, 78));
+    expect(copy).toMatchObject({ progressAttemptedAt: new Date(today + "T06:00:00Z"), progressCheckedAt: null });
+    const library = await cards();
+    expect(library.get(first)?.status).toBe("watched");
+    expect(library.get(next)?.status).toBe("watching");
+  } finally {
+    await pg.exec("DROP TRIGGER fail_progress_update ON titles; DROP FUNCTION fail_progress_update()");
+  }
+});
+
+test.each(["connection", "queue"] as const)("M3 a database %s failure still fails the route", async (failure) => {
+  const transaction = db.transaction.bind(db);
+  const spy = vi.spyOn(db, "transaction");
+  if (failure === "connection") getTestDb.mockImplementationOnce(() => { throw new Error("Fixture connection lost"); });
+  else spy.mockImplementationOnce(transaction).mockRejectedValueOnce(new Error("Fixture queue failure"));
+  try {
+    expect((await sweep()).status).toBe(500);
+    expect(fetchTmdb).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("M4 a newly aired premiere sets New season despite an older gap", async () => {
+  const id = await seed(62, { episodes: [episode(100, 1, 1), episode(101, 1, 2), laterSeason] });
+  expect(await (await sweep()).json()).toMatchObject({ moved: 1 });
+  expect((await cards()).get(id)).toMatchObject({ status: "watching", progressLabel: "New season" });
+  expect(await getShow(id)).toMatchObject({ nextEpisode: { id: laterSeason.id } });
+});
+
+test("M4 an old unticked gap moves a show to Watching without a new-airing notice", async () => {
+  const id = await seed(62, { episodes: [episode(100, 1, 1), episode(101, 1, 2)] });
+  expect(await (await sweep()).json()).toMatchObject({ moved: 1 });
+  expect((await cards()).get(id)).toMatchObject({ status: "watching", progressLabel: null });
+});
+
+test("M6 a take-only save on Watching needs no catalogue even when another season fails", async () => {
+  const id = await seed(77, { status: "watching", episodes: [premiere, laterSeason] });
+  fetchTmdb.mockImplementation(async (input) => new URL(String(input)).searchParams.get("append_to_response")?.includes("season/2")
+    ? new Response(null, { status: 503 }) : tmdbReply(input));
+
+  expect(await updateEntry({ id, status: "watching", take: "Take draft" }))
+    .toMatchObject({ ok: true, entry: { status: "watching", take: "Take draft", progressRevision: 0 } });
+  expect(fetchTmdb).not.toHaveBeenCalled();
+});
+
+test("L6 an incomplete wire-shaped appended season leaves the sweep pending until a complete reply", async () => {
+  const id = await seed(81, { next: followUp });
+  const summary = { id: 801, season_number: 1, name: "Season 1", episode_count: 2, air_date: past };
+  const details = {
+    id: 81, original_name: "Wire fixture", original_language: "en", status: "Ended",
+    genres: [], origin_country: [], seasons: [summary], translations: { translations: [] },
+    alternative_titles: { results: [] }, last_episode_to_air: followUp, next_episode_to_air: null,
+  };
+  const wireEpisodes = [premiere, followUp].map((row) => ({
+    ...row, show_id: details.id, still_path: "/wire.jpg", overview: "The wire description",
+  }));
+  let complete = false;
+  fetchTmdb.mockImplementation(async (input) => {
+    const append = new URL(String(input)).searchParams.get("append_to_response");
+    return Response.json(append === "season/1"
+      ? { ...details, "season/1": { id: summary.id, season_number: 1, episodes: complete ? wireEpisodes : [wireEpisodes[0]] } }
+      : details);
+  });
+
+  expect(await (await sweep()).json()).toMatchObject({ checked: 0, moved: 0, failed: 1 });
+  const [incomplete] = await db.select().from(titles).where(eq(titles.tmdbId, details.id));
+  expect(incomplete).toMatchObject({ progressCheckedAt: null, nextEpisodeNumber: 2 });
+  complete = true;
+  vi.setSystemTime(Date.now() + 2 * day);
+  expect(await (await sweep()).json()).toMatchObject({ checked: 1, moved: 1, failed: 0 });
+  const [copy] = await db.select().from(titles).where(eq(titles.tmdbId, details.id));
+  expect(copy).toMatchObject({ airingStatus: "Ended", progressLastEpisode: 2, nextEpisodeNumber: null });
+  expect((await cards()).get(id)).toMatchObject({ status: "watching", progressLabel: "New episode" });
+});
+
+test("L7 the reconcile CLI exits with the host error without connection settings", () => {
+  const result = spawnSync(process.env.MYTAKE_TEST_NODE ?? process.execPath, [
+    "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--conditions=react-server", "tools/reconcile-progress.ts",
+  ], { env: { NODE_ENV: "test" }, encoding: "utf8" });
+  expect(result.error).toBeUndefined();
+  expect(result.stderr).toMatch(/DATABASE_URL must match the required --host/);
+  expect(result.status).toBe(1);
+});
+
+async function withPreview(run: (path: string, options: {
+  databaseUrl: string; connect: () => typeof db; print: ReturnType<typeof vi.fn<(line: string) => void>>;
+}) => Promise<void>) {
+  const directory = await mkdtemp(join(tmpdir(), "mytake-reconcile-"));
+  try {
+    await run(join(directory, "preview.json"), {
+      databaseUrl: "postgresql://fixture:fixture-value@fixture.invalid/mytake",
+      connect: vi.fn(() => db),
+      print: vi.fn(),
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+const reconcileHost = ["--host", "fixture.invalid"];
+
+test("L1 the reconcile dry run prints the title, entry ID and change on one line", async () => {
+  const id = await seed(82, { ticked: false, episodes: [premiere] });
+  const { runReconcile } = await import("../tools/reconcile-progress");
+  await withPreview(async (path, options) => {
+    await runReconcile([...reconcileHost, "--preview", path], options);
+    const line = options.print.mock.calls.flat().find((line) => line.includes("Fixture 82"));
+    expect(line).toContain(id);
+    expect(line).toContain("1 episode ticks, watched → watched");
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+  });
+});
+
+test.each([
+  ["host", "other.invalid", "", "mytake"],
+  ["port", "fixture.invalid", ":5433", "mytake"],
+  ["database", "fixture.invalid", "", "snapshot"],
+])("S3 apply refuses a different target %s before connecting", async (_, host, port, database) => {
+  const id = await seed(83, { ticked: false, episodes: [premiere] });
+  const { runReconcile } = await import("../tools/reconcile-progress");
+  await withPreview(async (path, options) => {
+    await runReconcile([...reconcileHost, "--preview", path], options);
+    expect(await readFile(path, "utf8")).not.toMatch(/fixture-value|postgresql:/);
+    const connect = vi.fn(() => db);
+    await expect(runReconcile(["--host", host, "--apply", path, "--only", id], {
+      ...options, databaseUrl: `postgresql://different@${host}${port}/${database}`, connect,
+    })).rejects.toThrow(/target.*dry run/i);
+    expect(connect).not.toHaveBeenCalled();
+    expect(await db.select().from(episodeTicks)).toHaveLength(0);
+  });
+});
+
+test("S3 apply skips an entry whose proposed tick IDs changed and applies another approved entry", async () => {
+  const id = await seed(84, { ticked: false, episodes: [premiere] });
+  const unchanged = await seed(85, { ticked: false, episodes: [premiere] });
+  const { runReconcile } = await import("../tools/reconcile-progress");
+  await withPreview(async (path, options) => {
+    await runReconcile([...reconcileHost, "--preview", path], options);
+    fixtures.set(84, { status: "Returning Series", episodes: [episode(104, 1, 1)] });
+    await runReconcile([...reconcileHost, "--apply", path, "--only", [id, unchanged].join(",")], {
+      ...options, databaseUrl: "postgresql://another-user@fixture.invalid:5432/mytake",
+    });
+    expect(await db.select().from(episodeTicks).where(eq(episodeTicks.entryId, id))).toHaveLength(0);
+    expect(await db.select().from(episodeTicks).where(eq(episodeTicks.entryId, unchanged))).toHaveLength(1);
+    expect(options.print.mock.calls.flat().find((line) => line.includes(id) && /new dry run/i.test(line)))
+      .toContain("Fixture 84");
+  });
+});
+
+test("S3 apply asks for a new dry run when the proposed status changes without writing ticks", async () => {
+  const id = await seed(86, { status: "watching", episodes: [premiere] });
+  const { runReconcile } = await import("../tools/reconcile-progress");
+  await withPreview(async (path, options) => {
+    await runReconcile([...reconcileHost, "--preview", path], options);
+    fixtures.set(86, { status: "Returning Series", episodes: [premiere, followUp] });
+    await runReconcile([...reconcileHost, "--apply", path, "--only", id], options);
+    expect(options.print.mock.calls.flat().find((line) => line.includes(id) && /new dry run/i.test(line)))
+      .toContain("Fixture 86");
+    expect((await cards()).get(id)).toMatchObject({ status: "watching", progressRevision: 0 });
+  });
+});
+
+test("M1 the title copy's newer episode position invalidates a cached season that is already present", async () => {
+  const finale = episode(202, 2, 2, today);
+  const id = await seed(87, { status: "watching", ticked: false, episodes: [premiere, laterSeason] });
+  await getShowSeasonSummary(87);
+  fixtures.set(87, { status: "Ended", episodes: [premiere, laterSeason, finale] });
+  await db.insert(episodeTicks).values({
+    entryId: id, userId: owner, tmdbEpisodeId: laterSeason.id, seasonNumber: 2, episodeNumber: 1, verifiedAt: new Date(),
+  });
+  expect(await (await sweep()).json()).toMatchObject({ checked: 1 });
+  cachedCatalogue = [premiere, laterSeason].map((row) => ({
+    id: 800 + row.season_number, seasonNumber: row.season_number, fetchedAt: new Date(Date.now() - day),
+    episodes: [{
+      id: row.id, seasonNumber: row.season_number, episodeNumber: row.episode_number, name: row.name,
+      airDate: row.air_date, stillUrl: null, overview: null,
+    }],
+  }));
+
+  expect(await tickEpisode({ id, seasonNumber: 1, tmdbEpisodeId: premiere.id }))
+    .toMatchObject({ ok: true, entry: { status: "watching" } });
+  expect(await getShow(id)).toMatchObject({
+    header: { status: "watching" }, nextEpisode: { id: finale.id }, airedCount: 3, tickedCount: 2,
+  });
 });

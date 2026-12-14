@@ -393,6 +393,10 @@ async function fetchShowCatalog(
   }
 }
 
+export function getShowEpisodeRange(tmdbId: number, throughSeason: number, summary?: ShowSeasonSummary) {
+  return fetchShowCatalog(tmdbId, ({ seasonNumber }) => seasonNumber >= 1 && seasonNumber <= throughSeason, false, summary);
+}
+
 export async function getShowEpisodeLists(tmdbId: number, {
   fromSeason = 1, throughSeason = Infinity, summary, cached = false,
 }: { fromSeason?: number; throughSeason?: number; summary?: ShowSeasonSummary; cached?: boolean } = {}) {
@@ -407,7 +411,7 @@ export async function getShowEpisodeLists(tmdbId: number, {
   return (await fetchShowCatalog(tmdbId, includesSeason, false, summary)).lists;
 }
 
-async function cachedShowCatalog(tmdbId: number) {
+async function cachedShowCatalog({ tmdbId }: { tmdbId: number; titleVersion?: string }) {
   "use cache: remote";
   cacheTag(tmdbCacheTag);
   const result = await fetchShowCatalog(tmdbId, () => true, true);
@@ -417,22 +421,27 @@ async function cachedShowCatalog(tmdbId: number) {
   return result;
 }
 
-export async function getShowCatalog(tmdbId: number, rememberSummary = true) {
-  requireTmdbAccess();
-  const catalog = await cachedShowCatalog(tmdbId).catch(restoreTmdbError);
-  if (rememberSummary) await rememberShowSeasons(tmdbId, catalog.seasons, catalog.fetchedAt);
-  // Older cached lists omit the episode media fields.
-  return {
-    ...catalog,
-    lists: catalog.lists.map((list) => ({
-      ...list,
-      episodes: list.episodes.map((episode) => ({
-        ...episode,
-        stillUrl: episode.stillUrl ?? null,
-        overview: episode.overview ?? null,
-      })),
+type CachedSeasonEpisodes = Omit<SeasonEpisodes, "episodes"> & {
+  episodes: (Omit<SeasonEpisodes["episodes"][number], "stillUrl" | "overview">
+    & Partial<Pick<SeasonEpisodes["episodes"][number], "stillUrl" | "overview">>)[];
+};
+
+export function normalizeSeasonEpisodeMedia(lists: CachedSeasonEpisodes[]): SeasonEpisodes[] {
+  return lists.map((list) => ({
+    ...list,
+    episodes: list.episodes.map((episode) => ({
+      ...episode,
+      stillUrl: episode.stillUrl ?? null,
+      overview: episode.overview ?? null,
     })),
-  };
+  }));
+}
+
+export async function getShowCatalog(tmdbId: number, rememberSummary = true, titleVersion?: string) {
+  requireTmdbAccess();
+  const catalog = await cachedShowCatalog({ tmdbId, titleVersion }).catch(restoreTmdbError);
+  if (rememberSummary) await rememberShowSeasons(tmdbId, catalog.seasons, catalog.fetchedAt);
+  return { ...catalog, lists: normalizeSeasonEpisodeMedia(catalog.lists) };
 }
 
 export async function refreshShowEpisodeLists(

@@ -189,3 +189,22 @@ test("AC15 the TMDB purge removes copies and preserves user records and their ID
     ratings: [{ ...before.ratings[0] as object, season_number: null, verified_at: null }],
   });
 });
+
+test("S1 migration 0010 rejects a legacy Watchlist take with 23514 and preserves the take", async () => {
+  const old = new PGlite();
+  try {
+    const dialect = new PgDialect();
+    const session = new PgliteSession<Record<string, never>, Record<string, never>>(old, dialect, undefined);
+    await dialect.migrate(readMigrationFiles(config).slice(0, 10), session, config);
+    const { entry } = await seedEntry(old);
+    await old.query("UPDATE entries SET status = 'watchlist', take = 'Legacy take' WHERE id = $1", [entry]);
+
+    await expect(migrate(drizzle(old), config)).rejects.toMatchObject({
+      cause: { code: "23514", constraint: "entries_watchlist_take_check" },
+    });
+    expect((await old.query("SELECT status, take FROM entries WHERE id = $1", [entry])).rows)
+      .toEqual([{ status: "watchlist", take: "Legacy take" }]);
+  } finally {
+    await old.close();
+  }
+});

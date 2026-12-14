@@ -17,7 +17,7 @@ import { readSession } from "./session";
 import { correctShowCopies } from "./show-copies";
 import { airedTicks, allAiredEpisodesTicked, hasAired, insertTicks, tickedEpisodeIds, type TickCopy } from "./show-progress";
 import {
-  checkTitle, fetchTitleForRefresh, getSeasonEpisodes, getShowCatalog, getShowEpisodeLists, getShowSeasonSummary,
+  checkTitle, fetchTitleForRefresh, getSeasonEpisodes, getShowCatalog, getShowEpisodeLists, getShowEpisodeRange, getShowSeasonSummary,
   getTitleDetails, posterUrl, refreshShowEpisodeLists, searchTitles, TmdbError, type CatalogTitle,
   type SeasonEpisodes, type ShowSeason,
 } from "./tmdb";
@@ -423,72 +423,81 @@ export async function sweepTitles() {
 }
 
 const PROGRESS_BUDGET_MS = 50_000;
-type ProgressTitle = { tmdbId: number; checkedAt: string | null };
+type ProgressTitle = {
+  tmdbId: number; checkedAt: string | null; lastSeason: number | null; lastEpisode: number | null;
+};
 
 async function refreshTitleProgress(
-  { tmdbId, checkedAt }: ProgressTitle,
+  db: ReturnType<typeof getDb>,
+  { tmdbId, checkedAt, lastSeason, lastEpisode }: ProgressTitle,
   startedAt: Date,
   today: string,
   signal: AbortSignal,
   checkDeadline: () => void,
 ) {
-  const db = getDb();
   const titleVersion = and(
     eq(titles.mediaType, "tv"), eq(titles.tmdbId, tmdbId),
     sql`${titles.checkedAt} IS NOT DISTINCT FROM ${checkedAt}::timestamp`,
     or(isNull(titles.progressAttemptedAt), sql`${titles.progressAttemptedAt} < ${sql.param(startedAt, titles.progressAttemptedAt)}`),
   );
-  let fresh;
-  let lists;
   try {
-    fresh = await fetchTitleCopy("tv", tmdbId, signal);
+    const fresh = await fetchTitleCopy("tv", tmdbId, signal);
     checkDeadline();
     const { seasonRows, fetchedAt } = fresh.catalogue;
     if (!seasonRows) throw new TmdbError("unavailable");
-    ({ lists } = await refreshShowEpisodeLists(tmdbId, seasonRows, [], signal, fetchedAt));
+    const { lists } = await refreshShowEpisodeLists(tmdbId, seasonRows, [], signal, fetchedAt);
+    checkDeadline();
+
+    const aired = airedTicks(lists, today);
+    const latest = aired.at(-1);
+    return await inTransaction(db, async (tx) => {
+      // The title version protects against overlapping title writes. Lock it before locking entries.
+      const [written] = await tx.update(titles).set({
+        ...fresh.copy,
+        checkedAt: sql`greatest(${sql.param(fresh.copy.checkedAt, titles.checkedAt)}, ${titles.checkedAt} + interval '1 millisecond')`,
+        progressAttemptedAt: startedAt, progressCheckedAt: startedAt, progressWasAiring: !isTerminal(fresh.copy.airingStatus),
+        progressLastSeason: latest?.seasonNumber ?? null, progressLastEpisode: latest?.episodeNumber ?? null,
+      }).where(titleVersion).returning({ tmdbId: titles.tmdbId });
+      if (!written) return { checked: 0, moved: 0, failed: 0 };
+
+      const scope = titleMatch("tv", tmdbId)!;
+      await correctShowCopies(tx, and(scope, ne(entries.status, "watchlist"))!, lists, fetchedAt);
+      const watched = await tx.select({ id: entries.id }).from(entries)
+        .where(and(scope, eq(entries.status, "watched"))).orderBy(entries.id).for("update");
+      let moved = 0;
+      for (const { id } of watched) {
+        checkDeadline();
+        const ticked = await tickedEpisodeIds(tx, id);
+        if (!ticked.size || allAiredEpisodesTicked(aired, ticked)) continue;
+        const missing = aired.filter(({ tmdbEpisodeId }) => !ticked.has(tmdbEpisodeId));
+        if (!missing.length) continue;
+        const latestTick = aired.findLast(({ tmdbEpisodeId }) => ticked.has(tmdbEpisodeId));
+        const previousSeason = lastSeason ?? latestTick?.seasonNumber;
+        const previousEpisode = lastEpisode ?? latestTick?.episodeNumber ?? 0;
+        const newlyAired = previousSeason === undefined ? undefined : missing.find(({ seasonNumber, episodeNumber }) =>
+          seasonNumber > previousSeason || (seasonNumber === previousSeason && episodeNumber > previousEpisode));
+        await tx.update(entries).set({
+          status: "watching",
+          sweepNewSeason: newlyAired ? latestTick !== undefined && newlyAired.seasonNumber > latestTick.seasonNumber : null,
+          progressRevision: sql`${entries.progressRevision} + 1`,
+        }).where(eq(entries.id, id));
+        moved++;
+      }
+      checkDeadline();
+      return { checked: 1, moved, failed: 0 };
+    }, { signal });
   } catch (error) {
     checkDeadline();
-    if (!(error instanceof TmdbError)) throw error;
-    await inTransaction(db, (tx) => tx.update(titles).set({ progressAttemptedAt: startedAt })
-      .where(titleVersion), { signal });
+    const code = databaseErrorCode(error);
+    if (!(error instanceof TmdbError) && !/^(22...|23...|40...|55P03|57014)$/.test(code ?? "")) throw error;
+    // Record the failure after rollback. A title row still locked elsewhere can be skipped for this run.
+    await inTransaction(db, (tx) => tx.execute(sql`
+      WITH target AS (SELECT tmdb_id FROM titles WHERE ${titleVersion} FOR UPDATE SKIP LOCKED)
+      UPDATE titles SET progress_attempted_at = ${sql.param(startedAt, titles.progressAttemptedAt)}
+      FROM target WHERE titles.media_type = 'tv' AND titles.tmdb_id = target.tmdb_id
+    `), { signal });
     return { checked: 0, moved: 0, failed: 1 };
   }
-
-  checkDeadline();
-  const aired = airedTicks(lists, today);
-  const latest = aired.at(-1);
-  return inTransaction(db, async (tx) => {
-    // The title version protects against overlapping title writes. Lock it before locking entries.
-    const [written] = await tx.update(titles).set({
-      ...fresh.copy,
-      checkedAt: sql`greatest(${sql.param(fresh.copy.checkedAt, titles.checkedAt)}, ${titles.checkedAt} + interval '1 millisecond')`,
-      progressAttemptedAt: startedAt, progressCheckedAt: startedAt, progressWasAiring: !isTerminal(fresh.copy.airingStatus),
-      progressLastSeason: latest?.seasonNumber ?? null, progressLastEpisode: latest?.episodeNumber ?? null,
-    }).where(titleVersion).returning({ tmdbId: titles.tmdbId });
-    if (!written) return { checked: 0, moved: 0, failed: 0 };
-
-    const scope = titleMatch("tv", tmdbId)!;
-    await correctShowCopies(tx, and(scope, ne(entries.status, "watchlist"))!, lists, fresh.catalogue.fetchedAt);
-    const watched = await tx.select({ id: entries.id }).from(entries)
-      .where(and(scope, eq(entries.status, "watched"))).orderBy(entries.id).for("update");
-    let moved = 0;
-    for (const { id } of watched) {
-      checkDeadline();
-      const ticked = await tickedEpisodeIds(tx, id);
-      if (!ticked.size || allAiredEpisodesTicked(aired, ticked)) continue;
-      const missing = aired.find(({ tmdbEpisodeId }) => !ticked.has(tmdbEpisodeId));
-      if (!missing) continue;
-      const latestTick = aired.findLast(({ tmdbEpisodeId }) => ticked.has(tmdbEpisodeId));
-      await tx.update(entries).set({
-        status: "watching",
-        sweepNewSeason: latestTick !== undefined && missing.seasonNumber > latestTick.seasonNumber,
-        progressRevision: sql`${entries.progressRevision} + 1`,
-      }).where(eq(entries.id, id));
-      moved++;
-    }
-    checkDeadline();
-    return { checked: 1, moved, failed: 0 };
-  }, { signal });
 }
 
 export async function sweepProgress() {
@@ -503,6 +512,7 @@ export async function sweepProgress() {
     signal.throwIfAborted();
   };
   const counts = { checked: 0, moved: 0, failed: 0 };
+  const failed = new Set<number>();
   try {
     const db = getDb();
     await inTransaction(db, (tx) => tx.execute(sql`
@@ -516,29 +526,42 @@ export async function sweepProgress() {
     while (true) {
       checkDeadline();
       const { rows } = await inTransaction(db, (tx) => tx.execute<ProgressTitle>(sql`
-        SELECT t.tmdb_id AS "tmdbId", t.checked_at::text AS "checkedAt"
-        FROM titles t CROSS JOIN LATERAL (SELECT
-          coalesce(t.next_episode_air_date <= ${today}::date AND
-            (t.progress_checked_at IS NULL OR t.next_episode_air_date > t.progress_checked_at::date
-              OR (t.next_episode_season, t.next_episode_number) >
-                (coalesce(t.progress_last_season, 0), coalesce(t.progress_last_episode, 0))), false)
-          OR coalesce((t.last_aired_episode_season, t.last_aired_episode_number) >
-            (coalesce(t.progress_last_season, 0), coalesce(t.progress_last_episode, 0))
-            AND t.progress_checked_at IS NOT NULL, false) AS due
-        ) priority
-        WHERE t.media_type = 'tv'
-          AND (t.progress_attempted_at IS NULL OR t.progress_attempted_at < ${sql.param(startedAt, titles.progressAttemptedAt)})
-          AND (priority.due OR coalesce(t.progress_was_airing, true) OR t.airing_status NOT IN ('Ended', 'Canceled'))
-          AND EXISTS (
-            SELECT 1 FROM entries e WHERE e.media_type = 'tv' AND e.tmdb_id = t.tmdb_id AND e.status <> 'watchlist'
-          )
-        ORDER BY priority.due DESC, t.progress_attempted_at ASC NULLS FIRST, t.tmdb_id
+        WITH queued AS (
+          SELECT t.tmdb_id AS "tmdbId", t.checked_at::text AS "checkedAt",
+            t.progress_last_season AS "lastSeason", t.progress_last_episode AS "lastEpisode", priority.due,
+            row_number() OVER (
+              PARTITION BY priority.due ORDER BY t.progress_attempted_at ASC NULLS FIRST, t.tmdb_id
+            ) AS position
+          FROM titles t CROSS JOIN LATERAL (SELECT
+            coalesce(t.next_episode_air_date <= ${today}::date AND
+              (t.progress_checked_at IS NULL OR t.next_episode_air_date > t.progress_checked_at::date
+                OR (t.next_episode_season, t.next_episode_number) >
+                  (coalesce(t.progress_last_season, 0), coalesce(t.progress_last_episode, 0))), false)
+            OR coalesce((t.last_aired_episode_season, t.last_aired_episode_number) >
+              (coalesce(t.progress_last_season, 0), coalesce(t.progress_last_episode, 0))
+              AND t.progress_checked_at IS NOT NULL, false) AS due
+          ) priority
+          WHERE t.media_type = 'tv'
+            AND (t.progress_attempted_at IS NULL OR t.progress_attempted_at < ${sql.param(startedAt, titles.progressAttemptedAt)})
+            AND (t.progress_attempted_at = t.progress_checked_at OR t.progress_attempted_at IS NULL
+              OR t.progress_attempted_at <= ${sql.param(startedAt, titles.progressAttemptedAt)}::timestamp - interval '36 hours')
+            AND t.tmdb_id NOT IN (
+              SELECT value::integer FROM jsonb_array_elements_text(${JSON.stringify([...failed])}::jsonb)
+            )
+            AND (priority.due OR coalesce(t.progress_was_airing, true) OR t.airing_status NOT IN ('Ended', 'Canceled'))
+            AND EXISTS (
+              SELECT 1 FROM entries e WHERE e.media_type = 'tv' AND e.tmdb_id = t.tmdb_id AND e.status <> 'watchlist'
+            )
+        )
+        SELECT "tmdbId", "checkedAt", "lastSeason", "lastEpisode" FROM queued
+        ORDER BY (position - 1) / CASE WHEN due THEN 2 ELSE 1 END, due DESC, position
         LIMIT 8
       `), { signal });
       if (!rows.length) break;
       for (const row of rows) {
         checkDeadline();
-        const result = await refreshTitleProgress(row, startedAt, today, signal, checkDeadline);
+        const result = await refreshTitleProgress(db, row, startedAt, today, signal, checkDeadline);
+        if (result.failed) failed.add(row.tmdbId);
         counts.checked += result.checked;
         counts.moved += result.moved;
         counts.failed += result.failed;
@@ -669,6 +692,17 @@ function episodeStates(list: SeasonEpisodes, ticks: Map<number, VisibleTick>, to
   });
 }
 
+function catalogueLagsTitle(aired: TickCopy[], title: StoredTitle) {
+  const covers = (season: number | null, episode?: number | null) => season === null
+    || aired.some(({ seasonNumber, episodeNumber }) => seasonNumber === season
+      && (episode == null || episodeNumber === episode));
+  const today = new Date().toISOString().slice(0, 10);
+  return !covers(title.lastAiredSeason)
+    || !covers(title.progressLastSeason, title.progressLastEpisode)
+    || ((!title.lastAiredEpisodeAirDate || hasAired(title.lastAiredEpisodeAirDate, today))
+      && !covers(title.lastAiredEpisodeSeason, title.lastAiredEpisodeNumber));
+}
+
 export async function getShow(id: string): Promise<ShowRead | null> {
   const userId = await requireUserId();
   if (!entryKey.safeParse({ id }).success) return null;
@@ -678,10 +712,15 @@ export async function getShow(id: string): Promise<ShowRead | null> {
   if (!candidate) return null;
 
   const { tmdbId } = candidate.entry;
-  const [catalogue] = await Promise.all([
+  const [cached] = await Promise.all([
     availableFromTmdb(getShowCatalog(tmdbId)),
     readTitle(candidate.title, titleExpiryCutoff()) ? undefined : fillMissingTitles([{ mediaType: "tv", tmdbId }]),
   ]);
+  const title = candidate.title;
+  // Keep the newer catalogue shared across reads until the original cache catches up.
+  const catalogue = cached && title?.checkedAt && catalogueLagsTitle(airedTicks(cached.lists), title)
+    ? await availableFromTmdb(getShowCatalog(tmdbId, true, title.checkedAt.toISOString())) ?? cached
+    : cached;
 
   return inTransaction(db, async (tx) => {
     const [row] = await readShowEntry(tx, match).for("update", { of: entries });
@@ -984,8 +1023,6 @@ async function saveEntryChanges(
 
   for (;;) {
     const lists = candidate && await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId));
-    if (lists === null) return { ok: false, error: "title-unavailable" };
-
     const result = await inTransaction<UpdateEntryResult | { retry: Entry }>(db, async (tx) => {
       const [entry] = await tx.select().from(entries).where(match).for("update");
       if (!entry) return { ok: false, error: "entry-not-found" };
@@ -993,11 +1030,14 @@ async function saveEntryChanges(
       let changed = false;
       if (needsWatchedEpisodes(entry)) {
         // Another tab can leave Watched after the first read. Release the lock before fetching.
+        if (lists === null) return { ok: false, error: "title-unavailable" };
         if (!lists) return { retry: entry };
         await correctShowCopies(tx, match, lists);
         changed = await insertTicks(tx, entry, airedTicks(lists));
-      } else if (entry.mediaType === "tv" && status === "watching") {
-        if (!lists && await tx.$count(episodeTicks, eq(episodeTicks.entryId, id))) return { retry: entry };
+      } else if (entry.mediaType === "tv" && status === "watching" && entry.status !== "watching") {
+        if (!lists && await tx.$count(episodeTicks, eq(episodeTicks.entryId, id))) {
+          return lists === null ? { ok: false, error: "title-unavailable" } : { retry: entry };
+        }
         if (lists && allAiredEpisodesTicked(airedTicks(lists), await tickedEpisodeIds(tx, id))) return { ok: false, error: "caught-up" };
       } else if (entry.mediaType === "tv" && status === "watchlist") {
         const tickMatch = eq(episodeTicks.entryId, id);
@@ -1025,8 +1065,12 @@ async function saveEntryChanges(
   }
 }
 
+type TickSnapshot =
+  | { range: Awaited<ReturnType<typeof getShowEpisodeRange>>; throughSeason: number }
+  | { fresh: Awaited<ReturnType<typeof getShowSeasonSummary>>["fresh"] };
+
 type ProgressChange =
-  | { kind: "tick"; copies: TickCopy[]; observed: SeasonEpisodes[] }
+  | { kind: "tick"; copies: TickCopy[]; observed: SeasonEpisodes[]; snapshot: TickSnapshot }
   | { kind: "untick"; tmdbEpisodeIds: number[] }
   | { kind: "rate"; season: SeasonEpisodes; rating: number | null };
 
@@ -1043,9 +1087,10 @@ async function resolveProgressChange(tmdbId: number, { operation, input }: ShowP
   const membership = await getShowSeasonSummary(tmdbId);
   const summary = membership.seasons.find((season) => season.seasonNumber === seasonNumber);
   if (!summary || ("tmdbSeasonId" in input && summary.id !== input.tmdbSeasonId)) return null;
-  const seasons = operation === "tick-up-to" || operation === "tick-up-to-season"
-    ? await getShowEpisodeLists(tmdbId, { throughSeason: seasonNumber, summary: membership.fresh })
-    : [await getSeasonEpisodes(tmdbId, summary)];
+  const range = operation === "tick-up-to" || operation === "tick-up-to-season"
+    ? await getShowEpisodeRange(tmdbId, seasonNumber, membership.fresh) : null;
+  const seasons = range?.lists ?? [await getSeasonEpisodes(tmdbId, summary)];
+  const snapshot = range ? { range, throughSeason: seasonNumber } : { fresh: membership.fresh };
   const season = seasons.find((season) => season.seasonNumber === seasonNumber);
   if (!season) return null;
 
@@ -1057,7 +1102,7 @@ async function resolveProgressChange(tmdbId: number, { operation, input }: ShowP
   const copies = airedTicks(seasons);
   if ("tmdbSeasonId" in input) {
     if (season.id !== input.tmdbSeasonId) return null;
-    if (operation !== "rate-season") return { kind: "tick", copies, observed: seasons };
+    if (operation !== "rate-season") return { kind: "tick", copies, observed: seasons, snapshot };
     return copies.length ? { kind: "rate", season, rating: input.rating } : null;
   }
 
@@ -1065,8 +1110,8 @@ async function resolveProgressChange(tmdbId: number, { operation, input }: ShowP
     episode.seasonNumber === seasonNumber && episode.tmdbEpisodeId === input.tmdbEpisodeId);
   if (index < 0) return null;
   return operation === "tick-up-to"
-    ? { kind: "tick", copies: copies.slice(0, index + 1), observed: seasons }
-    : { kind: "tick", copies: [copies[index]], observed: seasons };
+    ? { kind: "tick", copies: copies.slice(0, index + 1), observed: seasons, snapshot }
+    : { kind: "tick", copies: [copies[index]], observed: seasons, snapshot };
 }
 
 async function changeShowProgress(operation: ShowProgressInput["operation"], input: unknown): Promise<EntryResult> {
@@ -1092,30 +1137,58 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
   if (!change) return { ok: false, error: "invalid-input" };
 
   let allAired: TickCopy[] | undefined;
+  let refreshed = false;
   if (change.kind === "tick" && change.copies.length) {
-    const catalogue = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId, { cached: true }));
-    if (catalogue) {
-      // A season read for this write can include newer episodes than the shared catalogue.
-      const bySeason = new Map(catalogue.map((season) => [season.seasonNumber, season]));
-      for (const season of change.observed) {
-        const cached = bySeason.get(season.seasonNumber);
-        if (!cached || season.fetchedAt >= cached.fetchedAt) bySeason.set(season.seasonNumber, season);
+    const { observed, snapshot } = change;
+    if ("range" in snapshot) {
+      const remaining = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId, {
+        fromSeason: snapshot.throughSeason + 1, summary: snapshot.range,
+      }));
+      if (remaining) allAired = airedTicks([...observed, ...remaining]);
+    } else {
+      const catalogue = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId, { cached: true }));
+      if (catalogue) {
+        // The season verified for the write can be newer than the shared catalogue.
+        const bySeason = new Map(catalogue.map((season) => [season.seasonNumber, season]));
+        for (const season of observed) {
+          const cached = bySeason.get(season.seasonNumber);
+          if (!cached || season.fetchedAt >= cached.fetchedAt) bySeason.set(season.seasonNumber, season);
+        }
+        const regular = snapshot.fresh?.seasons.filter(({ seasonNumber }) => seasonNumber >= 1);
+        if (regular && (regular.length !== bySeason.size || regular.some(({ seasonNumber, id, episodeCount }) => {
+          const list = bySeason.get(seasonNumber);
+          return !list || list.id !== id || list.episodes.length < episodeCount;
+        }))) {
+          const fresh = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId));
+          refreshed = true;
+          if (fresh) allAired = airedTicks(fresh);
+        } else {
+          allAired = airedTicks([...bySeason.values()]);
+        }
       }
-      allAired = airedTicks([...bySeason.values()]);
     }
   }
 
-  return inTransaction(db, async (tx) => {
+  const save = () => inTransaction<EntryResult | null>(db, async (tx) => {
     const [entry] = await tx.select().from(entries).where(match).for("update");
     if (!entry || entry.tmdbId !== candidate.tmdbId) return { ok: false, error: "entry-not-found" };
 
     let changed;
     let status = entry.status;
     if (change.kind === "tick") {
+      let complete = allAired;
+      if (complete) {
+        const [title] = await tx.select().from(titles).where(and(eq(titles.mediaType, "tv"), eq(titles.tmdbId, entry.tmdbId)));
+        if (title && catalogueLagsTitle(complete, title)) {
+          // Fetch outside the row lock, then compare with the title copy again before writing.
+          if (!refreshed) return null;
+          complete = undefined;
+        }
+      }
       if (operation !== "tick") await correctShowCopies(tx, match, change.observed);
       changed = await insertTicks(tx, entry, change.copies);
       if (changed) {
-        if (allAired) status = allAiredEpisodesTicked(allAired, await tickedEpisodeIds(tx, id)) ? "watched" : "watching";
+        if (complete) status = allAiredEpisodesTicked(complete, await tickedEpisodeIds(tx, id)) ? "watched" : "watching";
         else if (status === "watchlist") status = "watching";
       }
     } else if (change.kind === "untick") {
@@ -1149,6 +1222,14 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
     }
     return { ok: true, entry: await saveEntryFields(tx, entry, { ...entry, status }, changed, changed && change.kind !== "rate") };
   });
+
+  for (;;) {
+    const result = await save();
+    if (result) return result;
+    const fresh = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId));
+    refreshed = true;
+    allAired = fresh ? airedTicks(fresh) : undefined;
+  }
 }
 
 export function tickEpisode(input: unknown) {

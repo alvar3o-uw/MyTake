@@ -385,6 +385,8 @@ test("L1 AC3 refuses a Watching save if it cannot check existing ticks", async (
 test("L1 AC3 Watching checks ticks saved while the catalogue is loading", async () => {
   const { id } = await add("watched");
   await dal.untickEpisode({ id, ...last });
+  // Model a Watched entry with a gap discovered before the next sweep.
+  await db.update(entries).set({ status: "watched" }).where(eq(entries.id, id));
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   fetchCatalog.mockImplementationOnce(async (input) => {
@@ -754,4 +756,45 @@ test("S2 a foreign show_id cannot tick an otherwise matching episode", async () 
   });
   expect.soft(await dal.tickEpisode({ id, ...first })).toMatchObject({ ok: false });
   expect.soft(await ticks(id)).toEqual([]);
+});
+
+test("L3 an outage inside the tick range refuses the entire write", async () => {
+  const entry = await add();
+  await dal.tickEpisode({ id: entry.id, ...first });
+  const before = await dal.getEntry(entry.id);
+  const beforeTicks = await ticks(entry.id);
+  failSecondSeason();
+
+  expect(await actions.tickUpToSeasonAction(form({ id: entry.id, ...seasonTwo }))).toEqual(unavailable);
+  expect(await dal.getEntry(entry.id)).toEqual(before);
+  expect(await ticks(entry.id)).toEqual(beforeTicks);
+  expect(revalidatePath).not.toHaveBeenCalled();
+});
+
+test("L3 an outage outside the tick range saves the ticks and leaves status Watching", async () => {
+  const { id } = await add();
+  failSecondSeason();
+
+  expect(await actions.tickUpToSeasonAction(form({ id, ...firstSeason })))
+    .toMatchObject({ ok: true, entry: { status: "watching", progressRevision: 1 } });
+  expect(await tickNumbers(id)).toEqual([[1, 1], [1, 3]]);
+});
+
+test.each(["season", "episode"] as const)("L4 bulk tick by %s reuses the complete scoped snapshot", async (target) => {
+  fetchCatalog.mockImplementation(async (input) => tmdbReply(input, [season(1, [past]), season(2, [past])]));
+  const id = await addWithEvictedSummary();
+  const result = target === "season"
+    ? await dal.tickUpToSeason({ id, ...seasonTwo })
+    : await dal.tickUpToHere({ id, seasonNumber: 2, tmdbEpisodeId: 1200 });
+
+  expect(result).toMatchObject({ ok: true, entry: { status: "watched" } });
+  expect(batches()).toEqual([["season/1", "season/2"]]);
+});
+
+test("L4 an incomplete scope fetches only the remaining seasons for completion", async () => {
+  fetchCatalog.mockImplementation(async (input) => tmdbReply(input, [season(1, [past]), season(2, [past]), season(3, [future])]));
+  const id = await addWithEvictedSummary();
+
+  expect(await dal.tickUpToSeason({ id, ...seasonTwo })).toMatchObject({ ok: true, entry: { status: "watched" } });
+  expect(batches()).toEqual([["season/1", "season/2"], ["season/3"]]);
 });
