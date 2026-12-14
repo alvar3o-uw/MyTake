@@ -720,6 +720,83 @@ test("C1 status-only action keeps concurrent Watched edits and L3 AC9 clears the
   expect(await ratings(id)).toEqual([]);
 });
 
+test.each(["watching", "watched"] as const)("L6 AC16 rating and take saves preserve %s show progress", async (status) => {
+  const { id } = await add(status);
+  if (status === "watching") await dal.tickEpisode({ id, ...first });
+  await dal.updateEntry({ id, status, rating: "8", take: "Original take" });
+  const before = await dal.getShow(id);
+  if (!before) throw new Error("Show setup failed");
+  expect(before.header).toMatchObject({ status, rating: 80, take: "Original take", progressRevision: 1 });
+  expect(before.ticks).not.toHaveLength(0);
+
+  const rated = { ...before.header, rating: 0 };
+  expect(await dal.saveEntryField(id, "rating", " 0.0 ")).toMatchObject({ ok: true, entry: { id, status, rating: 0 } });
+  expect(await dal.getShow(id)).toMatchObject({ header: rated, ticks: before.ticks });
+
+  const take = " " + "x".repeat(497) + "🎬 ";
+  const reviewed = { ...rated, take };
+  expect(await actions.saveEntryFieldAction(id, "take", take)).toMatchObject({ ok: true, entry: { id, status, take } });
+  expect(await dal.getShow(id)).toMatchObject({ header: reviewed, ticks: before.ticks });
+  expect(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
+});
+
+test("L6 AC16 blank field saves clear a started film's rating and take independently", async () => {
+  const { id, status } = await add("watched", film);
+  await dal.updateEntry({ id, status, rating: "8", take: "Original take" });
+  const before = await dal.getEntry(id);
+  expect(before).toMatchObject({ status, rating: 80, take: "Original take" });
+
+  expect(await actions.saveEntryFieldAction(id, "rating", "")).toMatchObject({ ok: true, entry: { rating: null } });
+  expect(await dal.getEntry(id)).toEqual({ ...before, rating: null });
+  expect(await actions.saveEntryFieldAction(id, "take", "  ")).toMatchObject({ ok: true, entry: { take: null } });
+  expect(await dal.getEntry(id)).toEqual({ ...before, rating: null, take: null });
+  expect(revalidatePath.mock.calls).toEqual([["/library"], ["/library"]]);
+});
+
+test("L6 AC16 Watchlist refuses rating and take saves with a distinct result", async () => {
+  const { id } = await add("watchlist");
+  const before = await dal.getEntry(id);
+  const refused = { ok: false, error: "on-watchlist" };
+  expect(await dal.saveEntryField(id, "rating", "8")).toEqual(refused);
+  expect(await actions.saveEntryFieldAction(id, "take", "A take")).toEqual(refused);
+  expect(await dal.getEntry(id)).toEqual(before);
+  expect(revalidatePath).not.toHaveBeenCalled();
+});
+
+test("L6 AC16 field saves reject invalid ratings, takes, ids and field names", async () => {
+  const { id } = await add();
+  const before = await dal.getEntry(id);
+  for (const [field, value] of [
+    ["rating", "7.55"], ["rating", "10.1"], ["rating", "-0.1"],
+    ["take", "🎬".repeat(501)], ["take", "A\0take"],
+  ] as const) {
+    expect(await actions.saveEntryFieldAction(id, field, value)).toEqual(invalid);
+  }
+  expect(await dal.saveEntryField("invalid-id", "take", "A take")).toEqual(invalid);
+  expect(await dal.saveEntryField(id, "status", "watched")).toEqual(invalid);
+  expect(await dal.getEntry(id)).toEqual(before);
+  expect(revalidatePath).not.toHaveBeenCalled();
+});
+
+test("L6 AC16 another account cannot save either field", async () => {
+  const { id } = await add();
+  const before = await dal.getEntry(id);
+  requestHeaders = other;
+  const refused = { ok: false, error: "entry-not-found" };
+  expect(await dal.saveEntryField(id, "rating", "9.5")).toEqual(refused);
+  expect(await actions.saveEntryFieldAction(id, "take", "A take")).toEqual(refused);
+  requestHeaders = owner;
+  expect(await dal.getEntry(id)).toEqual(before);
+  expect(revalidatePath).not.toHaveBeenCalled();
+});
+
+test("L6 AC16 a signed-out field save requires a session", async () => {
+  const { id } = await add();
+  requestHeaders = new Headers();
+  await expect(actions.saveEntryFieldAction(id, "rating", "9.5")).rejects.toThrow("Unauthorized");
+  expect(revalidatePath).not.toHaveBeenCalled();
+});
+
 test.each(["watched", "mark-season", "tick-up-to", "rate-season"] as const)(
   "C4 %s renews copies it observes without incrementing revision for copy changes",
   async (operation) => {

@@ -10,7 +10,7 @@ import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
 import { entries, episodeTicks, seasonRatings, titles } from "./db/schema";
 import { inTransaction } from "./db/transaction";
-import { addEntryInput, entryKey, searchQuery, showProgressInput, showStatusInput, updateEntryInput, type ShowProgressInput } from "./entry-input";
+import { addEntryInput, entryKey, saveEntryFieldInput, searchQuery, showProgressInput, showStatusInput, updateEntryInput, type ShowProgressInput } from "./entry-input";
 import type { LibraryQuery } from "./library-query";
 import { countAccountOperation } from "./rate-limit";
 import { readSession } from "./session";
@@ -91,6 +91,9 @@ export type EntryResult =
 export type UpdateEntryResult = EntryResult
   | { ok: false; error: "caught-up" }
   | { ok: false; error: "confirm-needed"; tickCount: number; seasonRatingCount: number; progressRevision: number };
+type SaveEntryFieldResult =
+  | { ok: true; entry: Entry }
+  | { ok: false; error: "invalid-input" | "entry-not-found" | "on-watchlist" };
 
 function ownedEntry(userId: string, id: string) {
   return and(eq(entries.userId, userId), eq(entries.id, id));
@@ -996,6 +999,26 @@ export async function updateEntry(input: unknown): Promise<UpdateEntryResult> {
 
   const { id, progressRevision, status, rating, take } = parsed.data;
   return saveEntryChanges(userId, { id, status, progressRevision }, { rating, take });
+}
+
+export async function saveEntryField(id: unknown, field: unknown, value: unknown): Promise<SaveEntryFieldResult> {
+  const userId = await requireUserId();
+  const parsed = saveEntryFieldInput.safeParse({ id, field, value });
+  if (!parsed.success) return { ok: false, error: "invalid-input" };
+
+  const change = parsed.data;
+  const match = ownedEntry(userId, change.id);
+  return inTransaction(getDb(), async (tx) => {
+    const [entry] = await tx.select().from(entries).where(match).for("update");
+    if (!entry) return { ok: false, error: "entry-not-found" };
+    if (entry.status === "watchlist") return { ok: false, error: "on-watchlist" };
+    if (entry[change.field] === change.value) return { ok: true, entry };
+
+    const fields = change.field === "rating" ? { rating: change.value } : { take: change.value };
+    // Suppress the schema's automatic timestamp update for this single-column edit.
+    const [saved] = await tx.update(entries).set({ ...fields, updatedAt: sql`${entries.updatedAt}` }).where(match).returning();
+    return { ok: true, entry: saved };
+  });
 }
 
 export async function setShowStatus(id: string, status: Entry["status"], progressRevision?: number): Promise<UpdateEntryResult> {

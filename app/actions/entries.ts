@@ -2,13 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import {
-  addEntry, deleteEntry, entryPage, getShowSeason, markSeasonWatched, rateSeason, setShowStatus,
-  tickEpisode, tickUpToHere, tickUpToSeason, untickEpisode, untickFromHere, updateEntry, type Entry, type UpdateEntryResult,
+  addEntry, deleteEntry, entryPage, getShowSeason, markSeasonWatched, rateSeason, saveEntryField, setShowStatus,
+  tickEpisode, tickUpToHere, tickUpToSeason, untickEpisode, untickFromHere, updateEntry, type Entry,
 } from "../../lib/dal";
 import { databaseErrorCode } from "../../lib/db/errors";
 import { parseLibraryQuery, type LibrarySearchParams } from "../../lib/library-query";
 
-function refreshLibrary<Result extends UpdateEntryResult>(result: Result, refreshShow = false) {
+function refreshLibrary<Result extends { ok: true; entry: Entry } | { ok: false }>(result: Result, refreshShow = false) {
   if (result.ok) {
     revalidatePath("/library");
     if (refreshShow && result.entry.mediaType === "tv") revalidatePath(`/shows/${result.entry.id}`);
@@ -29,6 +29,10 @@ export async function addEntryAction(form: FormData, search?: LibrarySearchParam
 
 export async function updateEntryAction(form: FormData) {
   return refreshLibrary(await updateEntry(Object.fromEntries(form)), true);
+}
+
+export async function saveEntryFieldAction(id: string, field: "rating" | "take", value: string | null) {
+  return refreshLibrary(await saveEntryField(id, field, value), true);
 }
 
 export async function setShowStatusAction(id: string, status: Entry["status"], progressRevision?: number) {
