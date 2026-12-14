@@ -788,8 +788,7 @@ button.show-take-empty {
 }
 
 .show-ep-unaired .show-ep-title,
-.show-ep-unaired .show-ep-date,
-.show-ep-special .show-ep-title {
+.show-ep-unaired .show-ep-date {
   color: var(--mt-text-3);
   cursor: default;
 }
@@ -801,6 +800,7 @@ button.show-take-empty {
 
 .show-ep-special .show-ep-title {
   color: var(--mt-text-2);
+  cursor: default;
 }
 
 .show-upto {

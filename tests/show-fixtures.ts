@@ -40,6 +40,7 @@ const tick = ({ id, seasonNumber, episodeNumber }: Episode) => ({ tmdbEpisodeId:
 export const watching: ShowView = {
   header: {
     id: SHOW_ID, mediaType: "tv", tmdbId: 98124002, status: "watching", rating: 91, progressRevision: 1,
+    updatedAt: new Date("2026-12-12T00:00:00Z"),
     take: "Office satire that turns into a thriller.",
     title: { mediaType: "tv", id: 98124002, name: "Paper Maze", isRomaji: false, year: 2022, medium: "TV",
       posterUrl: "https://image.tmdb.org/t/p/w500/folded-street.jpg", stillUrl: null },

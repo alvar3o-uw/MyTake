@@ -940,3 +940,14 @@ test("L4 an incomplete scope fetches only the remaining seasons for completion",
   expect(await dal.tickUpToSeason({ id, ...seasonTwo })).toMatchObject({ ok: true, entry: { status: "watched" } });
   expect(batches()).toEqual([["season/1", "season/2"], ["season/3"]]);
 });
+
+test("R3 a status-only save advances the entry timestamp while keeping the progress revision", async () => {
+  const { id, progressRevision } = await add("watchlist");
+  const previous = new Date("2099-01-01T00:00:00Z");
+  await db.update(entries).set({ updatedAt: previous }).where(eq(entries.id, id));
+  const changed = await actions.setShowStatusAction(id, "watching");
+  expect(changed).toMatchObject({ ok: true, entry: { status: "watching", progressRevision } });
+  if (!changed.ok) throw new Error(changed.error);
+  expect(+changed.entry.updatedAt).toBeGreaterThan(+previous);
+  expect((await dal.getShow(id))?.header.updatedAt).toEqual(changed.entry.updatedAt);
+});

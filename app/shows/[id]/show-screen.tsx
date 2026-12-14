@@ -2,7 +2,7 @@
 
 import { ArrowDown, Check, ChevronDown, Ellipsis, Pencil } from "lucide-react";
 import {
-  useEffect, useId, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type FormEvent,
+  useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useTransition, type FormEvent,
   type CSSProperties, type MouseEvent, type ReactNode, type Ref,
 } from "react";
 import {
@@ -31,8 +31,8 @@ type SeasonList = NonNullable<ShowView["openSeason"]>;
 type Episode = SeasonList["episodes"][number];
 type Tick = { id: number; seasonNumber: number; episodeNumber: number };
 type WriteResult = Awaited<ReturnType<typeof tickEpisodeAction | typeof untickFromHereAction>>;
-type Write = (form: FormData) => Promise<WriteResult>;
 type WriteSuccess = Extract<WriteResult, { ok: true }>;
+type WriteFailure = Extract<WriteResult, { ok: false }>;
 type Click = { detail: number };
 
 /** What the page shows of your progress: the ticks (by TMDB episode id) and the status, with any change this tab
@@ -44,11 +44,20 @@ type Change =
   | { kind: "untick-from"; from: Tick }
   | { kind: "status"; status: Status; cleared?: boolean; episodes?: Tick[] };
 
-/** A change this tab saved, with the progress revision the server gave it. */
-type Saved = { change: Change; revision: number };
+type Version = Pick<ShowView["header"], "progressRevision" | "updatedAt">;
+type Saved = { change: Change; entry: Version & { status: Status } };
 
-/** A season's episodes, as far as this page has them, with the progress revision they were read at. */
-type Loaded = { state: "loading" } | { state: "failed" } | { state: "ready"; list: SeasonList; revision: number };
+type Loaded = { state: "loading" } | { state: "failed" }
+  | { state: "ready"; list: SeasonList; revision: number; order: number };
+
+type Catalogue = {
+  order: number;
+  lists: Record<number, Loaded>;
+  requests: Record<number, { token: symbol; order: number }>;
+};
+
+const compareVersion = (a: Version, b: Version) =>
+  a.progressRevision - b.progressRevision || +a.updatedAt - +b.updatedAt;
 
 // After "Next" scrolls the page or "Tick Up to Season" moves the tools, pointer clicks on the ticks and actions are
 // ignored this long, so a double click can't change the row now under the pointer (craft.md's double-click Ban); the
@@ -111,14 +120,39 @@ function apply(progress: Progress, change: Change): Progress {
   return { ticks, status: added && progress.status === "watchlist" ? "watching" : progress.status };
 }
 
-/** The page's open season as the freshest list for its season, unless a newer one was read since. */
-function withOpenSeason(all: Record<number, Loaded>, show: ShowView): Record<number, Loaded> {
+/** A failed catalogue read leaves the last usable rows in place. */
+function receiveSeason(catalogue: Catalogue, season: number, order: number, list: SeasonList | null, revision: number): Catalogue {
+  const requests = { ...catalogue.requests };
+  delete requests[season];
+  const kept = catalogue.lists[season];
+  if ((!list || list.unavailable) && kept?.state === "ready" && kept.list.episodes.length > 0) {
+    return { ...catalogue, requests };
+  }
+  const loaded: Loaded = list ? { state: "ready", list, revision, order } : { state: "failed" };
+  return { ...catalogue, requests, lists: { ...catalogue.lists, [season]: loaded } };
+}
+
+function withOpenSeason(catalogue: Catalogue, show: ShowView): Catalogue {
   const list = show.openSeason;
-  const revision = show.header.progressRevision;
-  if (!list) return all;
-  const current = all[list.seasonNumber];
-  if (current?.state === "ready" && current.revision > revision) return all;
-  return { ...all, [list.seasonNumber]: { state: "ready", list, revision } };
+  if (!list) return catalogue;
+  const order = catalogue.order + 1;
+  return receiveSeason({ ...catalogue, order }, list.seasonNumber, order, list, show.header.progressRevision);
+}
+
+/** An episode moved in TMDB belongs to its freshest observed list, including while both seasons are open. */
+function seasonRows(lists: Catalogue["lists"]): Catalogue["lists"] {
+  const seen = new Set<number>();
+  const ordered = Object.entries(lists).sort(([, a], [, b]) =>
+    (b.state === "ready" ? b.order : 0) - (a.state === "ready" ? a.order : 0));
+  return Object.fromEntries(ordered.map(([number, loaded]) => {
+    if (loaded.state !== "ready" || loaded.list.unavailable) return [number, loaded];
+    const episodes = loaded.list.episodes.filter(({ id }) => {
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    return [number, { ...loaded, list: { ...loaded.list, episodes } }];
+  }));
 }
 
 /** A season's list read fresh from the server: its tick state replaces the page's for that season. */
@@ -161,44 +195,45 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const id = header.id;
   const title = header.title;
   const [, startWrite] = useTransition();
-  // A status save locks the status buttons until its reply is in, as the library panel does: a quick second press
-  // would race the first (Alvaro's preview, Dec 13).
-  const [statusSaving, startStatus] = useTransition();
-
-  // What this tab saved wins until the refreshed page arrives; from then on the server's page wins.
+  // Each write keeps its own guess until its reply. Saved patches bridge the wait for the refreshed page.
+  const [pending, setPending] = useState<ReadonlyMap<symbol, Change>>(new Map());
   const [saved, setSaved] = useState<Saved[]>([]);
+  const statusSaving = [...pending.values()].some(({ kind }) => kind === "status");
   const [ratings, setRatings] = useState<Record<number, number | null>>({});
-  // The show's rating and take as this tab saved them, until the refreshed page has them.
   const [entrySaved, setEntrySaved] = useState<{ rating?: number | null; take?: string | null }>({});
   const [seen, setSeen] = useState(show);
-  // Every season list this page has, one per season, the freshest kept (M6): the page's open season goes in as each
-  // page arrives, so a season it opened before keeps its list when the next page opens another one (AC13).
-  const [loaded, setLoaded] = useState<Record<number, Loaded>>(() => withOpenSeason({}, show));
+  const [catalogue, setCatalogue] = useState(() => withOpenSeason({ order: 0, lists: {}, requests: {} }, show));
   if (show !== seen) {
     setSeen(show);
-    setLoaded((all) => withOpenSeason(all, show));
-    setSaved((all) => all.filter(({ revision }) => revision > show.header.progressRevision));
+    setCatalogue((all) => withOpenSeason(all, show));
+    setSaved((all) => all.filter(({ entry }) => compareVersion(entry, header) > 0));
     setRatings({});
     setEntrySaved({});
   }
 
-  // The page's ticks, then, in revision order, this tab's saves and any season read since that is newer than the
-  // page (another tab's change); pending saves go on top (useOptimistic), so a checkbox never shows a stale state.
-  const pageRevision = header.progressRevision;
+  const loaded = useMemo(() => seasonRows(catalogue.lists), [catalogue.lists]);
   const base = useMemo(() => {
+    const pageRevision = show.header.progressRevision;
     const steps = [
-      // A save the page already has is retired: the page holds what the server did (M7).
-      ...saved.filter(({ revision }) => revision > pageRevision)
-        .map(({ change, revision }) => ({ revision, run: (now: Progress) => apply(now, change) })),
+      ...saved.filter(({ entry }) => compareVersion(entry, show.header) > 0)
+        .map(({ change, entry }) => ({
+          revision: entry.progressRevision,
+          updatedAt: +entry.updatedAt,
+          run: (now: Progress) => ({
+            ...(entry.progressRevision > pageRevision ? apply(now, change) : now),
+            status: entry.status,
+          }),
+        })),
       ...Object.values(loaded).flatMap((one) =>
         one.state === "ready" && !one.list.unavailable && one.list.seasonNumber !== SPECIALS && one.revision > pageRevision
-          ? [{ revision: one.revision, run: (now: Progress) => merge(now, one.list) }]
+          ? [{ revision: one.revision, updatedAt: Infinity, run: (now: Progress) => merge(now, one.list) }]
           : []),
     ];
-    // A stable sort: at the same revision, this tab's save comes before a season read after it.
-    return steps.sort((a, b) => a.revision - b.revision).reduce((now, step) => step.run(now), fromServer(show));
-  }, [show, saved, loaded, pageRevision]);
-  const [progress, change] = useOptimistic(base, apply);
+    // At the same progress revision a season read's ticks supersede the write's local patch.
+    return steps.sort((a, b) => a.revision - b.revision || a.updatedAt - b.updatedAt)
+      .reduce((now, step) => step.run(now), fromServer(show));
+  }, [show, saved, loaded]);
+  const progress = [...pending.values()].reduce(apply, base);
 
   const [expanded, setExpanded] = useState<Set<number>>(
     () => new Set(show.openSeason ? [show.openSeason.seasonNumber] : []),
@@ -244,6 +279,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
     const tick = document.getElementById(`show-ep-${id}`);
     if (!tick) return;
     focusTarget.current = null;
+    ticksIgnoredUntil.current = Date.now() + SCROLL_GUARD_MS;
     tick.closest("li")?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "instant" : "smooth" });
     tick.focus({ preventScroll: true });
   });
@@ -268,12 +304,20 @@ export function ShowScreen({ show }: { show: ShowView }) {
   }
 
   async function load(seasonNumber: number) {
-    setLoaded((all) => (all[seasonNumber]?.state === "ready" ? all : { ...all, [seasonNumber]: { state: "loading" } }));
+    const token = Symbol();
+    setCatalogue((all) => {
+      const order = all.order + 1;
+      const current = all.lists[seasonNumber];
+      const lists: Catalogue["lists"] = current?.state === "ready" && !current.list.unavailable
+        ? all.lists : { ...all.lists, [seasonNumber]: { state: "loading" } };
+      return { order, lists, requests: { ...all.requests, [seasonNumber]: { token, order } } };
+    });
     const list = await loadShowSeasonAction(id, seasonNumber).catch(() => null);
-    setLoaded((all) => {
-      const current = all[seasonNumber];
-      if (current?.state === "ready" && (!list || current.revision > list.progressRevision)) return all; // keep the newer
-      return { ...all, [seasonNumber]: list ? { state: "ready", list, revision: list.progressRevision } : { state: "failed" } };
+    setCatalogue((all) => {
+      const request = all.requests[seasonNumber];
+      return request?.token === token
+        ? receiveSeason(all, seasonNumber, request.order, list, list?.progressRevision ?? 0)
+        : all;
     });
   }
 
@@ -302,30 +346,36 @@ export function ShowScreen({ show }: { show: ShowView }) {
     open(next.seasonNumber); // re-renders, so the effect above finds the row (now, or once its season loads)
   }
 
-  /** Optimistic: the change shows at once and rolls back, with an error line under `key`, if the save fails.
-   *  `done` runs once the reply is in. */
-  function write(
-    key: string, prefix: string, optimistic: Change, action: Write, fields: Record<string, string | number>,
-    done?: (ok: boolean) => void, acknowledged: (result: WriteSuccess) => Change = () => optimistic,
+  function beginWrite(change: Change) {
+    const token = Symbol();
+    setPending((all) => new Map(all).set(token, change));
+    return () => setPending((all) => {
+      const rest = new Map(all);
+      rest.delete(token);
+      return rest;
+    });
+  }
+
+  /** A reply swaps just this write's guess for the server's result or rolls it back. */
+  function write<Success extends WriteSuccess>(
+    key: string, prefix: string, optimistic: Change,
+    action: (form: FormData) => Promise<Success | WriteFailure>, fields: Record<string, string | number>,
+    done?: (ok: boolean) => void, acknowledged: (result: NoInfer<Success>) => Change = () => optimistic,
   ) {
     const form = new FormData();
     for (const [name, value] of Object.entries(fields)) form.set(name, String(value));
     setError(key, null);
+    const retire = beginWrite(optimistic);
     startWrite(async () => {
-      change(optimistic);
       const result = await action(form).catch(() => null);
-      startWrite(() => {
-        if (result?.ok) {
-          const revision = result.entry.progressRevision;
-          setSaved((all) => [...all, { change: acknowledged(result), revision },
-            { change: { kind: "status", status: result.entry.status }, revision }]);
-        } else setError(key, failure(prefix, result));
-      });
+      retire();
+      if (result?.ok) setSaved((all) => [...all, { change: acknowledged(result), entry: result.entry }]);
+      else setError(key, failure(prefix, result));
       done?.(!!result?.ok);
     });
   }
 
-  // A click with no pointer press (detail 0) is Enter or Space, or the tick slot passing its click on.
+  // Guard the pointer click before the label or tick slot forwards it as a click with detail 0.
   const blocked = (event: Click) => event.detail > 0 && Date.now() < ticksIgnoredUntil.current;
 
   function tickOne(episode: Episode) {
@@ -349,7 +399,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
     // The optimistic change guesses by airing order; the server says which ticks it deleted (M7).
     write(`ep-${episode.id}`, `Couldn't save ${code(episode)}.`, { kind: "untick-from", from: asTick(episode) },
       untickFromHereAction, { id, seasonNumber: episode.seasonNumber, tmdbEpisodeId: episode.id }, undefined,
-      (result) => ({ kind: "untick", ids: "deletedTmdbEpisodeIds" in result ? result.deletedTmdbEpisodeIds : [] }));
+      (result) => ({ kind: "untick", ids: result.deletedTmdbEpisodeIds }));
   }
 
   /** Marks `key` busy; false when it already was (a second press while its save is out). */
@@ -402,20 +452,20 @@ export function ShowScreen({ show }: { show: ShowView }) {
     const step = POP_SPREAD_MS / Math.max(1, episodes.length - 1);
     if (episodes.length) setPopping(new Map(episodes.map((episode, index) => [episode.id, Math.round(index * step)])));
     setError("status", null);
-    startStatus(async () => {
-      change(optimistic);
+    const retire = beginWrite(optimistic);
+    startWrite(async () => {
       const result = await setShowStatusAction(id, status).catch(() => null);
-      startStatus(() => {
-        if (result?.ok) {
-          const { status: now, progressRevision: revision } = result.entry;
-          const kept = now === "watched" ? episodes : undefined;
-          setSaved((all) => [...all,
-            { change: { kind: "status", status: now, cleared: status === "watchlist", episodes: kept }, revision }]);
-        } else if (result?.error === "confirm-needed") {
-          const { tickCount, seasonRatingCount, progressRevision } = result;
-          setAsk({ tickCount, seasonRatingCount, progressRevision });
-        } else setError("status", failure("Couldn't change the status.", result));
-      });
+      retire();
+      if (result?.ok) {
+        const now = result.entry.status;
+        setSaved((all) => [...all, {
+          change: { kind: "status", status: now, cleared: status === "watchlist", episodes: now === "watched" ? episodes : [] },
+          entry: result.entry,
+        }]);
+      } else if (result?.error === "confirm-needed") {
+        const { tickCount, seasonRatingCount, progressRevision } = result;
+        setAsk({ tickCount, seasonRatingCount, progressRevision });
+      } else setError("status", failure("Couldn't change the status.", result));
     });
   }
 
@@ -601,7 +651,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
         ask={ask}
         send={sendConfirmed}
         onSaved={(entry) => setSaved((all) => [...all,
-          { change: { kind: "status", status: entry.status, cleared: true }, revision: entry.progressRevision }])}
+          { change: { kind: "status", status: entry.status, cleared: true }, entry }])}
         onClose={() => setAsk(null)}
       />
     </ShowFrame>
@@ -642,19 +692,22 @@ function HeaderRating({ rating, showId, onSaved, children }: {
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
+  const [touched, setTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startSave] = useTransition();
   const showSpinner = useDelayedFlag(pending);
   const { target, focusBack } = useFocusBack(editing);
   const closed = useRef(false); // closed already, so the box's blur as it leaves does nothing
-  const editor = useRef<HTMLDivElement>(null);
   const hintId = useId();
   const errorId = useId();
+
+  if (editing && rating === undefined) setEditing(false);
 
   function open() {
     closed.current = false;
     setText(rating == null ? "" : formatRating(rating));
     setError(null);
+    setTouched(false);
     setEditing(true);
   }
 
@@ -666,6 +719,7 @@ function HeaderRating({ rating, showId, onSaved, children }: {
 
   function save() {
     if (pending) return;
+    if (!touched) return close(true);
     const value = decimal(text);
     const problem = ratingProblem(value);
     if (problem) return setError(problem);
@@ -682,7 +736,13 @@ function HeaderRating({ rating, showId, onSaved, children }: {
   }
 
   return (
-    <div ref={editor} className="show-title-area">
+    <div
+      className="show-title-area"
+      onKeyDown={(event) => { if (editing && event.key === "Escape" && !pending) close(true); }}
+      onBlur={(event) => {
+        if (editing && !pending && !closed.current && !event.currentTarget.contains(event.relatedTarget)) close(false);
+      }}
+    >
       <div className="show-title-row">
         {children}
         {rating !== undefined && (editing ? (
@@ -698,13 +758,9 @@ function HeaderRating({ rating, showId, onSaved, children }: {
               value={text}
               readOnly={pending}
               aria-busy={pending || undefined}
-              onChange={(event) => setText(event.target.value)}
+              onChange={(event) => { setText(event.target.value); setTouched(true); }}
               onKeyDown={(event) => {
                 if (event.key === "Enter") { event.preventDefault(); save(); }
-                if (event.key === "Escape" && !pending) close(true);
-              }}
-              onBlur={(event) => {
-                if (!pending && !closed.current && !editor.current?.contains(event.relatedTarget)) close(false);
               }}
               aria-invalid={error ? true : undefined}
               aria-describedby={error ? `${hintId} ${errorId}` : hintId}
@@ -761,18 +817,26 @@ function HeaderTake({ take, showId, onSaved }: {
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
+  const [touched, setTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startSave] = useTransition();
   const showSpinner = useDelayedFlag(pending);
   const { target, focusBack } = useFocusBack(editing);
+  const textarea = useRef<HTMLTextAreaElement>(null);
   const countId = useId();
   const errorId = useId();
   const length = Array.from(text).length;
   const tooLong = "Keep it under 500 characters";
 
+  useLayoutEffect(() => {
+    const box = textarea.current;
+    if (editing && box) box.setSelectionRange(box.value.length, box.value.length);
+  }, [editing]);
+
   function open() {
     setText(take ?? "");
     setError(null);
+    setTouched(false);
     setEditing(true);
   }
 
@@ -783,6 +847,7 @@ function HeaderTake({ take, showId, onSaved }: {
 
   function save() {
     if (pending) return;
+    if (!touched) return close();
     if (length > TAKE_LIMIT || text.includes("\0")) return setError(tooLong);
     setError(null);
     startSave(async () => {
@@ -819,11 +884,11 @@ function HeaderTake({ take, showId, onSaved }: {
           aria-label="Your Take"
           // The editor opens from a click on the take, so focus goes into it, the caret after the text.
           autoFocus
-          onFocus={(event) => { const end = event.currentTarget.value.length; event.currentTarget.setSelectionRange(end, end); }}
+          ref={textarea}
           placeholder="What stayed with you?"
           value={text}
           readOnly={pending}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => { setText(event.target.value); setTouched(true); }}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `${countId} ${errorId}` : countId}
           className="lib-take-input"
@@ -942,18 +1007,21 @@ function SeasonCard({
   const rateId = useId();
   const [ratingEditing, setRatingEditing] = useState(false);
   const rateButton = useRef<HTMLButtonElement>(null);
-  const { seasonNumber, episodeCount, airedCount, airDate, aired } = season;
-  const tickable = airedCount ?? episodeCount; // unknown aired count (null): every listed episode
+  const { seasonNumber, episodeCount, airedCount, airDate } = season;
   const year = airDate?.slice(0, 4);
-  const loadedList = list?.state === "ready" ? list.list : null;
+  const loadedList = list?.state === "ready" && !list.list.unavailable ? list.list : null;
   const airedLoaded = loadedList?.episodes.filter((episode) => episode.aired);
+  const aired = airedLoaded ? airedLoaded.length > 0 : season.aired;
+  const unaired = (airedLoaded?.length ?? airedCount) === 0;
+  const tickable = airedCount ?? episodeCount;
   const complete = airedLoaded
-    ? airedLoaded.length > 0 && airedLoaded.every(isTicked)
+    ? aired && airedLoaded.every(isTicked)
     : tickable > 0 && ticked >= tickable;
   const expandable = episodeCount > 0;
+  const listed = episodeCount === 0 ? "no episodes listed" : plural(episodeCount, "episode listed", "episodes listed");
   const summary = aired
     ? `${ticked} of ${episodeCount} watched${year ? ` · ${year}` : ""}`
-    : `Not aired yet · ${episodeCount === 0 ? "no episodes listed" : plural(episodeCount, "episode listed", "episodes listed")}`;
+    : unaired ? `Not aired yet · ${listed}` : listed;
 
   function closeRating() {
     setRatingEditing(false);
@@ -962,7 +1030,7 @@ function SeasonCard({
 
   return (
     <section
-      className={cn("show-season", !aired && "show-season-unaired")}
+      className={cn("show-season", unaired && "show-season-unaired")}
       aria-labelledby={headingId}
       aria-busy={expanded && (!list || list.state === "loading") ? true : undefined}
     >
@@ -1026,9 +1094,7 @@ function SeasonCard({
               </Button>
             )}
           </div>
-        ) : (
-          <p className="show-season-note-inline">Nothing to tick yet</p>
-        )}
+        ) : unaired && <p className="show-season-note-inline">Nothing to tick yet</p>}
         {expandable && (
           <ChevronDown
             aria-hidden="true"
@@ -1159,7 +1225,7 @@ function EpisodeRow({
       </span>
       <Still key={episode.stillUrl} url={episode.stillUrl} episodeNumber={episode.episodeNumber} />
       <span className="show-ep-body">
-        <label htmlFor={inputId} className="show-ep-title">
+        <label htmlFor={inputId} className="show-ep-title" onClick={(event) => { if (blocked(event)) event.preventDefault(); }}>
           <span className="show-ep-code">{label}</span> · {episode.name}
         </label>
         <span className="show-ep-date-line">

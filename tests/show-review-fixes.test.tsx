@@ -3,11 +3,11 @@
 // count (M5), one freshest list per season (M6), Untick from Here recording what the server deleted (M7), the rating's
 // tappable Save, comma decimals and Escape anywhere in the take (M8), and the low and dogfood items.
 import { readFileSync } from "node:fs";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import {
-  loadShowSeasonAction, saveEntryFieldAction, setShowStatusAction, tickEpisodeAction, tickUpToHereAction,
+  loadShowSeasonAction, markSeasonWatchedAction, saveEntryFieldAction, setShowStatusAction, tickEpisodeAction, tickUpToHereAction,
   tickUpToSeasonAction, untickEpisodeAction, untickFromHereAction,
 } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
@@ -33,6 +33,7 @@ const untickFrom = vi.mocked(untickFromHereAction);
 const upToSeason = vi.mocked(tickUpToSeasonAction);
 const setStatus = vi.mocked(setShowStatusAction);
 const loadSeason = vi.mocked(loadShowSeasonAction);
+const markSeason = vi.mocked(markSeasonWatchedAction);
 const saveField = vi.mocked(saveEntryFieldAction);
 
 const entry = (status: "watchlist" | "watching" | "watched" = "watching", progressRevision = 2) => ({
@@ -46,7 +47,7 @@ const held = <T,>() => {
 };
 
 beforeEach(() => {
-  for (const action of [tickOne, untick, upTo, untickFrom, upToSeason, setStatus, loadSeason, saveField]) action.mockReset();
+  for (const action of [tickOne, untick, upTo, untickFrom, upToSeason, setStatus, loadSeason, markSeason, saveField]) action.mockReset();
 });
 
 async function renderShow(show: ShowView) {
@@ -207,12 +208,19 @@ test("M5: a closed season with every aired episode ticked offers no range action
   expect(screen.getByText("All Watched")).toBeTruthy();
 });
 
-test("M5: an unknown aired count keeps today's reading (episodes listed)", async () => {
+test("an unknown aired count doesn't say Not aired yet during a partial outage", async () => {
   await renderShow({
     ...futureInSeasonOne,
-    seasons: futureInSeasonOne.seasons.map((season) => (season.seasonNumber === 1 ? { ...season, airedCount: null } : season)),
+    airedCount: null,
+    seasons: futureInSeasonOne.seasons.map((season) => (
+      season.seasonNumber === 1 ? { ...season, airedCount: null, aired: false } : season
+    )),
   });
-  expect(button("Tick Up to Season 2")).toBeTruthy();
+  const unknown = within(screen.getByRole("region", { name: "Season 1" }));
+  const unaired = within(screen.getByRole("region", { name: "Season 3" }));
+  expect(unknown.getByText("4 episodes listed")).toBeTruthy();
+  expect(unknown.queryByText(/Not aired yet|Nothing to tick yet/i)).toBeNull();
+  expect(unaired.getByText(/Not aired yet/)).toBeTruthy();
 });
 
 // ---------- M6: one freshest list per season ----------
@@ -356,4 +364,237 @@ test("ISSUE-003: row buttons read \"More, S2E1\" and \"Tick Up to Here, S2E3\", 
     expect(one.textContent).toBe(visible);
     expect(one.getAttribute("aria-label")).toBe(name);
   }
+});
+
+test.each(["older rows", "unavailable"] as const)("R2 a late %s reply leaves the fresher season rows in place", async (kind) => {
+  const read = held<Awaited<ReturnType<typeof loadShowSeasonAction>>>();
+  loadSeason.mockReturnValueOnce(read.promise);
+  const first: ShowView = { ...watching, openSeason: { seasonNumber: 1, episodes: seasonOne, unavailable: false } };
+  const { user, rerender } = await renderShow(first);
+  await user.click(button("Season 2"));
+  expect(loadSeason).toHaveBeenCalledExactlyOnceWith(SHOW_ID, 2);
+
+  await act(async () => rerender(<ShowScreen show={watching} />));
+  expect(box(/Attic Window/).disabled).toBe(false);
+  await act(async () => read.settle({
+    seasonNumber: 2,
+    progressRevision: watching.header.progressRevision,
+    unavailable: kind === "unavailable",
+    episodes: kind === "unavailable" ? [] : seasonTwo.map((one) => ({ ...one, aired: one.episodeNumber < 3 })),
+  }));
+  expect(box(/Attic Window/).disabled).toBe(false);
+  expect(noButton("Try Again")).toBeNull();
+});
+
+test("R2 an unavailable post-save read keeps rows loaded while the save was pending", async () => {
+  const save = held<Awaited<ReturnType<typeof markSeasonWatchedAction>>>();
+  markSeason.mockReturnValueOnce(save.promise);
+  loadSeason.mockResolvedValueOnce({
+    seasonNumber: 1, episodes: seasonOne, unavailable: false, progressRevision: 1,
+  });
+  loadSeason.mockResolvedValueOnce({
+    seasonNumber: 1, episodes: [], unavailable: true, progressRevision: 2,
+  });
+  const { user } = await renderShow({
+    ...watchlist, openSeason: { ...watching.openSeason!, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })) },
+  });
+  await user.click(button("Mark Season 1 Watched"));
+  await user.click(button("Season 1"));
+  expect(await screen.findByRole("checkbox", { name: /Pilot Light/ })).toBeTruthy();
+
+  await act(async () => save.settle({ ok: true, entry: entry("watching", 2) }));
+  expect(loadSeason).toHaveBeenCalledTimes(2);
+  expect(box(/Pilot Light/)).toBeTruthy();
+  expect(noButton("Try Again")).toBeNull();
+});
+
+test("R2 an episode moved between open seasons appears only in the fresher list", async () => {
+  const read = held<Awaited<ReturnType<typeof loadShowSeasonAction>>>();
+  loadSeason.mockReturnValueOnce(read.promise);
+  const { user, rerender } = await renderShow(watching);
+  await user.click(button("Season 1"));
+  const moved = { ...seasonTwo[2], seasonNumber: 1, episodeNumber: 4 };
+  await act(async () => rerender(<ShowScreen show={{
+    ...watching,
+    openSeason: { seasonNumber: 1, episodes: [...seasonOne, moved], unavailable: false },
+  }} />));
+  expect.soft(screen.getAllByRole("checkbox", { name: /Attic Window/ })).toHaveLength(1);
+  // A late read of Season 1 from before the move can't displace either current list.
+  await act(async () => read.settle({
+    seasonNumber: 1, episodes: seasonOne, unavailable: false, progressRevision: watching.header.progressRevision + 1,
+  }));
+  const rows = screen.getAllByRole("checkbox", { name: /Attic Window/ });
+  expect(rows.map((row) => row.getAttribute("aria-label") ?? (row as HTMLInputElement).labels?.[0]?.textContent))
+    .toEqual(["S1E4 · Attic Window"]);
+  expect(document.querySelectorAll('#show-ep-' + moved.id)).toHaveLength(1);
+});
+
+test.each(["reply first", "page first"] as const)("R3 status-only change at the same progress revision, %s", async (order) => {
+  const before = new Date("2026-12-14T19:00:00Z");
+  const after = new Date("2026-12-14T19:00:01Z");
+  const initial = { ...watchlist, header: { ...watchlist.header, updatedAt: before } };
+  const refreshed = { ...initial, header: { ...initial.header, status: "watching" as const, updatedAt: after } };
+  const save = held<Awaited<ReturnType<typeof setShowStatusAction>>>();
+  setStatus.mockReturnValueOnce(save.promise);
+  const { user, rerender } = await renderShow(initial);
+
+  await user.click(statusButton("Watching"));
+  const page = () => act(async () => rerender(<ShowScreen show={refreshed} />));
+  const reply = () => act(async () => save.settle({
+    ok: true, entry: { ...entry("watching", initial.header.progressRevision), updatedAt: after },
+  }));
+  const actions = order === "reply first" ? [reply, page] : [page, reply];
+  for (const arrive of actions) {
+    await arrive();
+    expect(statusButton("Watching").getAttribute("aria-pressed")).toBe("true");
+  }
+  // A newer status at that same progress revision retires the Watching patch.
+  const newer = { ...initial, header: { ...initial.header, updatedAt: new Date(+after + 1) } };
+  await act(async () => rerender(<ShowScreen show={newer} />));
+  expect(statusButton("Watchlist").getAttribute("aria-pressed")).toBe("true");
+});
+
+test.each(["reply first", "page first"] as const)("R3 an Untick guess retires while another write is pending, %s", async (order) => {
+  const undo = held<Awaited<ReturnType<typeof untickFromHereAction>>>();
+  const nextWrite = held<Awaited<ReturnType<typeof tickEpisodeAction>>>();
+  untickFrom.mockReturnValueOnce(undo.promise);
+  tickOne.mockReturnValueOnce(nextWrite.promise);
+  const { user, rerender } = await renderShow(watching);
+
+  await user.click(button("Untick from Here, S2E1"));
+  expect(box(/Crease/).checked).toBe(false);
+  await user.click(box(/Attic Window/));
+  expect(box(/Attic Window/).checked).toBe(true);
+  const page = () => act(async () => rerender(<ShowScreen show={{
+    ...watching,
+    header: { ...watching.header, progressRevision: 2 },
+    ticks: watching.ticks.filter(({ tmdbEpisodeId }) => tmdbEpisodeId !== seasonTwo[0].id),
+  }} />));
+  const reply = () => act(async () => undo.settle({
+    ok: true, entry: entry("watching", 2), deletedTmdbEpisodeIds: [seasonTwo[0].id],
+  }));
+  const actions = order === "reply first" ? [reply, page] : [page, reply];
+  await actions[0]();
+  if (order === "reply first") expect.soft(box(/Crease/).checked).toBe(true);
+  await actions[1]();
+
+  expect.soft(box(/Second Draft/).checked).toBe(false);
+  expect.soft(box(/Crease/).checked).toBe(true);
+  expect.soft(box(/Attic Window/).checked).toBe(true);
+  await act(async () => nextWrite.settle({ ok: true, entry: entry("watching", 3) }));
+});
+
+test("R4 after Next, the original pointer click on the episode label is cancelled", async () => {
+  tickOne.mockResolvedValue({ ok: true, entry: entry() });
+  upTo.mockResolvedValueOnce({ ok: true, entry: entry() });
+  const { user } = await renderShow(watching);
+  await user.click(button("Next: S2E3 Attic Window"));
+  const label = box(/Attic Window/).labels![0];
+  // WebKit can forward this to the checkbox with detail 0. Cancel the label's default activation first.
+  expect.soft(fireEvent.click(label.firstElementChild!, { detail: 1 })).toBe(false);
+  expect(tickOne).not.toHaveBeenCalled();
+  button("Tick Up to Here, S2E3").focus();
+  await user.keyboard("{Enter}");
+  expect(upTo).toHaveBeenCalledOnce();
+});
+
+test("R4 Next renews the pointer guard when a slow season load puts its row on screen", async () => {
+  const read = held<Awaited<ReturnType<typeof loadShowSeasonAction>>>();
+  loadSeason.mockReturnValueOnce(read.promise);
+  tickOne.mockResolvedValue({ ok: true, entry: entry() });
+  const start = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  onTestFinished(() => { clock.mockRestore(); });
+  const first: ShowView = { ...watching, openSeason: { seasonNumber: 1, episodes: seasonOne, unavailable: false } };
+  const { user } = await renderShow(first);
+  await user.click(button("Next: S2E3 Attic Window"));
+
+  clock.mockReturnValue(start + 500);
+  await act(async () => read.settle({ ...watching.openSeason!, progressRevision: watching.header.progressRevision }));
+  expect(document.activeElement).toBe(box(/Attic Window/));
+  fireEvent.click(box(/Attic Window/), { detail: 1 });
+  expect(tickOne).not.toHaveBeenCalled();
+  clock.mockReturnValue(start + 900);
+  await user.click(box(/Attic Window/));
+  expect(tickOne).toHaveBeenCalledOnce();
+});
+
+test("R5 Tab to Save Rating then Escape cancels and restores focus", async () => {
+  const { user } = await renderShow(watching);
+  await user.click(ring());
+  await user.tab();
+  expect(document.activeElement).toBe(button("Save Rating"));
+  await user.keyboard("{Escape}");
+  expect(noButton("Save Rating")).toBeNull();
+  expect(document.activeElement).toBe(ring());
+  expect(saveField).not.toHaveBeenCalled();
+});
+
+test("R5 moving focus from Save Rating outside the editor closes it", async () => {
+  const { user } = await renderShow(watching);
+  await user.click(ring());
+  await user.tab();
+  expect(document.activeElement).toBe(button("Save Rating"));
+  await user.tab();
+  expect(noButton("Save Rating")).toBeNull();
+  expect(document.activeElement).not.toBe(ring());
+});
+
+test("R5 a Watchlist snapshot closes the rating editor even with Save focused", async () => {
+  const { user, rerender } = await renderShow(watching);
+  await user.click(ring());
+  await user.tab();
+  expect(document.activeElement).toBe(button("Save Rating"));
+
+  await act(async () => rerender(<ShowScreen show={watchlist} />));
+  expect(noButton("Save Rating")).toBeNull();
+  await act(async () => rerender(<ShowScreen show={watching} />));
+  expect(ring()).toBeTruthy();
+  expect(noButton("Save Rating")).toBeNull();
+});
+
+test.each(["rating", "take"] as const)("R6 untouched %s Save shows the refreshed value without a write", async (field) => {
+  saveField.mockResolvedValue({ ok: true, entry: entry() });
+  const { user, rerender } = await renderShow(watching);
+  await user.click(field === "rating" ? ring() : takeButton());
+  await act(async () => rerender(<ShowScreen show={{
+    ...watching, header: { ...watching.header, rating: 75, take: "Newer take" },
+  }} />));
+  await user.click(button(field === "rating" ? "Save Rating" : "Save"));
+
+  expect.soft(saveField).not.toHaveBeenCalled();
+  expect(button(field === "rating" ? "Your Rating, 7.5. Edit Rating" : "Your Take: Newer take Edit Take")).toBeTruthy();
+});
+
+test.each(["rating", "take"] as const)("R6 clearing %s still saves", async (field) => {
+  saveField.mockResolvedValue({ ok: true, entry: { ...entry(), [field]: null } });
+  const { user } = await renderShow(watching);
+  await user.click(field === "rating" ? ring() : takeButton());
+  await user.clear(field === "rating" ? ratingBox() : takeBox());
+  await user.click(button(field === "rating" ? "Save Rating" : "Save"));
+  expect(saveField).toHaveBeenCalledExactlyOnceWith(SHOW_ID, field, field === "rating" ? null : "");
+  expect(await screen.findByRole("button", { name: field === "rating" ? "Rate" : "Add Your Take" })).toBeTruthy();
+});
+
+test("the take editor preserves the caret when focus returns", async () => {
+  const { user } = await renderShow(watching);
+  await user.click(takeButton());
+  takeBox().setSelectionRange(4, 7);
+  await user.tab();
+  expect(document.activeElement).toBe(button("Save"));
+  // Native focus preserves a textarea's selection. userEvent.tab selects its text.
+  takeBox().focus();
+  expect(document.activeElement).toBe(takeBox());
+  expect([takeBox().selectionStart, takeBox().selectionEnd]).toEqual([4, 7]);
+});
+
+test("the Specials title declares its colour and cursor together", () => {
+  const css = readFileSync("app/shows/[id]/show.css", "utf8");
+  const style = document.createElement("style");
+  style.textContent = css;
+  document.head.append(style);
+  onTestFinished(() => style.remove());
+  const rules = [...style.sheet!.cssRules].filter((rule): rule is CSSStyleRule =>
+    rule instanceof CSSStyleRule && rule.selectorText.includes(".show-ep-special .show-ep-title"));
+  expect(rules.map((rule) => [rule.style.color, rule.style.cursor])).toEqual([["var(--mt-text-2)", "default"]]);
 });

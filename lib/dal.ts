@@ -486,6 +486,7 @@ async function refreshTitleProgress(
           status: "watching",
           sweepNewSeason: newlyAired ? latestTick !== undefined && newlyAired.seasonNumber > latestTick.seasonNumber : null,
           progressRevision: sql`${entries.progressRevision} + 1`,
+          updatedAt: nextEntryTimestamp,
         }).where(eq(entries.id, id));
         moved++;
       }
@@ -929,6 +930,9 @@ export async function listSampleEntries() {
 
 type EditableFields = Pick<Entry, "status" | "rating" | "take">;
 
+// Status can change without a progress revision. Keep its timestamp strictly ordered under the entry lock.
+const nextEntryTimestamp = sql`greatest(clock_timestamp() AT TIME ZONE 'UTC', ${entries.updatedAt} + interval '1 millisecond')`;
+
 async function saveEntryFields(
   db: Pick<ReturnType<typeof getDb>, "update">,
   entry: Entry,
@@ -943,7 +947,7 @@ async function saveEntryFields(
     progressRevision: progressChanged ? sql`${entries.progressRevision} + 1` : undefined,
     sweepNewSeason: ticksChanged || (status !== undefined && status !== "watching") ? null : undefined,
     // Field-only edits leave the entry timestamp alone (AC16).
-    updatedAt: status === undefined ? sql`${entries.updatedAt}` : undefined,
+    updatedAt: status === undefined ? sql`${entries.updatedAt}` : nextEntryTimestamp,
   }).where(eq(entries.id, entry.id)).returning();
   return saved;
 }

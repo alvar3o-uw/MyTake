@@ -446,7 +446,7 @@ test("C3 a readable season opens despite a failed peer, and expansion reuses the
   catalog([season(1, [episode(11, 1, 1)]), season(2, [episode(21, 2, 1)])], 2);
   expect.soft(await dal.getShow(id)).toMatchObject({
     unavailable: false, airedCount: null, tickedCount: 1,
-    seasons: [{ seasonNumber: 1, airedCount: 1 }, { seasonNumber: 2, airedCount: null }],
+    seasons: [{ seasonNumber: 1, airedCount: 1 }, { seasonNumber: 2, airedCount: null, aired: false }],
     openSeason: { seasonNumber: 1, episodes: [{ id: 11 }] },
   });
   const tmdb = await import("../lib/tmdb");
