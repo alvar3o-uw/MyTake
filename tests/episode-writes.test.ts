@@ -262,7 +262,7 @@ test("AC3 ticking a Watchlist show moves it to Watching using the status after T
 });
 
 test.each([
-  ["tickEpisode", last], ["markSeasonWatched", seasonTwo], ["tickUpToHere", last],
+  ["tickEpisode", last], ["markSeasonWatched", seasonTwo], ["tickUpToHere", last], ["tickUpToSeason", seasonTwo],
 ] as const)("L1 AC1 unticking reopens a Watched show and %s restores Watched on the final tick", async (write, fields) => {
   const { id } = await add("watched");
   expect(await dal.untickEpisode({ id, ...last }))
@@ -274,7 +274,7 @@ test.each([
 });
 
 test.each([
-  ["tickEpisode", first], ["markSeasonWatched", firstSeason], ["tickUpToHere", first],
+  ["tickEpisode", first], ["markSeasonWatched", firstSeason], ["tickUpToHere", first], ["tickUpToSeason", firstSeason],
 ] as const)("L1 AC1 %s saves through a later-season outage and preserves a started status", async (write, fields) => {
   const watched = await add("watched");
   const watching = await add("watching", longShow);
@@ -425,6 +425,85 @@ test("AC5 mark season and tick up to here take only aired regular episodes and a
   expect(await tickNumbers(id)).toEqual(aired.slice(0, 3));
 });
 
+test("L2 AC6 Untick from here removes the current TMDB range by ID and keeps unlisted ticks", async () => {
+  const firstSeasonList = season(1, [past, past]);
+  const laterSeasonList = season(3, Array<string>(5).fill(past));
+  fetchCatalog.mockImplementation(async (input) => tmdbReply(input, [
+    firstSeasonList, season(2, Array<string>(8).fill(past)), laterSeasonList,
+  ]));
+  const { id } = await add("watched");
+  const before = await ticks(id);
+  expect(before).toHaveLength(15);
+  expect(before.at(-1)).toMatchObject({ seasonNumber: 3, episodeNumber: 5 });
+  // TMDB drops old S2E8 and S3E5, then moves old S1E2 to S3E5.
+  const currentLaterSeason = {
+    ...laterSeasonList,
+    episodes: laterSeasonList.episodes.map((episode) => episode.episode_number === 5
+      ? { ...episode, id: 1101 } : episode),
+  };
+  fetchCatalog.mockImplementation(async (input) => {
+    const appended = new URL(String(input)).searchParams.get("append_to_response");
+    if (appended?.includes("season/1")) return new Response(null, { status: 503 });
+    return tmdbReply(input, [season(1, [past]), season(2, Array<string>(7).fill(past)), currentLaterSeason]);
+  });
+  const input = form({ id, seasonNumber: 2, tmdbEpisodeId: 1205 });
+
+  const result = await actions.untickFromHereAction(input);
+  expect(result).toMatchObject({ ok: true, entry: { status: "watching", progressRevision: 2 } });
+  const kept = before.filter(({ tmdbEpisodeId }) => [1100, 1200, 1201, 1202, 1203, 1204, 1207, 1304].includes(tmdbEpisodeId));
+  expect(await ticks(id)).toEqual(kept);
+  expect(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
+  expect(await actions.untickFromHereAction(input)).toEqual(result);
+  expect(await ticks(id)).toEqual(kept);
+});
+
+test("L2 AC6 a failed season inside the untick range leaves all progress intact", async () => {
+  const entry = await add("watched");
+  const before = await ticks(entry.id);
+  failSecondSeason();
+
+  expect(await actions.untickFromHereAction(form({ id: entry.id, ...first }))).toEqual(unavailable);
+  expect(await dal.getEntry(entry.id)).toMatchObject(entry);
+  expect(await ticks(entry.id)).toEqual(before);
+  expect(revalidatePath).not.toHaveBeenCalled();
+});
+
+test("L2 AC7 Tick up to season on an unopened show saves only aired regular episodes through that season", async () => {
+  fetchCatalog.mockImplementation(async (input) => tmdbReply(input, [
+    ...seasons.filter(({ season_number }) => season_number !== 3), season(3, [past, future]),
+  ]));
+  const { id } = await add("watchlist");
+
+  const result = await dal.tickUpToSeason({ id, ...seasonTwo });
+  expect(result).toMatchObject({ ok: true, entry: { status: "watching", progressRevision: 1 } });
+  expect(await tickNumbers(id)).toEqual(aired);
+  expect(await dal.tickUpToSeason({ id, ...seasonTwo })).toEqual(result);
+
+  expect(await actions.tickUpToSeasonAction(form({ id, seasonNumber: 3, tmdbSeasonId: 503 })))
+    .toMatchObject({ ok: true, entry: { status: "watched", progressRevision: 2 } });
+  expect(await tickNumbers(id)).toEqual([...aired, [3, 1]]);
+  expect(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
+});
+
+test("L2 AC7 an empty aired range leaves an unopened show on Watchlist", async () => {
+  fetchCatalog.mockImplementation(async (input) => tmdbReply(input, [
+    season(0, [past]), season(1, [future]), season(2, [null]),
+  ]));
+  const entry = await add("watchlist");
+
+  expect(await dal.tickUpToSeason({ id: entry.id, ...seasonTwo })).toEqual({ ok: true, entry });
+  expect(await ticks(entry.id)).toEqual([]);
+});
+
+test("L2 AC7 a Watchlist show starts when the selected range loads and the full catalogue fails", async () => {
+  const { id } = await add("watchlist");
+  failSecondSeason();
+
+  expect(await dal.tickUpToSeason({ id, ...firstSeason }))
+    .toMatchObject({ ok: true, entry: { status: "watching", progressRevision: 1 } });
+  expect(await tickNumbers(id)).toEqual(aired.slice(0, 2));
+});
+
 test("R9 marking a partially ticked show Watched fills every aired tick from id-less appended seasons", async () => {
   const { id } = await add();
   expect(await dal.tickEpisode({ id, ...first })).toMatchObject({ ok: true });
@@ -560,8 +639,9 @@ test("AC13 all writes refuse another account's entry before TMDB and reject film
   const ownedByOther = { ok: false, error: "entry-not-found" };
   const { id } = showEntry;
   const writeActions = [
-    [actions.tickEpisodeAction, first], [actions.untickEpisodeAction, first],
+    [actions.tickEpisodeAction, first], [actions.untickEpisodeAction, first], [actions.untickFromHereAction, first],
     [actions.markSeasonWatchedAction, seasonTwo], [actions.tickUpToHereAction, first],
+    [actions.tickUpToSeasonAction, seasonTwo],
     [actions.rateSeasonAction, { ...seasonTwo, rating: "10" }],
   ] as const;
   fetchCatalog.mockClear();
@@ -589,8 +669,12 @@ test("AC13 malformed ids, forged TMDB membership, out-of-range ratings and inval
     expect(await actions.tickEpisodeAction(form({ id, ...first, ...fields }))).toEqual(invalid);
   }
   expect(await dal.untickEpisode({ id, ...first, tmdbEpisodeId: 1200 })).toEqual(invalid);
+  expect(await actions.untickFromHereAction(form({ id, ...first, tmdbEpisodeId: 1200 }))).toEqual(invalid);
+  expect(await actions.untickFromHereAction(form({ id, ...first, tmdbEpisodeId: "1e3" }))).toEqual(invalid);
   expect(await dal.tickUpToHere({ id, ...last, seasonNumber: 40 })).toEqual(invalid);
   expect(await dal.markSeasonWatched({ id, ...seasonTwo, tmdbSeasonId: 501 })).toEqual(invalid);
+  expect(await actions.tickUpToSeasonAction(form({ id, ...seasonTwo, tmdbSeasonId: 501 }))).toEqual(invalid);
+  expect(await actions.tickUpToSeasonAction(form({ id, ...seasonTwo, seasonNumber: 0 }))).toEqual(invalid);
   for (const fields of [{ tmdbSeasonId: -1 }, { tmdbSeasonId: 501 }, { rating: "10.1" },
     { rating: "-0.1" }, { rating: "0.01" }]) {
     expect(await dal.rateSeason({ id, ...seasonTwo, rating: "7", ...fields })).toEqual(invalid);

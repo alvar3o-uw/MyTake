@@ -918,15 +918,23 @@ async function saveEntryChanges(
 
 type ProgressChange =
   | { kind: "tick"; copies: TickCopy[]; observed: SeasonEpisodes[] }
-  | { kind: "untick"; tmdbEpisodeId: number }
+  | { kind: "untick"; tmdbEpisodeIds: number[] }
   | { kind: "rate"; season: SeasonEpisodes; rating: number | null };
 
 async function resolveProgressChange(tmdbId: number, { operation, input }: ShowProgressInput): Promise<ProgressChange | null> {
   const { seasonNumber } = input;
+  if (operation === "untick-from") {
+    const seasons = await getShowEpisodeLists(tmdbId, { fromSeason: seasonNumber });
+    const episodes = seasons.flatMap((season) => season.episodes);
+    const index = episodes.findIndex((episode) =>
+      episode.seasonNumber === seasonNumber && episode.id === input.tmdbEpisodeId);
+    return index < 0 ? null : { kind: "untick", tmdbEpisodeIds: episodes.slice(index).map(({ id }) => id) };
+  }
+
   const membership = await getShowSeasonSummary(tmdbId);
   const summary = membership.seasons.find((season) => season.seasonNumber === seasonNumber);
   if (!summary || ("tmdbSeasonId" in input && summary.id !== input.tmdbSeasonId)) return null;
-  const seasons = operation === "tick-up-to"
+  const seasons = operation === "tick-up-to" || operation === "tick-up-to-season"
     ? await getShowEpisodeLists(tmdbId, { throughSeason: seasonNumber, summary: membership.fresh })
     : [await getSeasonEpisodes(tmdbId, summary)];
   const season = seasons.find((season) => season.seasonNumber === seasonNumber);
@@ -934,13 +942,13 @@ async function resolveProgressChange(tmdbId: number, { operation, input }: ShowP
 
   if (operation === "untick") {
     const episode = season.episodes.find(({ id }) => id === input.tmdbEpisodeId);
-    return episode ? { kind: "untick", tmdbEpisodeId: episode.id } : null;
+    return episode ? { kind: "untick", tmdbEpisodeIds: [episode.id] } : null;
   }
 
   const copies = airedTicks(seasons);
-  if (operation === "rate-season" || operation === "mark-season") {
+  if ("tmdbSeasonId" in input) {
     if (season.id !== input.tmdbSeasonId) return null;
-    if (operation === "mark-season") return { kind: "tick", copies, observed: seasons };
+    if (operation !== "rate-season") return { kind: "tick", copies, observed: seasons };
     return copies.length ? { kind: "rate", season, rating: input.rating } : null;
   }
 
@@ -1003,7 +1011,10 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
       }
     } else if (change.kind === "untick") {
       const removed = await tx.delete(episodeTicks).where(and(
-        eq(episodeTicks.entryId, id), eq(episodeTicks.tmdbEpisodeId, change.tmdbEpisodeId),
+        eq(episodeTicks.entryId, id),
+        sql`${episodeTicks.tmdbEpisodeId} IN (
+          SELECT value::integer FROM jsonb_array_elements_text(${JSON.stringify(change.tmdbEpisodeIds)}::jsonb)
+        )`,
       )).returning({ id: episodeTicks.id });
       changed = removed.length > 0;
       if (changed && status === "watched") status = "watching";
@@ -1045,6 +1056,14 @@ export function markSeasonWatched(input: unknown) {
 
 export function tickUpToHere(input: unknown) {
   return changeShowProgress("tick-up-to", input);
+}
+
+export function untickFromHere(input: unknown) {
+  return changeShowProgress("untick-from", input);
+}
+
+export function tickUpToSeason(input: unknown) {
+  return changeShowProgress("tick-up-to-season", input);
 }
 
 export function rateSeason(input: unknown) {

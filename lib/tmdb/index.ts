@@ -357,14 +357,15 @@ async function fetchSeasonBatch(tmdbId: number, seasons: ShowSeason[], signal: A
   });
 }
 
-async function fetchShowCatalog(tmdbId: number, throughSeason: number, partial = false, summary?: ShowSeasonSummary) {
+async function fetchShowCatalog(
+  tmdbId: number, includesSeason: (season: ShowSeason) => boolean, partial = false, summary?: ShowSeasonSummary,
+) {
   const deadline = performance.now() + EPISODE_LIST_BUDGET_MS;
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(EPISODE_LIST_BUDGET_MS)]);
   try {
     const { seasons, fetchedAt } = summary ?? await getShowSeasons(tmdbId, signal);
-    const requested = seasons.filter(({ seasonNumber }) => seasonNumber >= (partial ? 0 : 1)
-      && seasonNumber <= throughSeason);
+    const requested = seasons.filter(includesSeason);
     const batches = [];
     for (let start = 0; start < requested.length; start += TMDB_APPEND_LIMIT) {
       batches.push(fetchSeasonBatch(tmdbId, requested.slice(start, start + TMDB_APPEND_LIMIT), signal, partial)
@@ -382,22 +383,23 @@ async function fetchShowCatalog(tmdbId: number, throughSeason: number, partial =
 }
 
 export async function getShowEpisodeLists(tmdbId: number, {
-  throughSeason = Infinity, summary, cached = false,
-}: { throughSeason?: number; summary?: ShowSeasonSummary; cached?: boolean } = {}) {
+  fromSeason = 1, throughSeason = Infinity, summary, cached = false,
+}: { fromSeason?: number; throughSeason?: number; summary?: ShowSeasonSummary; cached?: boolean } = {}) {
+  const includesSeason = ({ seasonNumber }: { seasonNumber: number }) =>
+    seasonNumber >= fromSeason && seasonNumber <= throughSeason;
   if (cached) {
     const { seasons, lists } = await getShowCatalog(tmdbId, false);
-    const wanted = (season: { seasonNumber: number }) => season.seasonNumber >= 1 && season.seasonNumber <= throughSeason;
-    const regular = lists.filter(wanted);
-    if (regular.length !== seasons.filter(wanted).length) throw new TmdbError("unavailable");
-    return regular;
+    const requested = lists.filter(includesSeason);
+    if (requested.length !== seasons.filter(includesSeason).length) throw new TmdbError("unavailable");
+    return requested;
   }
-  return (await fetchShowCatalog(tmdbId, throughSeason, false, summary)).lists;
+  return (await fetchShowCatalog(tmdbId, includesSeason, false, summary)).lists;
 }
 
 async function cachedShowCatalog(tmdbId: number) {
   "use cache: remote";
   cacheTag(tmdbCacheTag);
-  const result = await fetchShowCatalog(tmdbId, Infinity, true);
+  const result = await fetchShowCatalog(tmdbId, () => true, true);
   cacheLife(result.lists.length === result.seasons.length
     ? catalogCacheLife
     : { revalidate: 15, expire: 60 });
