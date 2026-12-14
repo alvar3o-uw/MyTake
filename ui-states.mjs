@@ -490,6 +490,34 @@ const states = [
     steps: [...openShow("Stranger Things"), { click: 'role=button[name="Mark season 3 watched"]' }, spinner],
     ready: { selector: 'main button.show-mark[aria-busy="true"] [data-slot="spinner"]' },
   },
+  // ---- F5b slice U1, the same session: the episode rows' stills, descriptions and row actions. ----
+  {
+    // TMDB's image server answers 404 for every still (w300), so each row shows its numbered tile, as an episode
+    // TMDB has no still for does.
+    name: "show-no-stills",
+    route: "/library",
+    mock: [{ url: "https://image.tmdb.org/t/p/w300/**", status: 404, body: "Not Found", contentType: "text/plain" }],
+    steps: openShow("Severance"),
+    ready: { selector: "main li.show-ep-next .show-still-tile" },
+  },
+  {
+    // Mushi-Shi's long descriptions: the first cut one opened with "More" ("Less" now).
+    name: "show-description-open",
+    route: "/library",
+    steps: [...openShow("Mushi-Shi"), { click: "main .show-eps button.show-desc-toggle >> nth=0" }],
+    ready: { selector: 'main .show-eps button.show-desc-toggle[aria-expanded="true"]' },
+  },
+  {
+    // Touch (375 and 768, no hover): the next row's "⋯" menu open over its button (the menu is portalled out of
+    // <main>). At 1440 (a fine pointer, no "⋯") a click on the row's date leaves the pointer on the row, so its
+    // Tick Up to Here shows.
+    name: "show-row-menu",
+    route: "/library",
+    steps: [...openShow("Severance"),
+      { click: "main li.show-ep-next button.show-ep-more, main li.show-ep-next:not(:has(.show-ep-more)) .show-ep-date" },
+      { wait: 300 }],
+    ready: { selector: '[role="menu"], main li.show-ep-next:hover .show-upto' },
+  },
   { name: "library-show-progress", route: "/library", steps: [settle], ready: { text: "Watched up to S2E5" } },
   { name: "library-show-one-season", route: "/library", steps: [settle], ready: { text: "Watched up to Ep 3" } },
   { name: "library-show-new-season", route: "/library", steps: [settle], ready: { text: "New season" } },

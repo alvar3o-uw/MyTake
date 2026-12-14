@@ -2,13 +2,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import "./show.css";
 
-/** A season's episode rows while they load: shaped like the rows (tick, title, date), no pulse. */
+/** A season's episode rows while they load: shaped like the rows (tick, still, title, date), no pulse. */
 export function SeasonRowsSkeleton({ count = 4 }: { count?: number }) {
   return (
     <ul className="show-eps" aria-hidden="true">
       {Array.from({ length: count }, (_, index) => (
-        <li key={index} className={cn("show-ep", "show-skeleton-row")}>
+        <li key={index} className={cn("show-ep", "show-ep-media", "show-skeleton-row")}>
           <span className="show-tick-slot"><Skeleton className="show-skeleton-tick" /></span>
+          <Skeleton className="show-still" />
           <span className="show-ep-body">
             <Skeleton className={cn("show-skeleton-line", index % 2 ? "w-1/2" : "w-2/3")} />
             <Skeleton className={cn("show-skeleton-line", "show-skeleton-meta")} />

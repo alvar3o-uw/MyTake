@@ -1,22 +1,23 @@
 "use client";
 
-import { ArrowDown, Check, ChevronDown } from "lucide-react";
+import { ArrowDown, Check, ChevronDown, Ellipsis } from "lucide-react";
 import Link from "next/link";
 import {
-  useEffect, useId, useMemo, useOptimistic, useRef, useState, useTransition, type FormEvent, type MouseEvent,
-  type ReactNode, type Ref,
+  useEffect, useId, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type FormEvent,
+  type MouseEvent, type ReactNode, type Ref,
 } from "react";
 import {
   loadShowSeasonAction, markSeasonWatchedAction, rateSeasonAction, setShowStatusAction, tickEpisodeAction,
-  tickUpToHereAction, untickEpisodeAction,
+  tickUpToHereAction, tickUpToSeasonAction, untickEpisodeAction, untickFromHereAction,
 } from "@/app/actions/entries";
 import {
   CAUGHT_UP_ERROR, formatRating, Poster, QuoteMark, ratingProblem, ScoreRing, StatusIcon, statuses, titleMeta, UNAVAILABLE,
   type Status,
 } from "@/app/library/badges";
-import { useDelayedFlag } from "@/app/library/hooks";
+import { useDelayedFlag, useNoHover } from "@/app/library/hooks";
 import { WatchlistConfirm, type ConfirmAsk } from "@/app/library/watchlist-confirm";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -38,6 +39,7 @@ type Progress = { ticks: Map<number, Tick>; status: Status };
 type Change =
   | { kind: "tick"; episodes: Tick[] }
   | { kind: "untick"; episode: Tick }
+  | { kind: "untick-from"; from: Tick }
   | { kind: "status"; status: Status; cleared?: boolean };
 
 /** A change this tab saved, with the progress revision the server gave it. */
@@ -70,8 +72,12 @@ function apply(progress: Progress, change: Change): Progress {
     return { status: change.status, ticks: change.cleared ? new Map() : progress.ticks };
   }
   const ticks = new Map(progress.ticks);
-  if (change.kind === "untick") {
-    const removed = ticks.delete(change.episode.id);
+  if (change.kind === "untick" || change.kind === "untick-from") {
+    let removed = false;
+    for (const [id, tick] of progress.ticks) {
+      const gone = change.kind === "untick" ? id === change.episode.id : byAiring(tick, change.from) >= 0;
+      if (gone) removed = ticks.delete(id) || removed;
+    }
     // Unticking an episode of a Watched show moves it to Watching (R10).
     return { ticks, status: removed && progress.status === "watched" ? "watching" : progress.status };
   }
@@ -130,12 +136,19 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const [saved, setSaved] = useState<Saved[]>([]);
   const [ratings, setRatings] = useState<Record<number, number | null>>({});
   const [seen, setSeen] = useState(show);
+  const [loaded, setLoaded] = useState<Record<number, Loaded>>({});
   if (show !== seen) {
+    // The page opens the next episode's season. When the refreshed page opens another one, the season it opened
+    // before keeps its list here, so a season still expanded never waits on a list that isn't coming (AC13).
+    const left = seen.openSeason;
+    if (left && left.seasonNumber !== show.openSeason?.seasonNumber) {
+      const kept: Loaded = { state: "ready", list: left, revision: seen.header.progressRevision };
+      setLoaded((all) => (all[left.seasonNumber]?.state === "ready" ? all : { ...all, [left.seasonNumber]: kept }));
+    }
     setSeen(show);
     setSaved([]);
     setRatings({});
   }
-  const [loaded, setLoaded] = useState<Record<number, Loaded>>({});
 
   // The page's ticks, then, in revision order, this tab's saves and any season read since that is newer than the
   // page (another tab's change); pending saves go on top (useOptimistic), so a checkbox never shows a stale state.
@@ -158,9 +171,11 @@ export function ShowScreen({ show }: { show: ShowView }) {
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [ask, setAsk] = useState<ConfirmAsk | null>(null);
-  // "Mark season watched" saving, by season: one save per action (C11), the button pending meanwhile (S-5).
-  const marking = useRef(new Set<number>());
-  const [markingNow, setMarkingNow] = useState<ReadonlySet<number>>(new Set());
+  // "Mark season watched" and "Tick Up to Season" saving, by season ("mark-2", "upto-2"): one save per action (C11),
+  // the button pending meanwhile (S-5).
+  const busy = useRef(new Set<string>());
+  const [busyNow, setBusyNow] = useState<ReadonlySet<string>>(new Set());
+  const touch = useNoHover();
   // The season whose fold a pointer click just changed: only its chevron turns (no motion from the keyboard).
   const [turning, setTurning] = useState<number | null>(null);
   const focusTarget = useRef<number | null>(null); // "Next"'s episode, until its row is on the page
@@ -290,24 +305,49 @@ export function ShowScreen({ show }: { show: ShowView }) {
       { id, seasonNumber: episode.seasonNumber, tmdbEpisodeId: episode.id });
   }
 
+  function untickFrom(episode: Episode) {
+    write(`ep-${episode.id}`, `Couldn't save ${code(episode)}.`, { kind: "untick-from", from: asTick(episode) },
+      untickFromHereAction, { id, seasonNumber: episode.seasonNumber, tmdbEpisodeId: episode.id });
+  }
+
+  /** Marks `key` busy; false when it already was (a second press while its save is out). */
+  function setBusy(key: string, on: boolean) {
+    if (on && busy.current.has(key)) return false;
+    if (on) busy.current.add(key);
+    else busy.current.delete(key);
+    setBusyNow(new Set(busy.current));
+    return true;
+  }
+
   /** A season this page hasn't loaded has no episodes to show ticked at once, so its button stays pending until
    *  the save is in and the season's fresh ticks are read. */
   function markSeason(season: Season) {
     const { seasonNumber } = season;
-    if (marking.current.has(seasonNumber)) return;
-    const setMarking = (on: boolean) => {
-      if (on) marking.current.add(seasonNumber);
-      else marking.current.delete(seasonNumber);
-      setMarkingNow(new Set(marking.current));
-    };
-    setMarking(true);
+    const key = `mark-${seasonNumber}`;
+    if (!setBusy(key, true)) return;
     const list = listOf(seasonNumber);
     const ready = list?.state === "ready" && !list.list.unavailable ? list.list : null;
     const episodes = ready ? ready.episodes.filter(({ aired }) => aired).map(asTick) : [];
     write(`season-${seasonNumber}`, `Couldn't mark season ${seasonNumber} watched.`,
       { kind: "tick", episodes }, markSeasonWatchedAction,
       { id, seasonNumber, tmdbSeasonId: season.id },
-      (ok) => void (ok && !ready ? load(seasonNumber) : Promise.resolve()).finally(() => setMarking(false)));
+      (ok) => void (ok && !ready ? load(seasonNumber) : Promise.resolve()).finally(() => setBusy(key, false)));
+  }
+
+  /** Ticks every aired episode of seasons 1 to N (P6). Seasons this page hasn't loaded show their ticks once the
+   *  refreshed page is in, so the button stays pending until the reply; then it goes, and the tools that slide into
+   *  its place ignore clicks for a moment (craft.md's double-click Ban). */
+  function tickUpToSeason(season: Season) {
+    const { seasonNumber } = season;
+    const key = `upto-${seasonNumber}`;
+    if (!setBusy(key, true)) return;
+    const episodes = known.filter((one) => one.aired && one.seasonNumber <= seasonNumber).map(asTick);
+    write(`season-${seasonNumber}`, `Couldn't tick up to season ${seasonNumber}.`, { kind: "tick", episodes },
+      tickUpToSeasonAction, { id, seasonNumber, tmdbSeasonId: season.id },
+      (ok) => {
+        if (ok) ticksIgnoredUntil.current = Date.now() + SCROLL_GUARD_MS;
+        setBusy(key, false);
+      });
   }
 
   // Status only (C1): the server keeps the entry's current rating and take.
@@ -336,6 +376,22 @@ export function ShowScreen({ show }: { show: ShowView }) {
 
   const rating = (season: Season) => (season.id in ratings ? ratings[season.id] : season.rating);
   const tickedIn = (seasonNumber: number) => ticks.filter((tick) => tick.seasonNumber === seasonNumber).length;
+
+  // What each row action and Tick Up to Season would change (Q34, Q35): a season this page has loaded is read
+  // episode by episode; one it hasn't is unticked while its ticks fall short of its episode count.
+  const isUnticked = (episode: Episode) => episode.aired && !progress.ticks.has(episode.id);
+  const seasonUnticked = (season: Season) => {
+    const list = listOf(season.seasonNumber);
+    if (list?.state === "ready" && !list.list.unavailable) return list.list.episodes.some(isUnticked);
+    return season.aired && tickedIn(season.seasonNumber) < season.episodeCount;
+  };
+  const untickedBefore = (seasonNumber: number) =>
+    show.seasons.some((season) => season.seasonNumber < seasonNumber && seasonUnticked(season));
+  const rowActions = (episode: Episode, episodes: Episode[]) => ({
+    tickUpTo: episode.aired && (untickedBefore(episode.seasonNumber)
+      || episodes.some((one) => one.episodeNumber <= episode.episodeNumber && isUnticked(one))),
+    untickFrom: episode.aired && !!ticks.length && byAiring(ticks.at(-1)!, episode) >= 0,
+  });
   const rated = progress.status !== "watchlist";
   const headerRating = progress.status === "watchlist" ? null : header.rating;
 
@@ -441,12 +497,18 @@ export function ShowScreen({ show }: { show: ShowView }) {
                 rating={rated && season.aired ? rating(season) : undefined}
                 error={errors[`season-${season.seasonNumber}`]}
                 rowError={(episode) => errors[`ep-${episode.id}`]}
-                marking={markingNow.has(season.seasonNumber)}
+                marking={busyNow.has(`mark-${season.seasonNumber}`)}
+                upToSeason={untickedBefore(season.seasonNumber) || busyNow.has(`upto-${season.seasonNumber}`)}
+                tickingUpTo={busyNow.has(`upto-${season.seasonNumber}`)}
+                rowActions={rowActions}
+                touch={touch}
                 turning={turning === season.seasonNumber}
                 onToggle={(byPointer) => toggle(season.seasonNumber, byPointer)}
                 onRetry={() => void load(season.seasonNumber)}
                 onTick={tickOne}
                 onTickUpTo={tickUpTo}
+                onUntickFrom={untickFrom}
+                onTickUpToSeason={() => tickUpToSeason(season)}
                 onMark={() => markSeason(season)}
                 onRated={(value) => setRatings((all) => ({ ...all, [season.id]: value }))}
                 ignoreClick={ignoreClick}
@@ -501,8 +563,9 @@ function SeasonBody({ list, onRetry, children }: {
 }
 
 function SeasonCard({
-  season, ticked, list, expanded, isTicked, nextId, rating, error, rowError, marking, turning, onToggle, onRetry, onTick,
-  onTickUpTo, onMark, onRated, ignoreClick, showId,
+  season, ticked, list, expanded, isTicked, nextId, rating, error, rowError, marking, upToSeason, tickingUpTo, rowActions,
+  touch, turning, onToggle, onRetry, onTick, onTickUpTo, onUntickFrom, onTickUpToSeason, onMark, onRated, ignoreClick,
+  showId,
 }: {
   season: Season;
   ticked: number;
@@ -516,12 +579,23 @@ function SeasonCard({
   rowError: (episode: Episode) => string | undefined;
   /** "Mark season watched" is saving. */
   marking: boolean;
+  /** An earlier season has an unticked aired episode, so "Tick Up to Season" would change something (Q35), or its
+   *  save is out. */
+  upToSeason: boolean;
+  /** "Tick Up to Season" is saving. */
+  tickingUpTo: boolean;
+  /** Which row actions would change something for an episode of this season (Q34). */
+  rowActions: (episode: Episode, episodes: Episode[]) => Actions;
+  /** No hover (touch): row actions go in a "⋯" menu. */
+  touch: boolean;
   /** A pointer click just changed the fold, so the chevron turns; from the keyboard it doesn't move. */
   turning: boolean;
   onToggle: (byPointer: boolean) => void;
   onRetry: () => void;
   onTick: (episode: Episode) => void;
   onTickUpTo: (episode: Episode) => void;
+  onUntickFrom: (episode: Episode) => void;
+  onTickUpToSeason: () => void;
   onMark: () => void;
   onRated: (rating: number | null) => void;
   ignoreClick: (event: MouseEvent) => void;
@@ -532,7 +606,6 @@ function SeasonCard({
   const rateId = useId();
   const [ratingEditing, setRatingEditing] = useState(false);
   const rateButton = useRef<HTMLButtonElement>(null);
-  const showSpinner = useDelayedFlag(marking);
   const { seasonNumber, episodeCount, airDate, aired } = season;
   const year = airDate?.slice(0, 4);
   const loadedList = list?.state === "ready" ? list.list : null;
@@ -578,6 +651,17 @@ function SeasonCard({
         </div>
         {aired ? (
           <div className="show-season-tools">
+            {upToSeason && (
+              <Button
+                variant="outline"
+                className="show-mark show-upto-season"
+                aria-busy={tickingUpTo || undefined}
+                onClick={(event) => { ignoreClick(event); if (!event.defaultPrevented && !tickingUpTo) onTickUpToSeason(); }}
+              >
+                <PendingDot pending={tickingUpTo} />
+                <span>Tick Up to Season <span className="sr-only">{seasonNumber}</span></span>
+              </Button>
+            )}
             {rating !== undefined && (
               <RateButton
                 ref={rateButton}
@@ -600,9 +684,7 @@ function SeasonCard({
                 aria-busy={marking || undefined}
                 onClick={(event) => { ignoreClick(event); if (!event.defaultPrevented && !marking) onMark(); }}
               >
-                {showSpinner
-                  ? <Spinner aria-hidden="true" role="presentation" aria-label={undefined} className="show-mark-spinner" />
-                  : <span className="show-dot" aria-hidden="true" />}
+                <PendingDot pending={marking} />
                 <span>Mark season <span className="sr-only">{seasonNumber}</span> watched</span>
               </Button>
             )}
@@ -635,8 +717,11 @@ function SeasonCard({
                     ticked={isTicked(episode)}
                     next={episode.id === nextId}
                     error={rowError(episode)}
+                    actions={rowActions(episode, episodes)}
+                    touch={touch}
                     onTick={() => onTick(episode)}
                     onTickUpTo={() => onTickUpTo(episode)}
+                    onUntickFrom={() => onUntickFrom(episode)}
                     ignoreClick={ignoreClick}
                   />
                 ))}
@@ -649,21 +734,66 @@ function SeasonCard({
   );
 }
 
-/** Each row keeps its shape when ticked (S-4): the name wraps in full, the "Next" tag sits on the date line (its
- *  height reserved on every row) and "Tick up to here" stays on every aired episode (R4). */
-function EpisodeRow({ episode, ticked, next, error, onTick, onTickUpTo, ignoreClick }: {
+/** The empty dot of "Mark season watched" and "Tick Up to Season"; while its save is out, a spinner in its place
+ *  (after the spinner delay), so the label never moves. */
+function PendingDot({ pending }: { pending: boolean }) {
+  const showSpinner = useDelayedFlag(pending);
+  return showSpinner
+    ? <Spinner aria-hidden="true" role="presentation" aria-label={undefined} className="show-mark-spinner" />
+    : <span className="show-dot" aria-hidden="true" />;
+}
+
+type Actions = { tickUpTo: boolean; untickFrom: boolean };
+
+/** Each row keeps its place when ticked (S-4): tick, still, "S2E5 · Name" (wrapping in full) with the date line (the
+ *  "Next" tag on it, its height kept on every row), the description, then the row actions, each only when it would
+ *  change something (Q34). On a fine pointer they fade in on hover or focus within the row, in a column as wide as
+ *  the longest, so nothing moves when they swap; once a pointer lands one, they stay hidden until it leaves, so the
+ *  action that replaces it never sits under the pointer (craft.md's double-click Ban). On touch, a "⋯" menu. */
+function EpisodeRow({ episode, ticked, next, error, actions, touch, onTick, onTickUpTo, onUntickFrom, ignoreClick }: {
   episode: Episode;
   ticked: boolean;
   next: boolean;
   error: string | undefined;
+  actions: Actions;
+  touch: boolean;
   onTick: () => void;
   onTickUpTo: () => void;
+  onUntickFrom: () => void;
   ignoreClick: (event: MouseEvent) => void;
 }) {
   const inputId = `show-ep-${episode.id}`;
   const label = code(episode);
+  const row = useRef<HTMLLIElement>(null);
+  const [quiet, setQuiet] = useState(false);
+  // An action pressed from the keyboard that goes away with its own change hands focus to the row's tick.
+  const refocus = useRef(false);
+  useEffect(() => {
+    const element = row.current;
+    if (!refocus.current || !element || element.contains(document.activeElement)) return;
+    refocus.current = false;
+    if (!document.activeElement || document.activeElement === document.body) {
+      element.querySelector<HTMLInputElement>("input.show-tick")?.focus();
+    }
+  });
+
+  const press = (run: () => void) => (event: MouseEvent) => {
+    ignoreClick(event);
+    if (event.defaultPrevented) return;
+    // A click with no pointer press is Enter or Space.
+    if (event.detail > 0) setQuiet(true);
+    else refocus.current = true;
+    run();
+  };
+
   return (
-    <li className={cn("show-ep", ticked && "show-ep-done", next && "show-ep-next", !episode.aired && "show-ep-unaired")}>
+    <li
+      ref={row}
+      className={cn("show-ep", "show-ep-media", ticked && "show-ep-done", next && "show-ep-next",
+        !episode.aired && "show-ep-unaired")}
+      data-quiet={quiet || undefined}
+      onPointerLeave={() => setQuiet(false)}
+    >
       {/* The tick's 44px target: a click beside the circle ticks it too (the input itself takes the keyboard). */}
       <span
         className="show-tick-slot"
@@ -679,6 +809,7 @@ function EpisodeRow({ episode, ticked, next, error, onTick, onTickUpTo, ignoreCl
           onChange={onTick}
         />
       </span>
+      <Still key={episode.stillUrl} url={episode.stillUrl} episodeNumber={episode.episodeNumber} />
       <span className="show-ep-body">
         <label htmlFor={inputId} className="show-ep-title">
           <span className="show-ep-code">{label}</span> · {episode.name}
@@ -692,17 +823,92 @@ function EpisodeRow({ episode, ticked, next, error, onTick, onTickUpTo, ignoreCl
           {next && <span className="show-tag">Next</span>}
         </span>
       </span>
-      {episode.aired && (
-        <button
-          type="button"
-          className="show-upto"
-          onClick={(event) => { ignoreClick(event); if (!event.defaultPrevented) onTickUpTo(); }}
-        >
-          <span className="show-upto-verb">Tick</span> up to here<span className="sr-only">, {label}</span>
-        </button>
-      )}
+      {episode.overview && <Description key={episode.overview} text={episode.overview} label={label} />}
+      <span className="show-ep-actions" data-touch={touch || undefined}>
+        {touch ? (
+          (actions.tickUpTo || actions.untickFrom) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger className="show-ep-more" aria-label={`${label} Actions`}>
+                <Ellipsis aria-hidden="true" strokeWidth={2.6} />
+              </DropdownMenuTrigger>
+              {/* Over its own "⋯" (bottom right on bottom right), so the item picked leaves only "⋯" under the finger. */}
+              <DropdownMenuContent className="show-ep-menu" side="top" align="end" sideOffset={-44}>
+                {actions.tickUpTo && (
+                  <DropdownMenuItem className="show-ep-menu-item" onClick={onTickUpTo}>Tick Up to Here</DropdownMenuItem>
+                )}
+                {actions.untickFrom && (
+                  <DropdownMenuItem className="show-ep-menu-item" onClick={onUntickFrom}>Untick from Here</DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )
+        ) : (
+          <>
+            {actions.tickUpTo && (
+              <button type="button" className="show-upto" onClick={press(onTickUpTo)}>
+                Tick Up to Here<span className="sr-only">, {label}</span>
+              </button>
+            )}
+            {actions.untickFrom && (
+              <button type="button" className="show-upto" onClick={press(onUntickFrom)}>
+                Untick from Here<span className="sr-only">, {label}</span>
+              </button>
+            )}
+          </>
+        )}
+      </span>
       {error && <p role="alert" className="show-error show-ep-error">{error}</p>}
     </li>
+  );
+}
+
+/** The episode's TMDB still (decorative: the row's name says which episode), or a tile with its number when there is
+ *  none or it fails to load. */
+function Still({ url, episodeNumber }: { url: string | null; episodeNumber: number }) {
+  const [failed, setFailed] = useState(false);
+  const image = useRef<HTMLImageElement>(null);
+  // An error before hydration has no listener yet: a still that already failed shows the tile too.
+  useEffect(() => {
+    const element = image.current;
+    if (element?.complete && element.currentSrc && element.naturalWidth === 0) setFailed(true);
+  }, []);
+  if (!url || failed) return <span className="show-still show-still-tile" aria-hidden="true">E{episodeNumber}</span>;
+  // Plain images from TMDB's image server, no Next.js optimizer (Q45: no stored copies), as the posters.
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img ref={image} className="show-still" src={url} alt="" decoding="async" loading="lazy" onError={() => setFailed(true)} />;
+}
+
+/** The description, cut to 2 lines; "More" / "Less" only when it's cut at this width, opening it in place. */
+function Description({ text, label }: { text: string; label: string }) {
+  const id = useId();
+  const paragraph = useRef<HTMLParagraphElement>(null);
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const element = paragraph.current;
+    if (!element) return;
+    // Measured while folded only: open, the text shows in full, and "Less" stays.
+    const measure = () => { if (!element.hasAttribute("data-open")) setCut(element.scrollHeight > element.clientHeight + 1); };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div className="show-ep-about">
+      <p id={id} ref={paragraph} className="show-ep-desc" data-open={open || undefined}>{text}</p>
+      {cut && (
+        <button
+          type="button"
+          className="show-desc-toggle"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen((now) => !now)}
+        >
+          {open ? "Less" : "More"}<span className="sr-only">, {label}</span>
+        </button>
+      )}
+    </div>
   );
 }
 

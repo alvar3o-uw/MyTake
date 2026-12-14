@@ -17,8 +17,8 @@ import {
 } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
-  tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), tickUpToHereAction: vi.fn(),
-  markSeasonWatchedAction: vi.fn(), rateSeasonAction: vi.fn(), updateEntryAction: vi.fn(), setShowStatusAction: vi.fn(),
+  tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), tickUpToHereAction: vi.fn(), untickFromHereAction: vi.fn(),
+  tickUpToSeasonAction: vi.fn(), markSeasonWatchedAction: vi.fn(), rateSeasonAction: vi.fn(), updateEntryAction: vi.fn(), setShowStatusAction: vi.fn(),
   loadShowSeasonAction: vi.fn(), addEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
@@ -97,8 +97,8 @@ test("Watching, partly ticked: header, progress, the open season, folded seasons
   const unaired = box("S2E4 · Margins");
   expect(unaired.disabled).toBe(true);
   expect(screen.getByText("Airs Feb 6, 2027")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Tick up to here, S2E3" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Tick up to here, S2E4" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Tick Up to Here, S2E3" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /S2E4$/ })).toBeNull();
   expect(screen.queryByRole("checkbox", { name: /^S1E/ })).toBeNull(); // folded: not loaded yet
 
   expect(screen.getByRole("heading", { name: "Season 3" })).toBeTruthy();
@@ -239,12 +239,12 @@ test("a save that succeeds keeps the change until the refreshed page has it", as
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test("Tick up to here ticks every aired episode before it, and rolls back on failure", async () => {
+test("Tick Up to Here ticks every aired episode before it, and rolls back on failure", async () => {
   const save = held<Awaited<ReturnType<typeof tickUpToHereAction>>>();
   upTo.mockReturnValue(save.promise);
   const { user } = await renderShow(watchlist);
 
-  await user.click(screen.getByRole("button", { name: "Tick up to here, S1E2" }));
+  await user.click(screen.getByRole("button", { name: "Tick Up to Here, S1E2" }));
   expect(Object.fromEntries(upTo.mock.calls[0][0])).toEqual({ id: SHOW_ID, seasonNumber: "1", tmdbEpisodeId: "1102" });
   expect([box("S1E1 · Pilot Light").checked, box("S1E2 · Folded Corners").checked, box("S1E3 · Paper Trail").checked])
     .toEqual([true, true, false]);
@@ -414,7 +414,7 @@ test("keyboard: Tab reaches the status, Next, a season, its tools and the ticks;
     screen.getByRole("button", { name: "Rate season 2" }),
     screen.getByRole("button", { name: "Mark season 2 watched" }),
     box("S2E3 · Attic Window"),
-    screen.getByRole("button", { name: "Tick up to here, S2E3" }),
+    screen.getByRole("button", { name: "Tick Up to Here, S2E3" }),
   ]) {
     expect(reached.has(control), control.textContent ?? "").toBe(true);
   }
@@ -559,24 +559,22 @@ test("Rate season opens its own row under the season head, with a visible label 
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Rate season 2" })); // focus goes back
 });
 
-test("Tick up to here stays on every aired regular episode, ticked ones included (C7, R4)", async () => {
+// F5b Q34 replaces F5's R4 (Tick up to here on every aired episode): each row action shows only when it would change
+// something (tests/show-episode-rows.test.tsx); the row still keeps its place when ticked.
+test("ticking a row changes nothing in its place: the action that would change something swaps in its column (S-4, Q34)", async () => {
   const { user } = await renderShow(watching);
 
-  for (const code of ["S2E1", "S2E2", "S2E3"]) {
-    const upTo = screen.getByRole("button", { name: `Tick up to here, ${code}` });
-    expect(upTo.style.visibility).not.toBe("hidden");
-  }
-  expect(screen.queryByRole("button", { name: "Tick up to here, S2E4" })).toBeNull(); // unaired (R5)
-
-  // Ticking a row changes nothing in its shape: the same controls stay in the same places.
   const save = held<Awaited<ReturnType<typeof tickEpisodeAction>>>();
   tick.mockReturnValue(save.promise);
   const row = box("S2E3 · Attic Window").closest("li")!;
-  const shape = () => [...row.querySelectorAll("input, label, button")].map((element) => element.tagName);
-  const before = shape();
+  const parts = () => [...row.children].map((part) => part.className);
+  const before = parts();
+  expect(within(row).getByRole("button", { name: "Tick Up to Here, S2E3" })).toBeTruthy();
   await user.click(box("S2E3 · Attic Window"));
   expect(box("S2E3 · Attic Window").checked).toBe(true);
-  expect(shape()).toEqual(before);
+  expect(parts()).toEqual(before); // tick, still, name and date, actions: the same parts in the same places
+  expect(within(row).getByRole("button", { name: "Untick from Here, S2E3" })).toBeTruthy();
+  expect(within(row).queryByRole("button", { name: "Tick Up to Here, S2E3" })).toBeNull();
   await act(async () => save.settle({ ok: true, entry: entry() }));
 });
 
