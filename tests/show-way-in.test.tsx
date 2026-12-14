@@ -269,6 +269,20 @@ test("the panel's Watchlist confirm: both counts, OK resubmits with the revision
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Paper Maze" })).toBeNull());
 });
 
+test("AC15 Cancel on the panel's Watchlist confirm keeps the take", async () => {
+  update.mockResolvedValue({ ok: false, error: "confirm-needed", tickCount: 1, seasonRatingCount: 0, progressRevision: 3 });
+  const { user, dialog } = await openByPointer({ ...watchingShow, take: "Slow start, great finish." });
+
+  await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
+  expect(within(dialog).queryByRole("textbox", { name: "Your take" })).toBeNull();
+  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await user.click(within(dialog).getByRole("button", { name: "Watching" }));
+  expect((within(dialog).getByRole("textbox", { name: "Your take" }) as HTMLTextAreaElement).value)
+    .toBe("Slow start, great finish.");
+});
+
 test("Cancel on the panel's confirm keeps the panel open and saves nothing", async () => {
   update.mockResolvedValue({ ok: false, error: "confirm-needed", tickCount: 1, seasonRatingCount: 0, progressRevision: 3 });
   const { user, dialog } = await openByPointer(watchingShow);

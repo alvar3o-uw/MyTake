@@ -133,6 +133,13 @@ const states = [
     ready: { text: "Add to library" },
   },
   { name: "edit-panel", route: "/library", steps: [...openFirst, settle], ready: { text: "Save changes" } },
+  // F5b AC15: Watchlist picked in the edit panel hides the rating and the take box (nothing saved).
+  {
+    name: "edit-panel-watchlist",
+    route: "/library",
+    steps: [...openFirst, settle, { click: 'role=button[name="Watchlist"]' }],
+    ready: { text: "Save changes" },
+  },
   {
     name: "saving",
     route: "/library",

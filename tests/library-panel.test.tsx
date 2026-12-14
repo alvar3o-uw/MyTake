@@ -63,6 +63,22 @@ test("Watchlist hides and clears the rating", async () => {
   expect(field(dialog, "Rating").value).toBe("");
 });
 
+test("AC15 Watchlist hides the take box, keeps the text for a switch back, and saves without it", async () => {
+  update.mockResolvedValue({ ok: true, entry: { ...copperKite, ...saved, status: "watchlist", rating: null, take: null } });
+  const { user, dialog } = await openEdit();
+
+  await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
+  expect(within(dialog).queryByRole("textbox", { name: "Your take" })).toBeNull();
+  expect(within(dialog).queryByText(/\/500$/)).toBeNull();
+  await user.click(within(dialog).getByRole("button", { name: "Watched" }));
+  expect(field(dialog, "Your take").value).toBe(copperKite.take);
+
+  await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: copperKite.id, status: "watchlist" });
+});
+
 test("the submit stays enabled until the save starts, then shows busy with its label kept", async () => {
   let finish: (result: Awaited<ReturnType<typeof addEntryAction>>) => void = () => {};
   add.mockReturnValue(new Promise((resolve) => { finish = resolve; }));

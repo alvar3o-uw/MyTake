@@ -136,7 +136,7 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
     event.preventDefault();
     const problems = {
       rating: status === "watchlist" ? undefined : ratingProblem(rating),
-      take: takeLength > TAKE_LIMIT || take.includes("\0") ? messages.take : undefined,
+      take: status !== "watchlist" && (takeLength > TAKE_LIMIT || take.includes("\0")) ? messages.take : undefined,
     };
     setErrors(problems);
     if (problems.rating) return ratingRef.current?.focus();
@@ -172,8 +172,11 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
       form.set("id", content.item.id);
     }
     form.set("status", status);
-    if (status !== "watchlist") form.set("rating", rating.trim());
-    form.set("take", take);
+    // A Watchlist entry has no rating or take (Q5, P8); the hidden take stays in the form for a switch back.
+    if (status !== "watchlist") {
+      form.set("rating", rating.trim());
+      form.set("take", take);
+    }
     return form;
   }
 
@@ -250,28 +253,30 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
           </div>
         )}
 
-        <div className="lib-field">
-          <Label htmlFor={`${id}-take`} className="lib-label">Your take</Label>
-          <div className="lib-take-box">
-            <QuoteMark className="lib-take-quote" />
-            <Textarea
-              ref={takeRef}
-              id={`${id}-take`}
-              name="take"
-              placeholder="What stayed with you?"
-              value={take}
-              readOnly={saving}
-              onChange={(event) => setTake(event.target.value)}
-              aria-invalid={errors.take ? true : undefined}
-              aria-describedby={`${id}-take-count${errors.take ? ` ${id}-take-error` : ""}`}
-              className="lib-take-input"
-            />
+        {status !== "watchlist" && (
+          <div className="lib-field">
+            <Label htmlFor={`${id}-take`} className="lib-label">Your take</Label>
+            <div className="lib-take-box">
+              <QuoteMark className="lib-take-quote" />
+              <Textarea
+                ref={takeRef}
+                id={`${id}-take`}
+                name="take"
+                placeholder="What stayed with you?"
+                value={take}
+                readOnly={saving}
+                onChange={(event) => setTake(event.target.value)}
+                aria-invalid={errors.take ? true : undefined}
+                aria-describedby={`${id}-take-count${errors.take ? ` ${id}-take-error` : ""}`}
+                className="lib-take-input"
+              />
+            </div>
+            <span id={`${id}-take-count`} className="lib-counter" data-over={takeLength > TAKE_LIMIT || undefined}>
+              {takeLength}/{TAKE_LIMIT}
+            </span>
+            {errors.take && <p id={`${id}-take-error`} className="lib-field-error">{errors.take}</p>}
           </div>
-          <span id={`${id}-take-count`} className="lib-counter" data-over={takeLength > TAKE_LIMIT || undefined}>
-            {takeLength}/{TAKE_LIMIT}
-          </span>
-          {errors.take && <p id={`${id}-take-error`} className="lib-field-error">{errors.take}</p>}
-        </div>
+        )}
       </div>
 
       <div className="lib-footer">
