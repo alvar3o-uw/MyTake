@@ -867,6 +867,13 @@ button.show-take-empty {
   grid-row: 1;
 }
 
+/* A failed tick's message gets its own row under the text, not the still's column. */
+.show-ep-media .show-ep-error {
+  grid-column: 3 / -1;
+  grid-row: 3;
+  padding: var(--mt-space-1) 0 0;
+}
+
 .show-ep-about {
   grid-column: 3;
   grid-row: 2;
@@ -1363,8 +1370,8 @@ button.show-take-empty {
     align-self: end;
   }
 
-  .show-ep-error {
-    padding-left: 52px;
+  .show-ep-media .show-ep-error {
+    grid-column: 2 / -1;
   }
 }
 
