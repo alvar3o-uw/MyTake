@@ -573,11 +573,11 @@ const states = [
     name: "library-show-new-season",
     route: "/library",
     steps: [settle],
-    ready: { selector: `${showCard("Arcane")} .lib-details .lib-label-new:has-text("New Season")` },
+    ready: { selector: `${showCard("Arcane")} .lib-details .lib-card-label-new:has-text("New Season")` },
   },
   // F5b AC11i, the contract's "library labels on cards" state: whichever cards carry a label (with --seed shows,
   // Arcane's New Season; Caught Up and New Episode need the nightly job, so view tests cover them).
-  { name: "library-labels", route: "/library", steps: [settle], ready: { selector: "main li:has(.lib-label) .lib-label" } },
+  { name: "library-labels", route: "/library", steps: [settle], ready: { selector: "main li:has(.lib-card-label) .lib-card-label" } },
   // F5b AC11a: a show's edit panel open, 40% wide from 768px (576px at 1440), with the thinner Open Show handle.
   {
     name: "library-panel-open",

@@ -118,20 +118,20 @@ test("AC11i library cards show Caught Up, New Episode and New Season under the m
     render(<LibraryScreen library={libraryView([caughtUpShow, newEpisodeShow, newSeasonShow, copperKite])} />);
   });
 
-  const label = (name: string) => card(name).querySelector(".lib-details .lib-label");
+  const label = (name: string) => card(name).querySelector(".lib-details .lib-card-label");
   expect(label("Paper Maze")?.textContent).toBe("Caught Up");
-  expect(label("Paper Maze")?.classList.contains("lib-label-calm")).toBe(true);
-  expect(label("Paper Maze")?.querySelector(".lib-label-dot svg")).toBeTruthy();
+  expect(label("Paper Maze")?.classList.contains("lib-card-label-calm")).toBe(true);
+  expect(label("Paper Maze")?.querySelector(".lib-card-label-dot svg")).toBeTruthy();
   expect(label("Glass Orchard")?.textContent).toBe("New Episode");
-  expect(label("Glass Orchard")?.classList.contains("lib-label-new")).toBe(true);
+  expect(label("Glass Orchard")?.classList.contains("lib-card-label-new")).toBe(true);
   expect(label("Shizuka Minato")?.textContent).toBe("New Season");
-  expect(label("Shizuka Minato")?.classList.contains("lib-label-new")).toBe(true);
+  expect(label("Shizuka Minato")?.classList.contains("lib-card-label-new")).toBe(true);
   expect(label("Copper Kite")).toBeNull();
 
   // The label follows the meta and the "Watched up to" line, before the status chip.
   const details = card("Glass Orchard").querySelector(".lib-details")!;
   expect(Array.from(details.children).map((child) => child.className.split(" ")[0]))
-    .toEqual(["lib-meta", "lib-progress", "lib-label", "lib-badges"]);
+    .toEqual(["lib-meta", "lib-progress", "lib-card-label", "lib-badges"]);
   // On load it's simply there: no fade-in.
   expect(label("Glass Orchard")?.hasAttribute("data-enter")).toBe(false);
 });
@@ -145,24 +145,24 @@ test("AC11i a card's label fades out when a save changes the status, and a new l
   await act(async () => {
     view.rerender(<LibraryScreen library={libraryView([{ ...newEpisodeShow, status: "watched", progressLabel: null }])} />);
   });
-  const leaving = card("Glass Orchard").querySelector(".lib-label");
+  const leaving = card("Glass Orchard").querySelector(".lib-card-label");
   expect(leaving?.hasAttribute("data-leaving")).toBe(true);
   expect(leaving?.getAttribute("aria-hidden")).toBe("true");
   await act(() => vi.advanceTimersByTimeAsync(250));
-  expect(card("Glass Orchard").querySelector(".lib-label")).toBeNull();
+  expect(card("Glass Orchard").querySelector(".lib-card-label")).toBeNull();
 
   await act(async () => {
     view.rerender(<LibraryScreen library={libraryView([{ ...newEpisodeShow, status: "watched", progressLabel: "Caught up" }])} />);
   });
-  expect(card("Glass Orchard").querySelector(".lib-label")?.hasAttribute("data-enter")).toBe(true);
+  expect(card("Glass Orchard").querySelector(".lib-card-label")?.hasAttribute("data-enter")).toBe(true);
 });
 
 test("AC11i the card labels fade over 200ms and not under reduced motion", () => {
   const css = read("../app/library/library.css");
-  expect(css).toMatch(/\.lib-label\s*\{[^}]*transition:\s*opacity var\(--mt-hover\)/);
-  expect(css).toMatch(/@starting-style\s*\{\s*\.lib-label\[data-enter\]\s*\{\s*opacity:\s*0/);
+  expect(css).toMatch(/\.lib-card-label\s*\{[^}]*transition:\s*opacity var\(--mt-hover\)/);
+  expect(css).toMatch(/@starting-style\s*\{\s*\.lib-card-label\[data-enter\]\s*\{\s*opacity:\s*0/);
   const reduced = css.slice(css.lastIndexOf("@media (prefers-reduced-motion: reduce)"));
-  expect(reduced).toMatch(/\.lib-label[^{]*\{[^}]*transition:\s*none/);
+  expect(reduced).toMatch(/\.lib-card-label[^{]*\{[^}]*transition:\s*none/);
 });
 
 // ---- AC11g: filters and sort crossfade the list ----

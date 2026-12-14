@@ -2,7 +2,9 @@
 
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, useState, useTransition, type FormEvent, type KeyboardEvent } from "react";
-import { addEntryAction, deleteEntryAction, updateEntryAction } from "@/app/actions/entries";
+import {
+  addEntryAction, deleteEntryAction, saveEntryFieldAction, setShowStatusAction, updateEntryAction,
+} from "@/app/actions/entries";
 import type { LibrarySearchParams } from "@/lib/library-query";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerClose, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
@@ -29,6 +31,7 @@ export type Placement = { hidden: boolean; page: number };
 type SaveResult =
   | Awaited<ReturnType<typeof addEntryAction>>
   | (Awaited<ReturnType<typeof updateEntryAction>> & { placement?: undefined })
+  | (Awaited<ReturnType<typeof saveEntryFieldAction>> & { placement?: undefined })
   | { ok: false; error: "save-failed" };
 
 const TAKE_LIMIT = 500;
@@ -44,6 +47,7 @@ const messages = {
   "title-not-found": "TMDB no longer has this title.",
   "entry-not-found": "This entry was deleted. Close the panel to refresh.",
   "caught-up": CAUGHT_UP_ERROR,
+  "on-watchlist": "This show is on your Watchlist now. Close the panel to refresh.",
 } as const;
 
 const TABBABLE = "button, input, textarea, select, a[href], [tabindex]";
@@ -105,6 +109,7 @@ export function EntryPanel({
             key={contentKey(content)}
             content={content}
             instant={instant}
+            onClose={onClose}
             onSaved={onSaved}
             onDeleted={onDeleted}
             search={search}
@@ -115,9 +120,10 @@ export function EntryPanel({
   );
 }
 
-function EntryForm({ content, instant, onSaved, onDeleted, search }: {
+function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
   content: PanelContent;
   instant: boolean;
+  onClose: () => void;
   onSaved: (entry: Entry, content: PanelContent, placement: Placement | null) => void;
   onDeleted: (id: string) => void;
   search?: LibrarySearchParams;
@@ -137,8 +143,8 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
   const takeLength = Array.from(take).length;
 
   // The show page can change this entry while the panel stays open (Back comes back to it): follow the entry in every
-  // field not edited here, so a Save with no change writes nothing stale (dogfood ISSUE-001, review M5); what was
-  // picked or typed here stays until it's saved.
+  // field not edited here (dogfood ISSUE-001, review M5); what was picked or typed here stays until it's saved, and
+  // a show's save sends only that (`saveEdit`, F5b review M1).
   const [touched, setTouched] = useState({ status: false, rating: false, take: false });
   const [last, setLast] = useState(editing);
   if (editing && last && editing !== last) {
@@ -169,14 +175,14 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
     if (problems.rating) return ratingRef.current?.focus();
     if (problems.take) return takeRef.current?.focus();
 
-    const form = fields();
     startSave(async () => {
-      let result: SaveResult;
+      let result: SaveResult | null;
       try {
-        result = await (content.kind === "add" ? addEntryAction(form, search) : updateEntryAction(form));
+        result = await (content.kind === "add" ? addEntryAction(fields(), search) : saveEdit(content.item));
       } catch {
         result = { ok: false, error: "save-failed" };
       }
+      if (!result) return onClose(); // nothing touched: nothing to write
       // A save closes the panel at once, with its cards changed in the same commit (the URL's entry, which closes it,
       // updates outside any transition, and the refreshed page, held in the router's transition, comes after). A
       // failure joins the transition (updates after an await join it only when wrapped), so the error and the button
@@ -188,6 +194,21 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
       }
       startSave(() => setErrors({ form: messages[result.error] }));
     });
+  }
+
+  /** A show's panel can outlive changes made on its show page (kept across the visit, AC11h), so it writes only what
+   *  was touched here, each against the entry as it is now (review M1): the status first, with its usual rules, then
+   *  the rating and take. A Watchlist save sends no rating or take, so it stays one full save (and its confirm). A
+   *  film has no other screen: its full form is sent. `null`: nothing was touched. */
+  async function saveEdit(item: LibraryItem): Promise<SaveResult | null> {
+    if (item.mediaType !== "tv") return updateEntryAction(fields());
+    if (status === "watchlist") return touched.status ? updateEntryAction(fields()) : null;
+    let result: SaveResult | null = touched.status ? await setShowStatusAction(item.id, status) : null;
+    for (const name of ["rating", "take"] as const) {
+      if (!touched[name] || (result && !result.ok)) continue;
+      result = await saveEntryFieldAction(item.id, name, name === "rating" ? rating.trim() : take);
+    }
+    return result;
   }
 
   function fields(forStatus: Status = status) {

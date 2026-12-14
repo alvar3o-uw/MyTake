@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { addEntryAction, updateEntryAction } from "@/app/actions/entries";
+import { addEntryAction, saveEntryFieldAction, setShowStatusAction, updateEntryAction } from "@/app/actions/entries";
 import { LibraryScreen } from "@/app/library/library-screen";
 import type { LibraryItem, LibraryView } from "@/app/library/types";
 import type { LibrarySearchParams } from "@/lib/library-query";
@@ -14,18 +14,21 @@ const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.
 
 vi.mock("@/app/actions/entries", () => ({
   addEntryAction: vi.fn(), updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
+  saveEntryFieldAction: vi.fn(), setShowStatusAction: vi.fn(),
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router, unstable_rethrow: () => {} }));
 
 const add = vi.mocked(addEntryAction);
 const update = vi.mocked(updateEntryAction);
+const setStatus = vi.mocked(setShowStatusAction);
+const saveField = vi.mocked(saveEntryFieldAction);
 const stamps = { userId: "u1", progressRevision: 0, createdAt: new Date(), updatedAt: new Date() };
 const FAILED = "Couldn't load your library. Check your connection and try again.";
 
 beforeEach(() => {
   vi.unstubAllGlobals();
-  for (const mock of [add, update, router.push, router.replace, router.refresh]) mock.mockReset();
+  for (const mock of [add, update, setStatus, saveField, router.push, router.replace, router.refresh]) mock.mockReset();
   stubSearch(() => reply([kiteResult]));
 });
 
@@ -246,7 +249,9 @@ test("4 a cancelled add keeps the Add field's text", async () => {
 
 test("5 a card this tab saved shows the saved status, rating and take until the refreshed list has them", async () => {
   const take = "Better than I hoped.";
-  update.mockResolvedValue({ ok: true, entry: { ...paperMaze, ...stamps, status: "watched", rating: 75, take } });
+  // A show's panel saves only what was touched (F5b review M1): its status, then its rating and take.
+  setStatus.mockResolvedValue({ ok: true, entry: { ...paperMaze, ...stamps, status: "watched" } });
+  saveField.mockResolvedValue({ ok: true, entry: { ...paperMaze, ...stamps, status: "watched", rating: 75, take } });
   const search = { sort: "title" };
   const { user, next } = await show(search, view([copperKite, paperMaze]));
 

@@ -735,7 +735,7 @@ a.lib-entry:active:not(:focus-visible) {
 /* A show's P4 label under the meta and progress (F5b AC11i, the show page's look): Caught Up wears the calm "All
    Watched" look (surface-2, text-2, the orange check dot); New Episode and New Season the orange tint. A label that
    comes or goes with a state change fades (200ms); on load it's simply there. */
-.lib-label {
+.lib-card-label {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
@@ -749,29 +749,29 @@ a.lib-entry:active:not(:focus-visible) {
   transition: opacity var(--mt-hover) var(--mt-ease);
 }
 
-.lib-label[data-leaving] {
+.lib-card-label[data-leaving] {
   opacity: 0;
 }
 
 @starting-style {
-  .lib-label[data-enter] {
+  .lib-card-label[data-enter] {
     opacity: 0;
   }
 }
 
-.lib-label-new {
+.lib-card-label-new {
   background: var(--mt-accent-soft);
   color: var(--mt-accent);
 }
 
-.lib-label-calm {
+.lib-card-label-calm {
   padding-left: var(--mt-space-1);
   background: var(--mt-surface-2);
   color: var(--mt-text-2);
   font-weight: 700;
 }
 
-.lib-label-dot {
+.lib-card-label-dot {
   display: grid;
   place-items: center;
   width: 18px;
@@ -781,7 +781,7 @@ a.lib-entry:active:not(:focus-visible) {
   color: var(--mt-on-accent);
 }
 
-.lib-label-dot svg {
+.lib-card-label-dot svg {
   width: 11px;
   height: 11px;
 }
@@ -1302,6 +1302,12 @@ a.lib-entry:active:not(:focus-visible) {
   animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
+/* Only the list fades: the rest of the page (React's root layer) swaps without the browser's 250ms default fade. */
+:root:active-view-transition-type(library-list)::view-transition-old(root),
+:root:active-view-transition-type(library-list)::view-transition-new(root) {
+  animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(.lib-crossfade),
   ::view-transition-old(.lib-crossfade),
@@ -1309,7 +1315,7 @@ a.lib-entry:active:not(:focus-visible) {
     animation: none;
   }
 
-  .lib-label {
+  .lib-card-label {
     transition: none;
   }
 

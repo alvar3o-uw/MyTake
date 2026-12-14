@@ -29,12 +29,12 @@ export function CardLabel({ label }: { label: LibraryItem["progressLabel"] }) {
   const calm = shown === "Caught Up";
   return (
     <span
-      className={cn("lib-label", calm ? "lib-label-calm" : "lib-label-new")}
+      className={cn("lib-card-label", calm ? "lib-card-label-calm" : "lib-card-label-new")}
       data-enter={entering || undefined}
       data-leaving={leaving || undefined}
       aria-hidden={leaving || undefined}
     >
-      {calm && <span className="lib-label-dot"><Check aria-hidden="true" strokeWidth={3.2} /></span>}
+      {calm && <span className="lib-card-label-dot"><Check aria-hidden="true" strokeWidth={3.2} /></span>}
       {shown}
     </span>
   );

@@ -2,7 +2,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
-import { addEntryAction, deleteEntryAction, updateEntryAction } from "@/app/actions/entries";
+import {
+  addEntryAction, deleteEntryAction, saveEntryFieldAction, setShowStatusAction, updateEntryAction,
+} from "@/app/actions/entries";
 import { LibraryScreen } from "@/app/library/library-screen";
 import {
   addField, copperKite, kiteResult, libraryView, paperMaze, renderLibrary, reply, stubSearch,
@@ -10,6 +12,7 @@ import {
 
 vi.mock("@/app/actions/entries", () => ({
   addEntryAction: vi.fn(), updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
+  saveEntryFieldAction: vi.fn(), setShowStatusAction: vi.fn(),
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }) }));
@@ -17,6 +20,9 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), refres
 const add = vi.mocked(addEntryAction);
 const update = vi.mocked(updateEntryAction);
 const remove = vi.mocked(deleteEntryAction);
+// A show's panel saves only what was touched (F5b review M1): its status, then its rating or take.
+const setStatus = vi.mocked(setShowStatusAction);
+const saveField = vi.mocked(saveEntryFieldAction);
 const saved = { userId: "u1", progressRevision: 0, createdAt: new Date(), updatedAt: new Date() };
 
 beforeEach(() => {
@@ -24,6 +30,8 @@ beforeEach(() => {
   add.mockReset();
   update.mockReset();
   remove.mockReset();
+  setStatus.mockReset();
+  saveField.mockReset();
   stubSearch(() => reply([kiteResult]));
 });
 
@@ -371,14 +379,13 @@ test("the selected status is the status group's Tab stop", async () => {
 });
 
 // Dogfood ISSUE-001 (Dec 13): ticks on the show page move a started show's status, and Back returns to the library
-// with the panel still open. The panel follows the entry's new status, so Save with no change writes nothing stale.
+// with the panel still open. The panel follows the entry's new status, and Save with no change writes nothing (M1).
 test.each([
   { from: "watched", to: "watching" }, // an episode unticked on the show page
   { from: "watching", to: "watched" }, // the show finished on the show page
 ] as const)("an open panel follows the entry's status when it changes elsewhere ($from to $to)", async ({ from, to }) => {
   const label = { watched: "Watched", watching: "Watching" };
   const show = { ...paperMaze, status: from };
-  update.mockResolvedValue({ ok: true, entry: { ...show, ...saved, status: to } });
   const user = userEvent.setup();
   let view!: ReturnType<typeof render>;
   await act(async () => {
@@ -396,7 +403,8 @@ test.each([
 
   await user.click(inPanel(dialog, "Save Changes"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(Object.fromEntries(update.mock.calls[0][0])).toMatchObject({ id: paperMaze.id, status: to });
+  expect(update).not.toHaveBeenCalled();
+  expect(setStatus).not.toHaveBeenCalled();
 });
 
 // The Dec 13 verify's edge case: a status picked here but not saved wins over a change from elsewhere, so an open
@@ -464,7 +472,7 @@ test("an open Watchlist confirm sends Watchlist after two status changes from el
 
 test("a rating and take cleared elsewhere stay cleared in an open panel", async () => {
   const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
-  update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching", rating: null, take: null } });
+  setStatus.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching", rating: null, take: null } });
   const { user, dialog, refresh } = await openShow(show);
 
   await refresh({ status: "watchlist", rating: null, take: null }); // moved to Watchlist on the show page
@@ -472,13 +480,15 @@ test("a rating and take cleared elsewhere stay cleared in an open panel", async 
   expect(field(dialog, "Rating").value).toBe("");
   expect(field(dialog, "Your Take").value).toBe("");
   await user.click(inPanel(dialog, "Save Changes"));
-  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-  expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: paperMaze.id, status: "watching", rating: "", take: "" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(setStatus.mock.calls).toEqual([[paperMaze.id, "watching"]]);
+  expect(saveField).not.toHaveBeenCalled(); // the cleared rating and take weren't touched here
 });
 
 test("an unsaved status pick and a typed rating survive status changes from elsewhere that pass through them", async () => {
   const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
-  update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching", rating: 70 } });
+  setStatus.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching" } });
+  saveField.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watching", rating: 70 } });
   const { user, dialog, refresh } = await openShow(show);
 
   await user.click(inPanel(dialog, "Watching"));
@@ -490,6 +500,7 @@ test("an unsaved status pick and a typed rating survive status changes from else
   expect(field(dialog, "Rating").value).toBe("7");
   expect(field(dialog, "Your Take").value).toBe("Saved take");
   await user.click(inPanel(dialog, "Save Changes"));
-  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-  expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: paperMaze.id, status: "watching", rating: "7", take: "Saved take" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(setStatus.mock.calls).toEqual([[paperMaze.id, "watching"]]);
+  expect(saveField.mock.calls).toEqual([[paperMaze.id, "rating", "7"]]); // the untouched take isn't sent
 });

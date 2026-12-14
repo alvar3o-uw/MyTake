@@ -6,7 +6,9 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { startTransition } from "react";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import { addEntryAction, deleteEntryAction, updateEntryAction } from "@/app/actions/entries";
+import {
+  addEntryAction, deleteEntryAction, saveEntryFieldAction, setShowStatusAction, updateEntryAction,
+} from "@/app/actions/entries";
 import { LibraryScreen } from "@/app/library/library-screen";
 import type { LibraryItem, LibraryView } from "@/app/library/types";
 import type { LibrarySearchParams } from "@/lib/library-query";
@@ -16,6 +18,7 @@ const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.
 
 vi.mock("@/app/actions/entries", () => ({
   addEntryAction: vi.fn(), updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
+  saveEntryFieldAction: vi.fn(), setShowStatusAction: vi.fn(),
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
@@ -23,6 +26,9 @@ vi.mock("next/navigation", () => ({ useRouter: () => router }));
 const add = vi.mocked(addEntryAction);
 const update = vi.mocked(updateEntryAction);
 const remove = vi.mocked(deleteEntryAction);
+// A show's panel saves only what was touched (F5b review M1): its status, then its rating or take.
+const setStatus = vi.mocked(setShowStatusAction);
+const saveField = vi.mocked(saveEntryFieldAction);
 const stamps = { userId: "u1", progressRevision: 0, createdAt: new Date(), updatedAt: new Date() };
 
 // Two more made-up entries, so a page can lose one and keep others.
@@ -31,7 +37,7 @@ const harborRated: LibraryItem = { ...quietHarbor, status: "watched", rating: 85
 
 beforeEach(() => {
   vi.unstubAllGlobals();
-  for (const mock of [add, update, remove, router.push, router.replace, router.refresh]) mock.mockReset();
+  for (const mock of [add, update, remove, setStatus, saveField, router.push, router.replace, router.refresh]) mock.mockReset();
   stubSearch(() => reply([kiteResult]));
 });
 
@@ -425,7 +431,7 @@ test("AC12 the notice stays through the refresh and goes with the next list chan
 // ---- AC15: edits and deletes match the refreshed server page ----
 
 test("AC15 an edit that takes the entry out of the filter removes its card at once; the refreshed page matches", async () => {
-  update.mockResolvedValue({ ok: true, entry: { ...paperMaze, ...stamps, status: "watched" } });
+  setStatus.mockResolvedValue({ ok: true, entry: { ...paperMaze, ...stamps, status: "watched" } });
   const search = { status: "watching" };
   const { user, next } = await show(search, view([paperMaze, harborWatching]));
 
@@ -446,7 +452,7 @@ test("AC15 a rating change that can move the entry to another page removes its c
   const page1 = { total: 26, page: 1, pageCount: 2 };
   const { user, next } = await show({}, view([copperKite, harborRated], page1));
 
-  update.mockResolvedValueOnce({ ok: true, entry: { ...harborRated, ...stamps, take: "Slow and lovely." } });
+  saveField.mockResolvedValueOnce({ ok: true, entry: { ...harborRated, ...stamps, take: "Slow and lovely." } });
   await user.click(card("Shizuka Minato")!);
   let dialog = await screen.findByRole("dialog", { name: "Shizuka Minato" });
   await user.clear(within(dialog).getByRole("textbox", { name: "Your Take" }));
@@ -498,7 +504,7 @@ test("AC15 the card leaves as the panel closes, even while the refreshed page is
   const search = { status: "watching" };
   const { user, rendered } = await show(search, view([paperMaze, harborWatching]));
   // As in Next.js: the action's reply brings the refreshed page in a transition, and that page is still streaming.
-  update.mockImplementation(async () => {
+  setStatus.mockImplementation(async () => {
     startTransition(() => rendered.rerender(<LibraryScreen library={refreshing} search={search} />));
     return { ok: true, entry: { ...paperMaze, ...stamps, status: "watched" } };
   });
