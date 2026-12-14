@@ -579,7 +579,7 @@ test("AC6 an expired bulk deadline aborts the remaining batch and makes no edit"
   }
 });
 
-test("AC7 Watchlist reset requires confirmation and a same-count second-tab change invalidates it", async () => {
+test("Watchlist reset requires fresh confirmation and L3 AC9 clears the submitted take", async () => {
   const { id } = await add("watched");
   await dal.rateSeason({ id, ...seasonTwo, rating: "7.5" });
   const reset = { id, status: "watchlist", take: "Reset" };
@@ -598,7 +598,7 @@ test("AC7 Watchlist reset requires confirmation and a same-count second-tab chan
 
   const confirmed = form({ ...reset, progressRevision: 3 });
   expect(await actions.updateEntryAction(confirmed)).toMatchObject({
-    ok: true, entry: { status: "watchlist", take: "Reset", rating: null, progressRevision: 4 },
+    ok: true, entry: { status: "watchlist", take: null, rating: null, progressRevision: 4 },
   });
   expect(await ticks(id)).toEqual([]);
   expect(await ratings(id)).toEqual([]);
@@ -685,7 +685,7 @@ test("AC13 malformed ids, forged TMDB membership, out-of-range ratings and inval
   expect(await ratings(id)).toEqual([]);
 });
 
-test("C1 status-only action keeps fields edited during a Watched request and honors the Watchlist revision", async () => {
+test("C1 status-only action keeps concurrent Watched edits and L3 AC9 clears them on confirmed Watchlist save", async () => {
   const { id } = await add();
   const started = Promise.withResolvers<void>();
   const details = Promise.withResolvers<void>();
@@ -709,9 +709,11 @@ test("C1 status-only action keeps fields edited during a Watched request and hon
   expect(await actions.setShowStatusAction(id, "watchlist")).toEqual(prompt);
   await dal.rateSeason({ id, ...seasonTwo, rating: "8.5" });
   expect(await actions.setShowStatusAction(id, "watchlist", 3)).toEqual({ ...prompt, progressRevision: 4 });
+  expect(await dal.getEntry(id)).toMatchObject({ status: "watching", rating: 92, take: "Edited in another tab" });
   expect(await actions.setShowStatusAction(id, "watchlist", 4)).toMatchObject({ ok: true, entry: {
-    status: "watchlist", rating: null, take: "Edited in another tab", progressRevision: 5,
+    status: "watchlist", rating: null, take: null, progressRevision: 5,
   } });
+  expect(await dal.getEntry(id)).toMatchObject({ status: "watchlist", rating: null, take: null });
   expect(await ticks(id)).toEqual([]);
   expect(await ratings(id)).toEqual([]);
 });

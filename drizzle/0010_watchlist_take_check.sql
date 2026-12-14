@@ -1,0 +1,1 @@
+ALTER TABLE "entries" ADD CONSTRAINT "entries_watchlist_take_check" CHECK ("entries"."status" <> 'watchlist' OR "entries"."take" IS NULL);

@@ -128,6 +128,43 @@ test.each([
   await expect(catalog[read](tv.id)).resolves.toMatchObject(expected);
 });
 
+test.each(["season endpoint", "appended catalogue"] as const)(
+  "L3 AC8 %s carries stills and overviews for every episode", async (source) => {
+    // Give this fixture its own TMDB request queue, which is keyed by the clock object.
+    vi.stubGlobal("performance", { now: performance.now.bind(performance) });
+    const [pilot] = appendedSeason.episodes;
+    const season = {
+      ...appendedSeason, id: seasonSummary.id,
+      episodes: [
+        { ...pilot, still_path: null, overview: "" },
+        { ...pilot, id: 312, episode_number: 2, air_date: null,
+          still_path: "/attic.jpg", overview: "They discover what is in the attic." },
+        { ...pilot, id: 313, episode_number: 3, still_path: null, overview: null },
+        { ...pilot, id: 314, episode_number: 4 },
+      ],
+    };
+    const summary = { id: season.id, seasonNumber: 1, episodeCount: season.episodes.length };
+    if (source === "season endpoint") {
+      fetchStub.mockResolvedValueOnce(Response.json(season));
+    } else {
+      fetchStub
+        .mockResolvedValueOnce(Response.json({
+          id: tv.id, seasons: [{ ...seasonSummary, episode_count: summary.episodeCount }],
+        }))
+        .mockResolvedValueOnce(Response.json({ id: tv.id, "season/1": season }));
+    }
+
+    const lists = source === "season endpoint" ? [await catalog.getSeasonEpisodes(tv.id, summary)]
+      : await catalog.getShowEpisodeLists(tv.id);
+    expect(lists).toMatchObject([{ episodes: [
+      { id: 311, stillUrl: null, overview: null },
+      { id: 312, stillUrl: "https://image.tmdb.org/t/p/w300/attic.jpg", overview: "They discover what is in the attic." },
+      { id: 313, stillUrl: null, overview: null },
+      { id: 314, stillUrl: null, overview: null },
+    ] }]);
+  },
+);
+
 test.each([
   ["missing", undefined],
   ["misnumbered", { ...appendedSeason, season_number: 2, episodes: [] }],

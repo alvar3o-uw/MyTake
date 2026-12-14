@@ -17,10 +17,7 @@ const entryFields = z.object({
   status: z.enum(entries.status.enumValues),
   rating: rating.optional().transform((value) => value ?? null),
   take,
-}).transform((fields) => ({
-  ...fields,
-  rating: fields.status === "watchlist" ? null : fields.rating,
-}));
+}).transform((fields) => fields.status === "watchlist" ? { ...fields, rating: null, take: null } : fields);
 
 export const entryKey = z.object({ id: z.uuid() });
 const formInteger = z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)]);

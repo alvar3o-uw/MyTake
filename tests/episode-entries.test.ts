@@ -110,6 +110,26 @@ test("L1 migration 0009 preserves existing title rows with nullable airing colum
   }
 });
 
+test("L3 AC9 migration 0010 rejects a take on an existing Watchlist row", async () => {
+  const old = new PGlite();
+  try {
+    const dialect = new PgDialect();
+    const session = new PgliteSession<Record<string, never>, Record<string, never>>(old, dialect, undefined);
+    await dialect.migrate(readMigrationFiles(config).slice(0, 10), session, config);
+    const { entry } = await seedEntry(old);
+    await old.query("UPDATE entries SET status = 'watchlist' WHERE id = $1", [entry]);
+
+    await migrate(drizzle(old), config);
+
+    await expect(old.query("UPDATE entries SET take = 'Direct write' WHERE id = $1", [entry]))
+      .rejects.toMatchObject({ code: "23514", constraint: "entries_watchlist_take_check" });
+    expect((await old.query("SELECT status, take FROM entries WHERE id = $1", [entry])).rows)
+      .toEqual([{ status: "watchlist", take: null }]);
+  } finally {
+    await old.close();
+  }
+});
+
 test("episode tick constraints reject invalid IDs, copies and duplicates", async () => {
   const fixture = await seedEntry();
   for (const invalid of [

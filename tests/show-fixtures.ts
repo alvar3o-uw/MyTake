@@ -12,6 +12,8 @@ export function episode(seasonNumber: number, episodeNumber: number, name: strin
     episodeNumber,
     name,
     airDate,
+    stillUrl: null,
+    overview: null,
     aired: airDate !== null && airDate <= "2026-12-12",
     ticked,
   };

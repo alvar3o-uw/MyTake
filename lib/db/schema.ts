@@ -126,6 +126,7 @@ export const entries = pgTable(
     check("entries_rating_check", sql`${table.rating} IS NULL OR ${table.rating} BETWEEN 0 AND 100`),
     check("entries_take_length_check", sql`${table.take} IS NULL OR char_length(${table.take}) <= 500`),
     check("entries_watchlist_rating_check", sql`${table.status} <> 'watchlist' OR ${table.rating} IS NULL`),
+    check("entries_watchlist_take_check", sql`${table.status} <> 'watchlist' OR ${table.take} IS NULL`),
   ],
 );
 

@@ -905,10 +905,8 @@ async function saveEntryChanges(
           await tx.delete(seasonRatings).where(ratingMatch);
         }
       }
-      const { rating, take } = edits ?? entry;
-      return { ok: true, entry: await saveEntryFields(tx, entry, {
-        status, rating: status === "watchlist" ? null : rating, take,
-      }, changed) };
+      const { rating, take } = status === "watchlist" ? { rating: null, take: null } : edits ?? entry;
+      return { ok: true, entry: await saveEntryFields(tx, entry, { status, rating, take }, changed) };
     });
 
     if (!("retry" in result)) return result;

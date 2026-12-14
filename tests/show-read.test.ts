@@ -360,7 +360,7 @@ test.each(["tick", "status"])("AC9 library and show hint agree before and after 
 test("R8 library progress uses airing order and appears only on Watching shows with ticks", async () => {
   const watching = await entry();
   const singleSeason = await entry({ tmdbId: tmdbId + 1 });
-  const watchlist = await entry({ tmdbId: tmdbId + 2, status: "watchlist", rating: null });
+  const watchlist = await entry({ tmdbId: tmdbId + 2, status: "watchlist", rating: null, take: null });
   const noTicks = await entry({ tmdbId: tmdbId + 3 });
   await db.insert(titles).values([
     title({ tmdbId: tmdbId + 1, seasonCount: 1, lastAiredSeason: 1 }),

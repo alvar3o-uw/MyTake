@@ -41,7 +41,7 @@ const shows = [
   { tmdbId: 94605, status: "watched", rating: 90, take: "The rare adaptation that made me care about a game I've never played.",
     ticks: { 1: Infinity } },
   // Watchlist, no ticks.
-  { tmdbId: 26867, status: "watchlist", rating: null, take: "Everyone says to watch it slowly, one episode a night.", ticks: {} },
+  { tmdbId: 26867, status: "watchlist", rating: null, take: null, ticks: {} },
   // An ended show, fully watched.
   { tmdbId: 1396, status: "watched", rating: 95, take: null, ticks: "all" },
   // One season ("Ep 3"), no specials.

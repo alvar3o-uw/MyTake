@@ -18,6 +18,7 @@ export type CatalogTitle = {
 };
 
 const imageBase = "https://image.tmdb.org/t/p";
+const imagePath = /^\/[\w.-]+\.(?:jpe?g|png|webp)$/i;
 const tmdbCacheTag = "mytake-tmdb";
 const catalogCacheLife = { revalidate: 86400, expire: 2592000 };
 
@@ -30,8 +31,12 @@ function requireTmdbAccess() {
   if (!process.env.TMDB_READ_ACCESS_TOKEN) throw new TmdbError("unavailable");
 }
 
+function imageUrl(path: string | null, size: "w300" | "w500" | "w1280") {
+  return path ? `${imageBase}/${size}${path}` : null;
+}
+
 export function posterUrl(path: string | null) {
-  return path ? `${imageBase}/w500${path}` : null;
+  return imageUrl(path, "w500");
 }
 
 const titleKeys = {
@@ -86,7 +91,7 @@ function titleFields(mediaType: MediaType, row: Record<string, unknown>) {
   if (!positiveId(id) || !original || (date && !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
     throw new TmdbError("unavailable");
   }
-  if ([poster, backdrop].some(path => path && !/^\/[\w.-]+\.(?:jpe?g|png|webp)$/i.test(path))) {
+  if ([poster, backdrop].some(path => path && !imagePath.test(path))) {
     throw new TmdbError("unavailable");
   }
 
@@ -97,7 +102,7 @@ function titleFields(mediaType: MediaType, row: Record<string, unknown>) {
     language,
     year: date ? Number(date.slice(0, 4)) : null,
     posterPath: poster || null,
-    stillUrl: backdrop ? `${imageBase}/w1280${backdrop}` : null,
+    stillUrl: imageUrl(backdrop, "w1280"),
   };
 }
 
@@ -297,12 +302,15 @@ function compactSeason(value: unknown, tmdbId: number, summary: SeasonMembership
     if (episode.season_number !== seasonNumber || (episode.show_id !== undefined && episode.show_id !== tmdbId)) {
       throw new TmdbError("unavailable");
     }
+    const { still_path, overview } = episode;
     return {
       id: tmdbInteger(episode.id),
       seasonNumber,
       episodeNumber: tmdbInteger(episode.episode_number),
       name: string(episode.name),
       airDate: airDate(episode.air_date),
+      stillUrl: typeof still_path === "string" && imagePath.test(still_path) ? imageUrl(still_path, "w300") : null,
+      overview: typeof overview === "string" && overview ? overview : null,
     };
   });
   if (episodes.length < episodeCount || new Set(episodes.map(({ id }) => id)).size !== episodes.length
@@ -410,7 +418,18 @@ export async function getShowCatalog(tmdbId: number, rememberSummary = true) {
   requireTmdbAccess();
   const catalog = await cachedShowCatalog(tmdbId).catch(restoreTmdbError);
   if (rememberSummary) await rememberShowSeasons(tmdbId, catalog.seasons, catalog.fetchedAt);
-  return catalog;
+  // Older cached lists omit the episode media fields.
+  return {
+    ...catalog,
+    lists: catalog.lists.map((list) => ({
+      ...list,
+      episodes: list.episodes.map((episode) => ({
+        ...episode,
+        stillUrl: episode.stillUrl ?? null,
+        overview: episode.overview ?? null,
+      })),
+    })),
+  };
 }
 
 export async function refreshShowEpisodeLists(

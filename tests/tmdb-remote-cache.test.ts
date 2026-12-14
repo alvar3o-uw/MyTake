@@ -51,6 +51,34 @@ test("AC4 cachedTitle declares the remote cache directive", () => {
   expect(directive).toHaveProperty("expression.text", "use cache: remote");
 });
 
+test("L3 AC8 a remote catalogue hit from before episode media keeps the episode and supplies nulls", async () => {
+  const fetchedAt = new Date("2026-12-12T00:00:00Z");
+  const season = { id: 310, seasonNumber: 1, name: "Season 1", episodeCount: 1, airDate: "2024-07-01" };
+  const episode = { id: 311, seasonNumber: 1, episodeNumber: 1, name: "Pilot", airDate: "2024-07-01" };
+  const legacy = { fetchedAt, seasons: [season], lists: [{ id: season.id, seasonNumber: 1, fetchedAt, episodes: [episode] }] };
+  const cacheHit = vi.fn(async () => legacy);
+  const source = readFileSync(new URL("../lib/tmdb/index.ts", import.meta.url), "utf8");
+  const parsed = ts.createSourceFile("index.ts", source, ts.ScriptTarget.Latest);
+  const cached = parsed.statements.filter(ts.isFunctionDeclaration)
+    .find((statement) => statement.name?.text === "cachedShowCatalog");
+  if (!cached?.body) throw new Error("Missing the remote catalogue boundary");
+  expect(cached.body.statements[0]).toHaveProperty("expression.text", "use cache: remote");
+
+  // Vitest does not compile Next's cache directive. Simulate a hit by replacing its function body.
+  const stubbed = source.slice(0, cached.body.getStart(parsed)) + "{ return cacheHit(tmdbId); }" + source.slice(cached.body.end);
+  const { outputText } = ts.transpileModule(stubbed, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  const exports = {} as typeof import("../lib/tmdb");
+  const requireStub = (id: string) => id === "./request" ? { requestTmdb } : {};
+  new Function("require", "exports", "cacheHit", outputText)(requireStub, exports, cacheHit);
+  vi.stubEnv("TMDB_READ_ACCESS_TOKEN", "local-fixture");
+
+  await expect(exports.getShowCatalog(101, false)).resolves.toEqual({
+    ...legacy, lists: [{ ...legacy.lists[0], episodes: [{ ...episode, stillUrl: null, overview: null }] }],
+  });
+  expect(cacheHit).toHaveBeenCalledExactlyOnceWith(101);
+  expect(requestTmdb).not.toHaveBeenCalled();
+});
+
 test("AC4 getTitleDetails returns a catalog title with a one-day revalidate and 30-day expiry", async () => {
   vi.stubEnv("TMDB_READ_ACCESS_TOKEN", "local-fixture");
   vi.mocked(requestTmdb).mockResolvedValueOnce(detail);
