@@ -1,8 +1,12 @@
 // The entry panel: add and edit (Q40, Q41), saves (busy, rollback), errors, and delete's in-place confirm (Q42).
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { addEntryAction, deleteEntryAction, updateEntryAction } from "@/app/actions/entries";
-import { addField, copperKite, kiteResult, paperMaze, renderLibrary, reply, stubSearch } from "./library-fixtures";
+import { LibraryScreen } from "@/app/library/library-screen";
+import {
+  addField, copperKite, kiteResult, libraryView, paperMaze, renderLibrary, reply, stubSearch,
+} from "./library-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
   addEntryAction: vi.fn(), updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
@@ -363,4 +367,33 @@ test("the selected status is the status group's Tab stop", async () => {
   expect(inPanel(dialog, "Watched").tabIndex).toBe(0);
   expect(inPanel(dialog, "Watchlist").tabIndex).toBe(-1);
   expect(inPanel(dialog, "Watching").tabIndex).toBe(-1);
+});
+
+// Dogfood ISSUE-001 (Dec 13): ticks on the show page move a started show's status, and Back returns to the library
+// with the panel still open. The panel follows the entry's new status, so Save with no change writes nothing stale.
+test.each([
+  { from: "watched", to: "watching" }, // an episode unticked on the show page
+  { from: "watching", to: "watched" }, // the show finished on the show page
+] as const)("an open panel follows the entry's status when it changes elsewhere ($from to $to)", async ({ from, to }) => {
+  const label = { watched: "Watched", watching: "Watching" };
+  const show = { ...paperMaze, status: from };
+  update.mockResolvedValue({ ok: true, entry: { ...show, ...saved, status: to } });
+  const user = userEvent.setup();
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(<LibraryScreen library={libraryView([copperKite, show])} />);
+  });
+  await user.click(card("Paper Maze"));
+  const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
+  expect(inPanel(dialog, label[from]).getAttribute("aria-pressed")).toBe("true");
+
+  await act(async () => {
+    view.rerender(<LibraryScreen library={libraryView([copperKite, { ...show, status: to }])} />);
+  });
+  expect(inPanel(dialog, label[to]).getAttribute("aria-pressed")).toBe("true");
+  expect(inPanel(dialog, label[from]).getAttribute("aria-pressed")).toBe("false");
+
+  await user.click(inPanel(dialog, "Save changes"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(Object.fromEntries(update.mock.calls[0][0])).toMatchObject({ id: paperMaze.id, status: to });
 });

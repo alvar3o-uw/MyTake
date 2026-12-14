@@ -124,6 +124,14 @@ function EntryForm({ content, instant, onSaved, onDeleted, search }: {
   const takeRef = useRef<HTMLTextAreaElement>(null);
   const takeLength = Array.from(take).length;
 
+  // Ticks on the show page move a started show's status, and Back comes back to this panel still open: follow the
+  // entry's new status, so a Save with no change doesn't write the old one back (dogfood ISSUE-001).
+  const [savedStatus, setSavedStatus] = useState(editing?.status);
+  if (editing && editing.status !== savedStatus) {
+    setSavedStatus(editing.status);
+    setStatus(editing.status);
+  }
+
   function pickStatus(next: Status) {
     setStatus(next);
     if (next === "watchlist") {
