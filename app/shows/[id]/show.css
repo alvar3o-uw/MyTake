@@ -817,11 +817,6 @@ button.show-take-empty {
   transition: color var(--mt-hover) var(--mt-ease), background-color var(--mt-hover) var(--mt-ease);
 }
 
-.show-ep-error {
-  flex-basis: 100%;
-  padding: 0 0 var(--mt-space-2) 60px;
-}
-
 /* ---------- Episode rows with a still and a description (F5b): tick, still, name and date over the description, then
    the row's actions ---------- */
 .show-ep-media {

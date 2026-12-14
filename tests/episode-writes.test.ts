@@ -951,3 +951,22 @@ test("R3 a status-only save advances the entry timestamp while keeping the progr
   expect(+changed.entry.updatedAt).toBeGreaterThan(+previous);
   expect((await dal.getShow(id))?.header.updatedAt).toEqual(changed.entry.updatedAt);
 });
+
+test("N9 an episode tick changes progress without writing rating or take", async () => {
+  const { id } = await add();
+  await dal.updateEntry({ id, status: "watching", rating: "8", take: "Original take" });
+  await pg.exec(`
+    CREATE FUNCTION reject_fixture_fields() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'fixture progress write included a rating or take'; END $$;
+    CREATE TRIGGER reject_fixture_fields BEFORE UPDATE OF rating, take ON entries
+    FOR EACH ROW EXECUTE FUNCTION reject_fixture_fields();
+  `);
+  try {
+    expect(await actions.tickEpisodeAction(form({ id, ...first }))).toMatchObject({
+      ok: true, entry: { rating: 80, take: "Original take", progressRevision: 1 },
+    });
+    expect(await tickNumbers(id)).toEqual([[1, 1]]);
+  } finally {
+    await pg.exec("DROP TRIGGER reject_fixture_fields ON entries; DROP FUNCTION reject_fixture_fields()");
+  }
+});

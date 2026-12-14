@@ -605,7 +605,7 @@ type ShowEpisode = SeasonEpisodes["episodes"][number] & { aired: boolean; ticked
 type RatedShowSeason = ShowSeason & { aired: boolean; rating: number | null };
 type VisibleTick = { tmdbEpisodeId: number; seasonNumber: number; episodeNumber: number };
 
-type ShowSeasonList = { seasonNumber: number; episodes: ShowEpisode[]; unavailable: boolean };
+type ShowSeasonList = { seasonNumber: number; episodes: ShowEpisode[]; unavailable: boolean; fetchedAt: Date | null };
 export type ShowSeasonRead = ShowSeasonList & { progressRevision: number };
 export type ShowRead = {
   header: LibraryEntry;
@@ -778,7 +778,10 @@ export async function getShow(id: string): Promise<ShowRead | null> {
       : null;
     const list = listsByNumber.get(next?.seasonNumber ?? seasons.findLast(({ aired }) => aired)?.seasonNumber ?? -1);
     const openSeason = list
-      ? { seasonNumber: list.seasonNumber, episodes: episodeStates(list, tickById, today), unavailable: false }
+      ? {
+        seasonNumber: list.seasonNumber, episodes: episodeStates(list, tickById, today),
+        unavailable: false, fetchedAt: list.fetchedAt,
+      }
       : null;
     return {
       header, seasons, specials, openSeason, ticks, progress, nextEpisode,
@@ -813,11 +816,14 @@ export async function getShowSeason(id: string, seasonNumber: number): Promise<S
     const [entry] = await tx.select().from(entries).where(match).for("update");
     if (!entry || entry.tmdbId !== tmdbId) return null;
     const revision = { seasonNumber, progressRevision: entry.progressRevision };
-    if (!list) return { ...revision, episodes: [], unavailable: true };
+    if (!list) return { ...revision, episodes: [], unavailable: true, fetchedAt: null };
     await correctShowCopies(tx, match, [list]);
     const ticks = await visibleTicks(tx, entry, titleExpiryCutoff());
     const tickById = new Map(ticks.map((tick) => [tick.tmdbEpisodeId, tick]));
-    return { ...revision, episodes: episodeStates(list, tickById, new Date().toISOString().slice(0, 10)), unavailable: false };
+    return {
+      ...revision, episodes: episodeStates(list, tickById, new Date().toISOString().slice(0, 10)),
+      unavailable: false, fetchedAt: list.fetchedAt,
+    };
   });
 }
 
@@ -1266,7 +1272,7 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
         changed = rated.length > 0;
       }
     }
-    const saved = await saveEntryFields(tx, entry, { ...entry, status }, changed, changed && change.kind !== "rate");
+    const saved = await saveEntryFields(tx, entry, { status }, changed, changed && change.kind !== "rate");
     return deletedTmdbEpisodeIds ? { ok: true, entry: saved, deletedTmdbEpisodeIds } : { ok: true, entry: saved };
   });
 

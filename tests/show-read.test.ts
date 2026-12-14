@@ -533,7 +533,7 @@ test("getShowSeason reports unavailable when TMDB cannot refill membership", asy
   const id = await entry({ progressRevision: 7 });
 
   expect.soft(await dal.getShowSeason(id, 2)).toEqual({
-    seasonNumber: 2, progressRevision: 7, unavailable: true, episodes: [],
+    seasonNumber: 2, progressRevision: 7, unavailable: true, episodes: [], fetchedAt: null,
   });
   expect.soft(fetchTmdb.mock.calls.map(([input]) => String(input)))
     .toEqual(["https://api.themoviedb.org/3/tv/603?"]);
@@ -549,4 +549,17 @@ test("S2 cold and warm season reads refuse a season missing from the owned show 
   fetchTmdb.mockClear();
   expect.soft(await dal.getShowSeason(id, 2)).toBeNull();
   expect.soft(fetchTmdb).not.toHaveBeenCalled();
+});
+
+test("N1 page and season action expose the timestamps of their TMDB lists", async () => {
+  const first = new Date();
+  const second = new Date(+first + 1000);
+  vi.setSystemTime(first);
+  const id = await entry();
+  catalog([season(1, [episode(11, 1, 1)])]);
+  const page = await dal.getShow(id);
+  expect.soft(page?.openSeason).toMatchObject({ fetchedAt: first });
+  vi.setSystemTime(second);
+  const { loadShowSeasonAction } = await import("../app/actions/entries");
+  expect(await loadShowSeasonAction(id, 1)).toMatchObject({ fetchedAt: second });
 });

@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Activity } from "react";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import {
   loadShowSeasonAction, markSeasonWatchedAction, saveEntryFieldAction, setShowStatusAction, tickEpisodeAction, tickUpToHereAction,
@@ -12,7 +13,7 @@ import {
 } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
-import { seasonOne, seasonTwo, SHOW_ID, specialsList, tmdbDown, watching, watchlist } from "./show-fixtures";
+import { seasonOne, seasonTwo, SHOW_ID, specialsList, tmdbDown, watching, watchlist, seasonFetchedAt } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
   tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), tickUpToHereAction: vi.fn(), untickFromHereAction: vi.fn(),
@@ -97,7 +98,7 @@ const LONG = "Mark returns to work under different circumstances. Secrets from t
 test("M2: after Tick Up to Season, a pointer click on the tick under it within 400 ms sends nothing; the keyboard does", async () => {
   upToSeason.mockResolvedValue({ ok: true, entry: entry("watching", 2) });
   untick.mockResolvedValue({ ok: true, entry: entry("watching", 3) });
-  const show: ShowView = { ...watchlist, openSeason: { seasonNumber: 2, unavailable: false, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })) } };
+  const show: ShowView = { ...watchlist, openSeason: { seasonNumber: 2, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })) } };
   const { user } = await renderShow(show);
 
   await user.click(button("Tick Up to Season 2"));
@@ -228,16 +229,16 @@ test("an unknown aired count doesn't say Not aired yet during a partial outage",
 test("M6: a fresh page's list wins over a season read earlier, for Watched and after the open season moves again", async () => {
   // Season 2 read while S2E3 hadn't aired.
   const unaired = seasonTwo.map((one) => ({ ...one, ticked: false, aired: one.episodeNumber < 3 }));
-  loadSeason.mockResolvedValue({ seasonNumber: 2, episodes: unaired, progressRevision: 1, unavailable: false });
+  loadSeason.mockResolvedValue({ seasonNumber: 2, fetchedAt: seasonFetchedAt, episodes: unaired, progressRevision: 1, unavailable: false });
   const status = held<Awaited<ReturnType<typeof setShowStatusAction>>>();
   setStatus.mockReturnValueOnce(status.promise);
-  const start: ShowView = { ...watching, ticks: seasonOne.map(tick), openSeason: { seasonNumber: 1, unavailable: false, episodes: seasonOne } };
+  const start: ShowView = { ...watching, ticks: seasonOne.map(tick), openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonOne } };
   const { user, rerender } = await renderShow(start);
   await user.click(button("Season 2"));
   expect((await screen.findByRole("checkbox", { name: "S2E3 · Attic Window" }) as HTMLInputElement).disabled).toBe(true);
 
   // A fresh page (same progress) opens Season 2, where S2E3 has aired now.
-  const fresh: ShowView = { ...start, openSeason: { seasonNumber: 2, unavailable: false, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })) } };
+  const fresh: ShowView = { ...start, openSeason: { seasonNumber: 2, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })) } };
   await act(async () => rerender(<ShowScreen show={fresh} />));
   expect(box("S2E3 · Attic Window").disabled).toBe(false);
   await user.click(statusButton("Watched"));
@@ -312,7 +313,7 @@ test("a catalogue outage still shows the server's progress label", async () => {
 test("Specials rows show their still and description (with More), and no tick or actions", async () => {
   cutLongDescriptions();
   const special = { ...specialsList[0], stillUrl: "https://image.tmdb.org/t/p/w300/special.jpg", overview: LONG };
-  loadSeason.mockResolvedValue({ seasonNumber: 0, episodes: [special], progressRevision: 1, unavailable: false });
+  loadSeason.mockResolvedValue({ seasonNumber: 0, fetchedAt: seasonFetchedAt, episodes: [special], progressRevision: 1, unavailable: false });
   const { user } = await renderShow(watching);
 
   await user.click(button("Specials"));
@@ -369,7 +370,7 @@ test("ISSUE-003: row buttons read \"More, S2E1\" and \"Tick Up to Here, S2E3\", 
 test.each(["older rows", "unavailable"] as const)("R2 a late %s reply leaves the fresher season rows in place", async (kind) => {
   const read = held<Awaited<ReturnType<typeof loadShowSeasonAction>>>();
   loadSeason.mockReturnValueOnce(read.promise);
-  const first: ShowView = { ...watching, openSeason: { seasonNumber: 1, episodes: seasonOne, unavailable: false } };
+  const first: ShowView = { ...watching, openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, unavailable: false } };
   const { user, rerender } = await renderShow(first);
   await user.click(button("Season 2"));
   expect(loadSeason).toHaveBeenCalledExactlyOnceWith(SHOW_ID, 2);
@@ -378,6 +379,7 @@ test.each(["older rows", "unavailable"] as const)("R2 a late %s reply leaves the
   expect(box(/Attic Window/).disabled).toBe(false);
   await act(async () => read.settle({
     seasonNumber: 2,
+    fetchedAt: kind === "unavailable" ? null : seasonFetchedAt,
     progressRevision: watching.header.progressRevision,
     unavailable: kind === "unavailable",
     episodes: kind === "unavailable" ? [] : seasonTwo.map((one) => ({ ...one, aired: one.episodeNumber < 3 })),
@@ -390,10 +392,10 @@ test("R2 an unavailable post-save read keeps rows loaded while the save was pend
   const save = held<Awaited<ReturnType<typeof markSeasonWatchedAction>>>();
   markSeason.mockReturnValueOnce(save.promise);
   loadSeason.mockResolvedValueOnce({
-    seasonNumber: 1, episodes: seasonOne, unavailable: false, progressRevision: 1,
+    seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, unavailable: false, progressRevision: 1,
   });
   loadSeason.mockResolvedValueOnce({
-    seasonNumber: 1, episodes: [], unavailable: true, progressRevision: 2,
+    seasonNumber: 1, fetchedAt: null, episodes: [], unavailable: true, progressRevision: 2,
   });
   const { user } = await renderShow({
     ...watchlist, openSeason: { ...watching.openSeason!, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })) },
@@ -416,12 +418,12 @@ test("R2 an episode moved between open seasons appears only in the fresher list"
   const moved = { ...seasonTwo[2], seasonNumber: 1, episodeNumber: 4 };
   await act(async () => rerender(<ShowScreen show={{
     ...watching,
-    openSeason: { seasonNumber: 1, episodes: [...seasonOne, moved], unavailable: false },
+    openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: [...seasonOne, moved], unavailable: false },
   }} />));
   expect.soft(screen.getAllByRole("checkbox", { name: /Attic Window/ })).toHaveLength(1);
   // A late read of Season 1 from before the move can't displace either current list.
   await act(async () => read.settle({
-    seasonNumber: 1, episodes: seasonOne, unavailable: false, progressRevision: watching.header.progressRevision + 1,
+    seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, unavailable: false, progressRevision: watching.header.progressRevision + 1,
   }));
   const rows = screen.getAllByRole("checkbox", { name: /Attic Window/ });
   expect(rows.map((row) => row.getAttribute("aria-label") ?? (row as HTMLInputElement).labels?.[0]?.textContent))
@@ -505,7 +507,7 @@ test("R4 Next renews the pointer guard when a slow season load puts its row on s
   const start = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(start);
   onTestFinished(() => { clock.mockRestore(); });
-  const first: ShowView = { ...watching, openSeason: { seasonNumber: 1, episodes: seasonOne, unavailable: false } };
+  const first: ShowView = { ...watching, openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, unavailable: false } };
   const { user } = await renderShow(first);
   await user.click(button("Next: S2E3 Attic Window"));
 
@@ -597,4 +599,231 @@ test("the Specials title declares its colour and cursor together", () => {
   const rules = [...style.sheet!.cssRules].filter((rule): rule is CSSStyleRule =>
     rule instanceof CSSStyleRule && rule.selectorText.includes(".show-ep-special .show-ep-title"));
   expect(rules.map((rule) => [rule.style.color, rule.style.cursor])).toEqual([["var(--mt-text-2)", "default"]]);
+});
+
+test("N1 a cached page must preserve a fresher moved episode", async () => {
+  const cached = { ...watching, openSeason: { ...watching.openSeason!, fetchedAt: new Date("2026-12-12") } };
+  const moved = { ...seasonTwo[2], seasonNumber: 1, episodeNumber: 4 };
+  const fresh = {
+    seasonNumber: 1, episodes: [...seasonOne, moved], unavailable: false,
+    progressRevision: watching.header.progressRevision, fetchedAt: new Date("2026-12-13"),
+  };
+  loadSeason.mockResolvedValueOnce(fresh);
+  const { user, rerender } = await renderShow(cached);
+  await user.click(button("Season 1"));
+  expect(screen.getAllByRole("checkbox", { name: /S1E4.*Attic Window/ })).toHaveLength(1);
+  await act(async () => rerender(<ShowScreen show={{
+    ...cached, header: { ...watching.header, take: "A field-only update" },
+  }} />));
+  const names = screen.getAllByRole("checkbox", { name: /Attic Window/ }).map(
+    (row) => (row as HTMLInputElement).labels?.[0]?.textContent,
+  );
+  expect(names).toEqual(["S1E4 · Attic Window"]);
+});
+
+test("N1 an older page must not erase a higher-revision season read's ticks", async () => {
+  const freshTicks = { ...watching.openSeason!, progressRevision: 3, fetchedAt: new Date("2026-12-12"),
+    episodes: seasonTwo.map((episode) => ({ ...episode, ticked: episode.aired })),
+  };
+  loadSeason.mockResolvedValueOnce(freshTicks);
+  const { user, rerender } = await renderShow({ ...watchlist, header: { ...watching.header } });
+  await user.click(button("Season 2"));
+  expect(box(/Attic Window/).checked).toBe(true);
+  const refreshed = {
+    ...watching, header: { ...watching.header, progressRevision: 2 },
+    ticks: seasonOne.map(tick), progress: "S1E3", tickedCount: 3,
+    nextEpisode: seasonTwo[0], openSeason: { ...watching.openSeason!, fetchedAt: new Date("2026-12-13"),
+      episodes: seasonTwo.map((episode) => ({ ...episode, ticked: false, aired: true })),
+    },
+  };
+  await act(async () => rerender(<ShowScreen show={refreshed} />));
+  expect.soft(box(/Margins/).disabled).toBe(false);
+  expect(box(/Attic Window/).checked).toBe(true);
+});
+
+test("N1 Next cannot send the user to the cached location of an episode that moved", async () => {
+  const { user, rerender } = await renderShow(watching);
+  expect(button("Next: S2E3 Attic Window")).toBeTruthy();
+  const fresh = {
+    seasonNumber: 1, unavailable: false, fetchedAt: new Date("2026-12-13"),
+    episodes: [...seasonOne, { ...seasonTwo[2], seasonNumber: 1, episodeNumber: 4 }],
+    progressRevision: watching.header.progressRevision,
+  };
+  loadSeason.mockResolvedValueOnce(fresh);
+  await user.click(button("Season 1"));
+  await act(async () => rerender(<ShowScreen show={{ ...watching }} />));
+  expect(noButton("Next: S2E3 Attic Window")).toBeNull();
+});
+
+test("N2 Watched still covers an episode whose earlier tick fails", async () => {
+  const a = held<Awaited<ReturnType<typeof tickEpisodeAction>>>();
+  const b = held<Awaited<ReturnType<typeof setShowStatusAction>>>();
+  tickOne.mockReturnValueOnce(a.promise);
+  setStatus.mockReturnValueOnce(b.promise);
+  const { user } = await renderShow({
+    ...watching, ticks: watching.ticks.filter(({ tmdbEpisodeId }) => tmdbEpisodeId !== seasonTwo[1].id),
+  });
+  await user.click(box(/Attic Window/));
+  expect(box(/Attic Window/).checked).toBe(true);
+  await user.click(statusButton("Watched"));
+  expect(setStatus).toHaveBeenCalledExactlyOnceWith(SHOW_ID, "watched");
+  expect(box(/Crease/).closest("li")?.hasAttribute("data-pop")).toBe(true);
+  expect(box(/Attic Window/).closest("li")?.hasAttribute("data-pop")).toBe(false);
+  expect(box(/Second Draft/).closest("li")?.hasAttribute("data-pop")).toBe(false);
+  await act(async () => a.settle({ ok: false, error: "title-unavailable" }));
+  const whilePending = box(/Attic Window/).checked;
+  await act(async () => b.settle({ ok: true, entry: entry("watched", 2) }));
+  expect(statusButton("Watched").getAttribute("aria-pressed")).toBe("true");
+  expect.soft(whilePending).toBe(true);
+  expect(screen.getAllByRole("checkbox").map((row) => (row as HTMLInputElement).checked))
+    .toEqual([true, true, true, false]);
+});
+
+test("N3 Watchlist followed by Watching must keep the cleared fields before refresh", async () => {
+  const initial = { ...watchlist, header: watching.header };
+  const time = +initial.header.updatedAt;
+  const cleared = { ...entry("watchlist", 1), rating: null, take: null, updatedAt: new Date(time + 1) };
+  const restarted = { ...cleared, status: "watching" as const, updatedAt: new Date(time + 2) };
+  setStatus.mockResolvedValueOnce({ ok: true, entry: cleared });
+  setStatus.mockResolvedValueOnce({ ok: true, entry: restarted });
+  const { user, rerender } = await renderShow(initial);
+  await user.click(statusButton("Watchlist"));
+  expect(noButton(/Your Rating/)).toBeNull();
+  expect(noButton(/Your Take/)).toBeNull();
+  await user.click(statusButton("Watching"));
+  expect.soft(noButton("Rate")).toBeTruthy();
+  expect.soft(noButton("Add Your Take")).toBeTruthy();
+
+  await act(async () => rerender(<ShowScreen show={{ ...initial }} />));
+  expect.soft(noButton("Rate")).toBeTruthy();
+  expect.soft(noButton("Add Your Take")).toBeTruthy();
+  await act(async () => rerender(<ShowScreen show={{ ...initial, header: { ...initial.header, ...restarted } }} />));
+  expect(button("Rate")).toBeTruthy();
+  expect(button("Add Your Take")).toBeTruthy();
+  await act(async () => rerender(<ShowScreen show={{
+    ...initial, header: { ...initial.header, updatedAt: restarted.updatedAt, rating: 75, take: "New take" },
+  }} />));
+  expect(button("Your Rating, 7.5. Edit Rating")).toBeTruthy();
+  expect(button("Your Take: New take Edit Take")).toBeTruthy();
+});
+
+test.each(["episode", "season"] as const)("N4 only the latest %s write can set its error", async (target) => {
+  const first = held<Awaited<ReturnType<typeof tickEpisodeAction>>>();
+  const second = held<Awaited<ReturnType<typeof tickUpToHereAction>>>();
+  (target === "episode" ? tickOne : markSeason).mockReturnValueOnce(first.promise);
+  (target === "episode" ? upTo : upToSeason).mockReturnValueOnce(second.promise);
+  const { user } = await renderShow({ ...watchlist, header: watching.header, openSeason: watching.openSeason });
+  if (target === "episode") {
+    await user.click(box(/Attic Window/));
+    await user.click(button("Tick Up to Here, S2E3"));
+  } else {
+    await user.click(button("Mark Season 2 Watched"));
+    await user.click(button("Tick Up to Season 2"));
+  }
+
+  await act(async () => first.settle({ ok: false, error: "title-unavailable" }));
+  expect.soft(screen.queryByRole("alert")).toBeNull();
+  await act(async () => second.settle({ ok: true, entry: entry("watching", 2) }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(box(/Attic Window/).checked).toBe(true);
+});
+
+test("N5 when Watchlist removes a focused Save Rating there is a focus fallback", async () => {
+  const { user, rerender } = await renderShow(watching);
+  await user.click(ring());
+  await user.tab();
+  expect(document.activeElement).toBe(button("Save Rating"));
+  await act(async () => rerender(<ShowScreen show={watchlist} />));
+  expect(document.activeElement).toBe(statusButton("Watchlist"));
+});
+
+test("N5 a season rating editor stays closed after leaving Watchlist", async () => {
+  const { user, rerender } = await renderShow(watching);
+  await user.click(button("Rate Season 2"));
+  expect(screen.getByRole("textbox", { name: "Season 2 Rating" })).toBeTruthy();
+  await act(async () => rerender(<ShowScreen show={watchlist} />));
+  expect(screen.queryByRole("textbox", { name: "Season 2 Rating" })).toBeNull();
+  expect.soft(document.activeElement).toBe(statusButton("Watchlist"));
+  await act(async () => rerender(<ShowScreen show={watching} />));
+  expect(screen.queryByRole("textbox", { name: "Season 2 Rating" })).toBeNull();
+});
+
+test("N5 Escape from a season rating's Save cancels and returns focus", async () => {
+  const { user } = await renderShow(watching);
+  const rate = button("Rate Season 2");
+  const section = within(screen.getByRole("region", { name: "Season 2" }));
+  await user.click(rate);
+  await user.type(section.getByRole("textbox", { name: "Season 2 Rating" }), "7.5");
+  await user.tab();
+  expect(document.activeElement).toBe(section.getByRole("button", { name: "Save" }));
+  await user.keyboard("{Escape}");
+  expect.soft(section.queryByRole("textbox", { name: "Season 2 Rating" })).toBeNull();
+  expect(document.activeElement).toBe(rate);
+});
+
+test("N6 delayed Next does not take focus from an opened take draft", async () => {
+  const read = held<Awaited<ReturnType<typeof loadShowSeasonAction>>>();
+  loadSeason.mockReturnValueOnce(read.promise);
+  const first: ShowView = { ...watching, openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, unavailable: false } };
+  const { user } = await renderShow(first);
+  await user.click(button("Next: S2E3 Attic Window"));
+  await user.click(takeButton());
+  await user.type(takeBox(), " Draft.");
+  await act(async () => read.settle({ ...watching.openSeason!, progressRevision: watching.header.progressRevision }));
+  expect(takeBox().value).toMatch(/Draft\.$/);
+  expect(document.activeElement).toBe(takeBox());
+});
+
+test("N7 a kept take draft must preserve its selection across a hidden route", async () => {
+  const user = userEvent.setup();
+  const show = (mode: "visible" | "hidden") => <Activity mode={mode}><ShowScreen show={watching} /></Activity>;
+  const { rerender } = await act(async () => render(show("visible")));
+  await user.click(takeButton());
+  const textarea = takeBox();
+  expect(textarea.selectionStart).toBe(textarea.value.length);
+  textarea.setSelectionRange(4, 7);
+  await act(async () => rerender(show("hidden")));
+  expect(textarea.isConnected).toBe(true);
+  await act(async () => rerender(show("visible")));
+  const after = [takeBox().selectionStart, takeBox().selectionEnd];
+  expect(after).toEqual([4, 7]);
+});
+
+test("N8 a season recovered after a partial outage offers rating as well as marking", async () => {
+  const initial = { ...watching, airedCount: null,
+    seasons: watching.seasons.map((season) => season.seasonNumber === 1
+      ? { ...season, aired: false, airedCount: null, rating: null } : season),
+  };
+  loadSeason.mockResolvedValueOnce({
+    seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, unavailable: false, progressRevision: watching.header.progressRevision,
+  });
+  const { user } = await renderShow(initial);
+  await user.click(button("Season 1"));
+  expect(box(/Pilot Light/).checked).toBe(true);
+  const season = within(screen.getByRole("region", { name: "Season 1" }));
+  expect(season.getByText(/3 of 3 watched/)).toBeTruthy();
+  await user.click(season.getByRole("button", { name: "Rate Season 1" }));
+  expect(season.getByRole("textbox", { name: "Season 1 Rating" })).toBeTruthy();
+});
+
+test("N9 a failed tick's rendered alert keeps its grid row without flex sizing", async () => {
+  tickOne.mockResolvedValueOnce({ ok: false, error: "title-unavailable" });
+  const { user } = await renderShow(watching);
+  await user.click(box(/Attic Window/));
+  const alert = await screen.findByRole("alert");
+  const style = document.createElement("style");
+  style.textContent = readFileSync("app/shows/[id]/show.css", "utf8");
+  document.head.append(style);
+  onTestFinished(() => style.remove());
+
+  const rules = [...style.sheet!.cssRules];
+  const matching = (rules: CSSRule[]) => rules.filter((rule): rule is CSSStyleRule =>
+    rule instanceof CSSStyleRule && alert.matches(rule.selectorText));
+  const desktop = matching(rules);
+  const mobile = rules.find((rule): rule is CSSMediaRule =>
+    rule instanceof CSSMediaRule && rule.conditionText === "(max-width: 767px)");
+  expect(desktop.map((rule) => [rule.style.getPropertyValue("grid-row"), rule.style.getPropertyValue("grid-column")]))
+    .toContainEqual(["3", "3 / -1"]);
+  expect(matching([...mobile!.cssRules]).map((rule) => rule.style.getPropertyValue("grid-column"))).toContain("2 / -1");
+  expect(desktop.map((rule) => rule.style.getPropertyValue("flex-basis")).filter(Boolean)).toEqual([]);
 });

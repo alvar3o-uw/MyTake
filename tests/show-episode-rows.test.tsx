@@ -10,7 +10,7 @@ import {
 } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
-import { seasonOne, seasonTwo, SHOW_ID, watching, watchlist } from "./show-fixtures";
+import { seasonOne, seasonTwo, SHOW_ID, watching, watchlist, seasonFetchedAt } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
   tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), tickUpToHereAction: vi.fn(), untickFromHereAction: vi.fn(),
@@ -78,7 +78,7 @@ const LONG = "Mark returns to work under different circumstances. Secrets from t
 const withMedia: ShowView = {
   ...watching,
   openSeason: {
-    seasonNumber: 2, unavailable: false,
+    seasonNumber: 2, fetchedAt: seasonFetchedAt, unavailable: false,
     episodes: seasonTwo.map((one, index) => ({
       ...one,
       stillUrl: index === 1 ? null : `https://image.tmdb.org/t/p/w300/still-${one.episodeNumber}.jpg`,
@@ -232,7 +232,7 @@ test("AC11l: Tick Up to Season shows only when an earlier season has an unticked
 test("AC11l: on a later season, Tick Up to Season sits first in the tools and ticks seasons 1 to N", async () => {
   let settle: (value: Awaited<ReturnType<typeof tickUpToSeasonAction>>) => void = () => {};
   upToSeason.mockReturnValue(new Promise((resolve) => { settle = resolve; }));
-  const show: ShowView = { ...watchlist, openSeason: { seasonNumber: 2, unavailable: false, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })) } };
+  const show: ShowView = { ...watchlist, openSeason: { seasonNumber: 2, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })) } };
   const { user } = await renderShow(show); // nothing ticked, Season 2 open, Season 1 not loaded
 
   expect(noButton("Tick Up to Season 1")).toBeNull(); // nothing before Season 1
@@ -269,7 +269,7 @@ test("AC13: after unticking all of an open season, its list stays when the refre
   const after: ShowView = {
     ...before,
     header: { ...before.header, progressRevision: 3 },
-    openSeason: { seasonNumber: 1, unavailable: false, episodes: seasonOne.map((one, i) => ({ ...one, ticked: i === 0 })) },
+    openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonOne.map((one, i) => ({ ...one, ticked: i === 0 })) },
     ticks: [tick(seasonOne[0])],
     progress: "S1E1",
     nextEpisode: { id: seasonOne[1].id, seasonNumber: 1, episodeNumber: 2, name: "Folded Corners" },
@@ -284,7 +284,7 @@ test("AC13: after unticking all of an open season, its list stays when the refre
 
 test("AC13: Tick Up to Here on S2E2 with Season 1 open keeps Season 1's list", async () => {
   upTo.mockResolvedValue({ ok: true, entry: entry() });
-  loadSeason.mockResolvedValue({ seasonNumber: 2, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })), progressRevision: 1, unavailable: false });
+  loadSeason.mockResolvedValue({ seasonNumber: 2, fetchedAt: seasonFetchedAt, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })), progressRevision: 1, unavailable: false });
   const { user, rerender } = await renderShow(watchlist); // Season 1 open (the next episode's)
 
   await user.click(screen.getByRole("button", { name: "Season 2" }));
@@ -293,7 +293,7 @@ test("AC13: Tick Up to Here on S2E2 with Season 1 open keeps Season 1's list", a
   const after: ShowView = {
     ...watchlist,
     header: { ...watchlist.header, status: "watching", progressRevision: 2 },
-    openSeason: { seasonNumber: 2, unavailable: false, episodes: seasonTwo.map((one, i) => ({ ...one, ticked: i < 2 })) },
+    openSeason: { seasonNumber: 2, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonTwo.map((one, i) => ({ ...one, ticked: i < 2 })) },
     ticks: [...seasonOne, ...seasonTwo.slice(0, 2)].map(tick),
     progress: "S2E2",
     nextEpisode: { id: seasonTwo[2].id, seasonNumber: 2, episodeNumber: 3, name: "Attic Window" },
