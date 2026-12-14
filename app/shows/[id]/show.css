@@ -132,10 +132,16 @@
   font: 800 var(--mt-size-meta) / 1 var(--mt-body);
 }
 
-/* The ring becomes the typed box in its own place. */
+/* The ring becomes the typed box in its own place; its hint and Save sit under it. */
 .show-ring-edit {
-  position: relative;
   flex: none;
+}
+
+.show-ring-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--mt-space-3);
 }
 
 .show-ring-input {
@@ -145,16 +151,6 @@
   text-align: center;
   font: 600 var(--mt-size-score) / 1 var(--mt-display);
   font-variant-numeric: tabular-nums;
-}
-
-.show-ring-spinner {
-  position: absolute;
-  top: 50%;
-  right: -26px;
-  width: 18px;
-  height: 18px;
-  margin-top: -9px;
-  color: var(--mt-text-2);
 }
 
 .show-ring-hint {
@@ -699,7 +695,19 @@ button.show-take-empty {
   border-radius: 50%;
   background: transparent center / 16px no-repeat;
   cursor: pointer;
-  transition: background-color var(--mt-hover) var(--mt-ease), border-color var(--mt-hover) var(--mt-ease);
+}
+
+/* The fill eases only where motion is allowed (M4: an override under reduce loses to the pop's longer selector). */
+@media (prefers-reduced-motion: no-preference) {
+  .show-tick {
+    transition: background-color var(--mt-hover) var(--mt-ease), border-color var(--mt-hover) var(--mt-ease);
+  }
+
+  /* Watched: the remaining ticks pop with their fill (scale .8 to 1, 200ms each, staggered over 100ms). A one-off
+     effect on rows that just got ticked, so a keyframe (a transition has no earlier state to start from). */
+  .show-ep[data-pop] .show-tick:checked {
+    animation: show-pop var(--mt-hover) var(--mt-ease) var(--show-pop-delay, 0ms) backwards;
+  }
 }
 
 /* The check in --mt-on-accent (#1c1006). */
@@ -720,12 +728,6 @@ button.show-take-empty {
 
 .show-tick:checked:disabled {
   opacity: 0.7;
-}
-
-/* Watched: the remaining ticks pop with their fill (scale .8 to 1, 200ms each, staggered over 100ms). A one-off
-   effect on rows that just got ticked, so a keyframe (a transition has no earlier state to start from). */
-.show-ep[data-pop] .show-tick:checked {
-  animation: show-pop var(--mt-hover) var(--mt-ease) var(--show-pop-delay, 0ms) backwards;
 }
 
 @keyframes show-pop {
@@ -792,9 +794,9 @@ button.show-take-empty {
   cursor: default;
 }
 
+/* Specials keep the tick's column empty, so their stills line up with the seasons' above. */
 .show-ep-special {
   min-height: 60px;
-  padding-left: var(--mt-space-4);
 }
 
 .show-ep-special .show-ep-title {
@@ -1253,6 +1255,10 @@ button.show-take-empty {
     text-align: left;
   }
 
+  .show-ring-foot {
+    justify-content: flex-start;
+  }
+
   .show-segments .lib-segment {
     padding: 0 var(--mt-space-1);
     font-size: var(--mt-size-chip);
@@ -1376,9 +1382,8 @@ button.show-take-empty {
     transition-property: color, background-color;
   }
 
-  /* No pop, no bar easing, no soft More; labels, the refusal and the status pick change at once; "Next"'s outline is
-     static and still clears. */
-  .show-ep[data-pop] .show-tick,
+  /* No bar easing, no soft More (the pop and the tick's fill run only under no-preference); labels, the refusal and the
+     status pick change at once; "Next"'s outline is static and still clears. */
   .show-ep-desc[data-open] {
     animation: none;
   }

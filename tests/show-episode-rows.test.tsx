@@ -307,17 +307,24 @@ test("AC13: Tick Up to Here on S2E2 with Season 1 open keeps Season 1's list", a
 });
 
 test("AC13: Watchlist then Watching with a season open keeps its list", async () => {
+  // The show has ticks, so Watchlist asks first; the confirm sends the move again with the counts' revision.
+  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, progressRevision: 1 });
   setStatus.mockResolvedValueOnce({ ok: true, entry: entry("watchlist", 2) });
   setStatus.mockResolvedValueOnce({ ok: true, entry: entry("watching", 3) });
   const { user, rerender } = await renderShow(watching); // Season 2 open
   const status = () => screen.getByRole("group", { name: "Status" });
 
   await user.click(within(status()).getByRole("button", { name: "Watchlist" }));
-  await waitFor(() => expect(setStatus).toHaveBeenCalledTimes(1));
+  const dialog = await screen.findByRole("alertdialog");
+  await new Promise((resolve) => setTimeout(resolve, 450)); // the confirm ignores clicks for its first 400 ms
+  await user.click(within(dialog).getByRole("button", { name: "Move to Watchlist" }));
+  await waitFor(() => expect(setStatus).toHaveBeenCalledTimes(2));
+  expect(setStatus.mock.calls[1]).toEqual([SHOW_ID, "watchlist", 1]);
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   const cleared: ShowView = { ...watchlist, header: { ...watchlist.header, progressRevision: 2 } }; // Season 1 is the open one now
   await act(async () => rerender(<ShowScreen show={cleared} />));
   await user.click(within(status()).getByRole("button", { name: "Watching" }));
-  await waitFor(() => expect(setStatus).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(setStatus).toHaveBeenCalledTimes(3));
   await act(async () => rerender(<ShowScreen show={{ ...cleared, header: { ...cleared.header, status: "watching", progressRevision: 3 } }} />));
 
   expect(screen.getByRole("button", { name: "Season 2" }).getAttribute("aria-expanded")).toBe("true");

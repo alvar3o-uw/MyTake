@@ -37,9 +37,10 @@ const update = vi.mocked(updateEntryAction);
 const setStatus = vi.mocked(setShowStatusAction);
 const loadSeason = vi.mocked(loadShowSeasonAction);
 
+// A saved write moves the progress past the page's revision (1), as the server does.
 const entry = (status: "watchlist" | "watching" | "watched" = "watching") => ({
   id: SHOW_ID, userId: "u1", mediaType: "tv" as const, tmdbId: 98124002, status, rating: 91, take: null,
-  progressRevision: 1, createdAt: new Date(), updatedAt: new Date(),
+  progressRevision: 2, createdAt: new Date(), updatedAt: new Date(),
 });
 
 beforeEach(() => {

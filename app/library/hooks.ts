@@ -46,7 +46,8 @@ export function useWide() {
   return useMediaQuery("(min-width: 768px)");
 }
 
-/** A screen with no hover (touch): the show page's row actions go in a "⋯" menu instead of showing on hover. */
-export function useNoHover() {
-  return useMediaQuery("(hover: none)");
+/** A screen with no hover (touch), or under 768px whatever the pointer: the show page's row actions go in a "⋯" menu
+ *  instead of a hover column, so descriptions keep the row's width (dogfood ISSUE-002). */
+export function useRowMenu() {
+  return useMediaQuery("(hover: none), (max-width: 767px)");
 }

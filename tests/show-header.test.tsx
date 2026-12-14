@@ -339,12 +339,12 @@ test("Watched fills the remaining aired ticks at once, each row popping", async 
   expect(box("S2E3 · Attic Window").checked).toBe(false); // rolled back
 });
 
-test("reduced motion: no pop, no bar easing, no soft More, no label fade", async () => {
+// The pop itself is declared only where motion is allowed (tests/show-review-fixes.test.tsx, M4).
+test("reduced motion: no bar easing, no soft More, no label fade", async () => {
   const reduced = reducedRules();
   const none = (selector: string, property: "animation" | "transition") =>
     reduced(selector).some((style) => style[property] === "none");
 
-  expect(none(".show-ep[data-pop] .show-tick", "animation")).toBe(true);
   expect(none(".show-track i", "transition")).toBe(true);
   expect(none(".show-ep-desc[data-open]", "animation")).toBe(true);
   expect(none(".show-label", "transition")).toBe(true);
