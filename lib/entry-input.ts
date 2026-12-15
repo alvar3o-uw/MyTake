@@ -1,13 +1,10 @@
 import { z } from "zod";
 import { entries } from "./db/schema";
+import { MAX_RATING_TENTHS, RATING_TEXT, ratingTextToTenths } from "./rating-input";
 
-const rating = z.string().trim().regex(/^(?:\d+(?:\.\d)?)?$/).nullable()
-  .transform((value) => {
-    if (!value) return null;
-    const [whole, tenth = "0"] = value.split(".");
-    return Number(whole) * 10 + Number(tenth);
-  })
-  .pipe(z.number().int().min(0).max(100).nullable());
+const rating = z.string().trim().regex(RATING_TEXT).nullable()
+  .transform((value) => value ? ratingTextToTenths(value) : null)
+  .pipe(z.number().int().min(0).max(MAX_RATING_TENTHS).nullable());
 
 const take = z.string().nullable()
   .refine((value) => value === null || (!value.includes("\0") && Array.from(value).length <= 500))

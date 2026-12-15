@@ -14,10 +14,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { Entry } from "@/lib/dal";
+import { formatRating } from "@/lib/rating-input";
 import type { CatalogTitle } from "@/lib/tmdb";
 import { cn } from "@/lib/utils";
 import {
-  CAUGHT_UP_ERROR, formatRating, Poster, QuoteMark, RATING_ERROR, ratingProblem, StatusIcon, statuses, titleMeta, UNAVAILABLE,
+  CAUGHT_UP_ERROR, Poster, QuoteMark, RATING_ERROR, ratingProblem, StatusIcon, statuses, titleMeta, UNAVAILABLE,
   type Status,
 } from "./badges";
 import { useDelayedFlag, useWide } from "./hooks";

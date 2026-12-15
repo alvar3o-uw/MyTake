@@ -1,9 +1,12 @@
 // The library's parts: the library screen uses them live, and the landing's sample uses them as read-only pictures.
 import { Circle, CircleCheck, Contrast } from "lucide-react";
+import { formatRating, parseRatingInput } from "@/lib/rating-input";
 import { cn } from "@/lib/utils";
 import type { CatalogTitle } from "@/lib/tmdb";
 import { CardLabel } from "./card-label";
 import type { LibraryItem } from "./types";
+
+export { formatRating };
 
 export const UNAVAILABLE = "Title unavailable right now";
 
@@ -16,19 +19,10 @@ export const statuses: { value: Status; label: string }[] = [
 
 export const RATING_ERROR = "Use 0.0 to 10.0 with one decimal";
 export const CAUGHT_UP_ERROR = "Untick an episode to move back to Watching";
-const RATING_TEXT = /^(?:\d+(?:\.\d)?)?$/; // the server's own rule (lib/entry-input.ts)
 
 /** A typed rating's problem, if any: blank (no rating) or 0.0 to 10.0 with at most one decimal. */
 export function ratingProblem(text: string) {
-  const value = text.trim();
-  if (!RATING_TEXT.test(value)) return RATING_ERROR;
-  const [whole, tenth = "0"] = value.split(".");
-  return value && Number(whole) * 10 + Number(tenth) > 100 ? RATING_ERROR : undefined;
-}
-
-/** 75 → "7.5", 80 → "8.0": ratings are whole tenths, always shown with one decimal. */
-export function formatRating(tenths: number) {
-  return `${Math.floor(tenths / 10)}.${tenths % 10}`;
+  return parseRatingInput(text).kind === "invalid" ? RATING_ERROR : undefined;
 }
 
 export function titleMeta(title: CatalogTitle) {

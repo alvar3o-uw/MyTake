@@ -10,7 +10,7 @@ import {
   tickEpisodeAction, tickUpToHereAction, tickUpToSeasonAction, untickEpisodeAction, untickFromHereAction,
 } from "@/app/actions/entries";
 import {
-  CAUGHT_UP_ERROR, formatRating, Poster, QuoteMark, RATING_ERROR, ratingProblem, StatusIcon, statuses, titleMeta,
+  CAUGHT_UP_ERROR, Poster, QuoteMark, RATING_ERROR, StatusIcon, statuses, titleMeta,
   UNAVAILABLE, type Status,
 } from "@/app/library/badges";
 import { useDelayedFlag, useRowMenu } from "@/app/library/hooks";
@@ -22,6 +22,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ShowSeasonRead } from "@/lib/dal";
+import { formatRating, normalizeRatingDecimal, parseRatingInput } from "@/lib/rating-input";
 import { cn } from "@/lib/utils";
 import { ShowFrame } from "./frame";
 import { SeasonRowsSkeleton } from "./show-skeleton";
@@ -187,9 +188,6 @@ const asTick = ({ id, seasonNumber, episodeNumber }: Episode): Tick => ({ id, se
 
 const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const formatDate = (date: string) => dateFormat.format(new Date(`${date}T00:00:00Z`));
-
-/** A typed rating with a comma decimal ("8,5", a comma-decimal keypad) read as a point (M8). */
-const decimal = (text: string) => text.trim().replace(",", ".");
 
 function plural(count: number, one: string, many: string) {
   return `${count} ${count === 1 ? one : many}`;
@@ -813,16 +811,15 @@ function HeaderRating({ rating, showId, onSaved, children }: {
   function save() {
     if (pending) return;
     if (!touched) return close(true);
-    const value = decimal(text);
-    const problem = ratingProblem(value);
-    if (problem) return setError(problem);
+    const value = normalizeRatingDecimal(text);
+    const parsed = parseRatingInput(value);
+    if (parsed.kind === "invalid") return setError(RATING_ERROR);
     setError(null);
     startSave(async () => {
       const result = await saveEntryFieldAction(showId, "rating", value || null).catch(() => null);
       startSave(() => {
         if (!result?.ok) return setError(fieldFailure(result, RATING_ERROR));
-        const [whole, tenth = "0"] = value.split(".");
-        onSaved(value ? Number(whole) * 10 + Number(tenth) : null);
+        onSaved(parsed.kind === "valid" ? parsed.tenths : null);
         close(true);
       });
     });
@@ -1481,9 +1478,9 @@ function SeasonRating({ id, season, rating, showId, onRated, onClose }: {
   function save(event: FormEvent) {
     event.preventDefault();
     if (pending) return;
-    const value = decimal(text);
-    const problem = ratingProblem(value);
-    if (problem) return setError(problem);
+    const value = normalizeRatingDecimal(text);
+    const parsed = parseRatingInput(value);
+    if (parsed.kind === "invalid") return setError(RATING_ERROR);
     const form = new FormData();
     form.set("id", showId);
     form.set("seasonNumber", String(n));
@@ -1494,8 +1491,7 @@ function SeasonRating({ id, season, rating, showId, onRated, onClose }: {
       const result = await rateSeasonAction(form).catch(() => null);
       startSave(() => {
         if (!result?.ok) return setError("Couldn't save the rating. Check your connection and try again.");
-        const [whole, tenth = "0"] = value.split(".");
-        onRated(value ? Number(whole) * 10 + Number(tenth) : null);
+        onRated(parsed.kind === "valid" ? parsed.tenths : null);
         onClose();
       });
     });
