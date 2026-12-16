@@ -56,6 +56,8 @@ export const showProgressInput = z.discriminatedUnion("operation", [
   z.object({ operation: z.enum(["mark-season", "tick-up-to-season"]), input: seasonKey }),
   z.object({ operation: z.literal("rate-season"), input: seasonKey.extend({ rating }) }),
   z.object({ operation: z.literal("rate-episode"), input: episodeKey.extend({ rating }) }),
+  z.object({ operation: z.literal("favourite-episode"), input: episodeKey }),
+  z.object({ operation: z.literal("favourite-season"), input: seasonKey.extend({ progressRevision: progressRevision.optional() }) }),
 ]);
 export type ShowProgressInput = z.output<typeof showProgressInput>;
 

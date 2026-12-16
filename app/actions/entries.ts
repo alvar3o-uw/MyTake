@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import {
   addEntry, deleteEntry, entryPage, getShowSeason, markSeasonWatched, rateEpisode, rateSeason, saveEntryField, saveShowEdits, setShowStatus,
-  tickEpisode, tickUpToHere, tickUpToSeason, untickEpisode, untickFromHere, updateEntry, type Entry,
+  setFavouriteEpisode, setFavouriteSeason, tickEpisode, tickUpToHere, tickUpToSeason, untickEpisode, untickFromHere,
+  updateEntry, type Entry,
 } from "../../lib/dal";
 import { databaseErrorCode } from "../../lib/db/errors";
 import type { UntickConfirmation } from "../../lib/entry-input";
@@ -78,6 +79,14 @@ export async function rateSeasonAction(form: FormData) {
 
 export async function rateEpisodeAction(form: FormData) {
   return refreshLibrary(await rateEpisode(Object.fromEntries(form)), true);
+}
+
+export async function setFavouriteEpisodeAction(form: FormData) {
+  return refreshLibrary(await setFavouriteEpisode(Object.fromEntries(form)), true);
+}
+
+export async function setFavouriteSeasonAction(form: FormData) {
+  return refreshLibrary(await setFavouriteSeason(Object.fromEntries(form)), true);
 }
 
 /** A season the show page opens: getShowSeason checks the session, ownership and input itself. */

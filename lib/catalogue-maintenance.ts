@@ -144,20 +144,31 @@ async function refreshShowCopies(tmdbId: number, seasonRows: unknown[], fetchedA
   const db = getDb();
   const cutoff = new Date(Date.now() - SHOW_COPY_REFRESH_AGE_MS).toISOString();
   const scope = titleMatch("tv", tmdbId)!;
-  const { rows } = await inTransaction(db, (tx) => tx.execute<{ number: number }>(sql`
-    WITH scoped AS (SELECT id FROM ${entries} WHERE ${scope}), copies AS (
+  const { rows } = await inTransaction(db, (tx) => tx.execute<{ number: number | null }>(sql`
+    WITH scoped AS (
+      SELECT id, favourite_episode_tmdb_id, favourite_episode_season, favourite_episode_observed_at,
+        favourite_season_tmdb_id, favourite_season_number, favourite_season_observed_at
+      FROM ${entries} WHERE ${scope}
+    ), copies AS (
       SELECT season_number, greatest(verified_at, missing_at) AS observed
-      FROM ${episodeTicks} JOIN scoped ON entry_id = scoped.id
+      FROM ${episodeTicks} JOIN scoped ON entry_id = scoped.id WHERE season_number IS NOT NULL
       UNION ALL
-      SELECT season_number, verified_at FROM ${seasonRatings} JOIN scoped ON entry_id = scoped.id
+      SELECT season_number, verified_at FROM ${seasonRatings} JOIN scoped ON entry_id = scoped.id WHERE season_number IS NOT NULL
+      UNION ALL
+      SELECT favourite_episode_season, favourite_episode_observed_at FROM scoped WHERE favourite_episode_tmdb_id IS NOT NULL
+      UNION ALL
+      SELECT favourite_season_number, favourite_season_observed_at FROM scoped WHERE favourite_season_tmdb_id IS NOT NULL
     )
-    SELECT season_number AS number FROM copies WHERE observed < ${cutoff}::timestamp AND season_number IS NOT NULL
-    GROUP BY season_number ORDER BY min(observed), season_number LIMIT 20
+    SELECT season_number AS number FROM copies WHERE observed < ${cutoff}::timestamp
+    GROUP BY season_number ORDER BY season_number IS NOT NULL, min(observed), season_number LIMIT 20
   `), { signal });
   if (!rows.length) return;
 
   try {
-    const { lists, complete } = await refreshShowEpisodeLists(tmdbId, seasonRows, rows.map(({ number }) => number), signal);
+    const priority = rows.flatMap(({ number }) => number === null ? [] : [number]);
+    // A retained favourite ID with no copy can have moved to any season.
+    const fullSnapshotAt = priority.length < rows.length ? fetchedAt : undefined;
+    const { lists, complete } = await refreshShowEpisodeLists(tmdbId, seasonRows, priority, signal, fullSnapshotAt);
     await inTransaction(db, (tx) => correctShowCopies(tx, scope, lists, complete ? fetchedAt : undefined), { signal });
   } catch (error) {
     if (!(error instanceof TmdbError)) throw error;
@@ -296,7 +307,8 @@ export async function sweepTitles() {
   const counts = await refreshDueTitles().finally(async () => {
     const signal = AbortSignal.timeout(TITLE_EXPIRY_BUDGET_MS);
     const cutoff = titleExpiryCutoff();
-    const { rows: [expired] } = await inTransaction(getDb(), (tx) =>
+    const db = getDb();
+    const { rows: [expired] } = await inTransaction(db, (tx) =>
       tx.execute<{ deleted: number }>(sql`
         WITH expired_ticks AS (
           UPDATE ${episodeTicks} SET season_number = NULL, episode_number = NULL, verified_at = NULL
@@ -311,6 +323,25 @@ export async function sweepTitles() {
         SELECT count(*)::int AS deleted FROM removed
       `), { signal });
     expiredCount = expired.deleted;
+    // Release the title and child-row locks before taking entry locks.
+    await inTransaction(db, (tx) => tx.execute(sql`
+      WITH expired AS (
+        SELECT id, favourite_episode_verified_at < ${sql.param(cutoff, entries.favouriteEpisodeVerifiedAt)} AS episode,
+          favourite_season_verified_at < ${sql.param(cutoff, entries.favouriteSeasonVerifiedAt)} AS season
+        FROM ${entries}
+        WHERE favourite_episode_verified_at < ${sql.param(cutoff, entries.favouriteEpisodeVerifiedAt)}
+          OR favourite_season_verified_at < ${sql.param(cutoff, entries.favouriteSeasonVerifiedAt)}
+        ORDER BY id FOR NO KEY UPDATE
+      )
+      UPDATE ${entries} entry SET
+        favourite_episode_season = CASE WHEN expired.episode THEN NULL ELSE entry.favourite_episode_season END,
+        favourite_episode_number = CASE WHEN expired.episode THEN NULL ELSE entry.favourite_episode_number END,
+        favourite_episode_name = CASE WHEN expired.episode THEN NULL ELSE entry.favourite_episode_name END,
+        favourite_episode_verified_at = CASE WHEN expired.episode THEN NULL ELSE entry.favourite_episode_verified_at END,
+        favourite_season_number = CASE WHEN expired.season THEN NULL ELSE entry.favourite_season_number END,
+        favourite_season_verified_at = CASE WHEN expired.season THEN NULL ELSE entry.favourite_season_verified_at END
+      FROM expired WHERE entry.id = expired.id
+    `), { signal });
   });
   return { ...counts, deleted: counts.deleted + expiredCount };
 }

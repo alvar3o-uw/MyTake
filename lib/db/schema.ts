@@ -112,6 +112,18 @@ export const entries = pgTable(
     take: text("take"),
     progressRevision: integer("progress_revision").default(0).notNull(),
     sweepNewSeason: boolean("sweep_new_season"),
+    favouriteEpisodeTmdbId: integer("favourite_episode_tmdb_id"),
+    favouriteEpisodeSeason: integer("favourite_episode_season"),
+    favouriteEpisodeNumber: integer("favourite_episode_number"),
+    favouriteEpisodeName: text("favourite_episode_name"),
+    favouriteEpisodeVerifiedAt: timestamp("favourite_episode_verified_at"),
+    favouriteEpisodeObservedAt: timestamp("favourite_episode_observed_at"),
+    favouriteEpisodeMissing: boolean("favourite_episode_missing"),
+    favouriteSeasonTmdbId: integer("favourite_season_tmdb_id"),
+    favouriteSeasonNumber: integer("favourite_season_number"),
+    favouriteSeasonVerifiedAt: timestamp("favourite_season_verified_at"),
+    favouriteSeasonObservedAt: timestamp("favourite_season_observed_at"),
+    favouriteSeasonMissing: boolean("favourite_season_missing"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
   },
@@ -129,6 +141,23 @@ export const entries = pgTable(
     check("entries_watchlist_rating_check", sql`${table.status} <> 'watchlist' OR ${table.rating} IS NULL`),
     check("entries_watchlist_take_check", sql`${table.status} <> 'watchlist' OR ${table.take} IS NULL`),
     check("entries_sweep_notice_check", sql`${table.sweepNewSeason} IS NULL OR (${table.mediaType} = 'tv' AND ${table.status} = 'watching')`),
+    check("entries_favourites_status_check", sql`(${table.mediaType} = 'tv' AND ${table.status} <> 'watchlist')
+      OR (${table.favouriteEpisodeTmdbId} IS NULL AND ${table.favouriteSeasonTmdbId} IS NULL)`),
+    check("entries_favourite_episode_check", sql`${table.favouriteEpisodeTmdbId} > 0
+      AND ${table.favouriteEpisodeSeason} >= 1 AND ${table.favouriteEpisodeNumber} >= 1
+      AND (${table.favouriteEpisodeTmdbId} IS NULL) = (${table.favouriteEpisodeObservedAt} IS NULL)
+      AND (${table.favouriteEpisodeSeason} IS NULL) = (${table.favouriteEpisodeNumber} IS NULL)
+      AND (${table.favouriteEpisodeSeason} IS NULL) = (${table.favouriteEpisodeVerifiedAt} IS NULL)
+      AND (${table.favouriteEpisodeName} IS NULL OR ${table.favouriteEpisodeVerifiedAt} IS NOT NULL)
+      AND (${table.favouriteEpisodeMissing} IS NULL OR ${table.favouriteEpisodeObservedAt} IS NOT NULL)
+      AND (${table.favouriteEpisodeVerifiedAt} IS NULL OR (${table.favouriteEpisodeMissing} IS NOT TRUE
+        AND ${table.favouriteEpisodeVerifiedAt} IS NOT DISTINCT FROM ${table.favouriteEpisodeObservedAt}))`),
+    check("entries_favourite_season_check", sql`${table.favouriteSeasonTmdbId} > 0 AND ${table.favouriteSeasonNumber} >= 1
+      AND (${table.favouriteSeasonTmdbId} IS NULL) = (${table.favouriteSeasonObservedAt} IS NULL)
+      AND (${table.favouriteSeasonNumber} IS NULL) = (${table.favouriteSeasonVerifiedAt} IS NULL)
+      AND (${table.favouriteSeasonMissing} IS NULL OR ${table.favouriteSeasonObservedAt} IS NOT NULL)
+      AND (${table.favouriteSeasonVerifiedAt} IS NULL OR (${table.favouriteSeasonMissing} IS NOT TRUE
+        AND ${table.favouriteSeasonVerifiedAt} IS NOT DISTINCT FROM ${table.favouriteSeasonObservedAt}))`),
   ],
 );
 

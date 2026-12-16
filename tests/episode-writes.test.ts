@@ -1,6 +1,7 @@
 import "./helpers/no-smtp";
 import { createSignedInAccount } from "./helpers/session";
 import { randomBytes, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { getCache } from "@vercel/functions";
 import { eq } from "drizzle-orm";
@@ -193,6 +194,303 @@ const aired = [[1, 1], [1, 3], [2, 1], [2, 2]];
 const invalid = { ok: false, error: "invalid-input" };
 const unavailable = { ok: false, error: "title-unavailable" };
 const caughtUp = { ok: false, error: "caught-up" };
+
+async function storedEntry(id: string) {
+  const [entry] = await db.select().from(entries).where(eq(entries.id, id));
+  return entry;
+}
+
+test("F6 AC5 favourites toggle independently on Watching and Watched shows without creating progress", async () => {
+  const { id } = await add();
+  const before = Date.now();
+  expect.soft(await actions.setFavouriteEpisodeAction?.(form({ id, ...first }))).toMatchObject({
+    ok: true, entry: {
+      favouriteEpisodeTmdbId: 1100, favouriteEpisodeSeason: 1, favouriteEpisodeNumber: 1,
+      favouriteEpisodeName: "Episode 1", favouriteEpisodeVerifiedAt: expect.any(Date), progressRevision: 1,
+    },
+  });
+  expect.soft(await dal.setFavouriteSeason?.({ id, ...seasonTwo })).toMatchObject({
+    ok: true, entry: { favouriteSeasonTmdbId: 502, favouriteSeasonNumber: 2, progressRevision: 2 },
+  });
+  expect.soft(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
+  expect.soft(await ticks(id)).toEqual([]);
+  expect.soft(await ratings(id)).toEqual([]);
+  expect.soft(await storedEntry(id)).toMatchObject({
+    favouriteEpisodeVerifiedAt: expect.any(Date), favouriteSeasonVerifiedAt: expect.any(Date),
+  });
+  const stored = await storedEntry(id);
+  expect.soft(stored.favouriteEpisodeVerifiedAt?.getTime()).toBeGreaterThanOrEqual(before);
+
+  await dal.setShowStatus(id, "watched");
+  expect.soft(await actions.setFavouriteEpisodeAction?.(form({ id, ...last }))).toMatchObject({
+    ok: true, entry: { favouriteEpisodeTmdbId: 1201, favouriteSeasonTmdbId: 502, progressRevision: 4 },
+  });
+  expect.soft(await actions.setFavouriteSeasonAction?.(form({ id, ...firstSeason }))).toMatchObject({
+    ok: true, entry: { favouriteEpisodeTmdbId: 1201, favouriteSeasonTmdbId: 501, progressRevision: 5 },
+  });
+  await dal.rateEpisode({ id, ...last, rating: "0" });
+  await dal.rateSeason({ id, ...firstSeason, rating: "10" });
+  await dal.setFavouriteEpisode?.({ id, ...last });
+  await dal.setFavouriteSeason?.({ id, ...firstSeason });
+  expect.soft(await storedEntry(id)).toMatchObject({
+    favouriteEpisodeTmdbId: null, favouriteEpisodeVerifiedAt: null,
+    favouriteSeasonTmdbId: null, favouriteSeasonVerifiedAt: null, progressRevision: 9,
+  });
+  expect.soft(await ticks(id)).toContainEqual(expect.objectContaining({ tmdbEpisodeId: 1201, rating: 0 }));
+  expect.soft(await ratings(id)).toMatchObject([{ tmdbSeasonId: 501, rating: 100 }]);
+});
+
+test("F6 AC5 and AC13 favourite, rating and tie writes reject foreign accounts and invalid targets", async () => {
+  const { id } = await add();
+  const movie = await add("watching", film);
+  const watchlist = await add("watchlist", longShow);
+  const notFound = { ok: false, error: "entry-not-found" };
+  requestHeaders = other;
+  fetchCatalog.mockClear();
+  expect.soft(await dal.setFavouriteEpisode?.({ id, ...first })).toEqual(notFound);
+  expect.soft(await actions.setFavouriteSeasonAction?.(form({ id, ...firstSeason, progressRevision: 0 }))).toEqual(notFound);
+  expect.soft(await dal.rateSeason({ id, ...firstSeason, rating: null })).toEqual(notFound);
+  expect.soft(fetchCatalog).not.toHaveBeenCalled();
+  requestHeaders = owner;
+  for (const entry of [movie, watchlist]) {
+    const error = entry.id === movie.id ? notFound : invalid;
+    expect.soft(await dal.setFavouriteEpisode?.({ id: entry.id, ...first })).toEqual(error);
+    expect.soft(await dal.setFavouriteSeason?.({ id: entry.id, ...firstSeason })).toEqual(error);
+  }
+  for (const fields of [
+    { seasonNumber: 0, tmdbEpisodeId: 1000 }, { seasonNumber: 1, tmdbEpisodeId: 1101 },
+    { seasonNumber: 2, tmdbEpisodeId: 1202 }, { seasonNumber: 2, tmdbEpisodeId: 1100 },
+    { seasonNumber: 1, tmdbEpisodeId: 2_147_483_648 },
+  ]) expect.soft(await dal.setFavouriteEpisode?.({ id, ...fields })).toEqual(invalid);
+  for (const fields of [
+    { seasonNumber: 0, tmdbSeasonId: 500 }, { seasonNumber: 3, tmdbSeasonId: 503 },
+    { seasonNumber: 1, tmdbSeasonId: 502 }, { ...firstSeason, progressRevision: -1 },
+  ]) expect.soft(await dal.setFavouriteSeason?.({ id, progressRevision: 0, ...fields })).toEqual(invalid);
+  for (const rating of ["-0.1", "10.1", "7.55"]) {
+    expect.soft(await actions.rateSeasonAction(form({ id, ...firstSeason, rating }))).toEqual(invalid);
+  }
+  expect.soft(await dal.rateSeason({ id, ...firstSeason, tmdbSeasonId: 502, rating: null })).toEqual(invalid);
+  expect.soft(await storedEntry(id)).toMatchObject({ progressRevision: 0 });
+  expect.soft(await ratings(id)).toEqual([]);
+  expect.soft(revalidatePath).not.toHaveBeenCalled();
+});
+
+test("F6 AC5 rechecks Watchlist status after catalogue validation", async () => {
+  const { id } = await add();
+  fetchCatalog.mockImplementationOnce(async (input) => {
+    expect(await dal.setShowStatus(id, "watchlist")).toMatchObject({ ok: true });
+    return tmdbReply(input);
+  });
+  expect.soft(await dal.setFavouriteEpisode?.({ id, ...first })).toEqual(invalid);
+  expect.soft(await storedEntry(id)).toMatchObject({ status: "watchlist", favouriteEpisodeTmdbId: null, progressRevision: 0 });
+});
+
+test("F6 AC6 refreshes and expires favourite-only copies, then recovers from a fresh catalogue", async () => {
+  const { id } = await add();
+  const day = 86_400_000;
+  const aged = new Date(Date.now() - 31 * day);
+  await dal.setFavouriteEpisode?.({ id, ...first });
+  await dal.setFavouriteSeason?.({ id, ...firstSeason });
+  const renumbered = season(2, [past]);
+  renumbered.id = firstSeason.tmdbSeasonId;
+  Object.assign(renumbered.episodes[0], { id: first.tmdbEpisodeId, episode_number: 4, name: "" });
+  await db.update(entries).set({
+    favouriteEpisodeVerifiedAt: aged, favouriteEpisodeObservedAt: aged,
+    favouriteSeasonVerifiedAt: aged, favouriteSeasonObservedAt: aged,
+  }).where(eq(entries.id, id));
+  await db.update(titles).set({ refreshedAt: aged, checkedAt: aged });
+  fetchCatalog.mockImplementation(async (input) => tmdbReply(input, [renumbered]));
+  expect.soft(await dal.sweepTitles()).toMatchObject({ refreshed: 1, failed: 0 });
+  const refreshed = await storedEntry(id);
+  expect.soft(refreshed).toMatchObject({
+    favouriteEpisodeSeason: 2, favouriteEpisodeNumber: 4, favouriteEpisodeName: null,
+    favouriteSeasonNumber: 2, progressRevision: 2,
+  });
+  expect.soft(refreshed.favouriteEpisodeVerifiedAt?.getTime()).toBeGreaterThan(aged.getTime());
+  expect.soft(refreshed.favouriteSeasonVerifiedAt?.getTime()).toBeGreaterThan(aged.getTime());
+  expect.soft(await ticks(id)).toEqual([]);
+  expect.soft(await ratings(id)).toEqual([]);
+
+  const expired = new Date(Date.now() - 150 * day - 1000);
+  await db.update(entries).set({
+    favouriteEpisodeVerifiedAt: expired, favouriteEpisodeObservedAt: expired,
+    favouriteSeasonVerifiedAt: expired, favouriteSeasonObservedAt: expired,
+  }).where(eq(entries.id, id));
+  await dal.sweepTitles();
+  expect.soft(await storedEntry(id)).toMatchObject({
+    favouriteEpisodeTmdbId: 1100, favouriteSeasonTmdbId: 501,
+    favouriteEpisodeSeason: null, favouriteEpisodeNumber: null, favouriteEpisodeName: null,
+    favouriteEpisodeVerifiedAt: null, favouriteEpisodeObservedAt: expired,
+    favouriteSeasonNumber: null, favouriteSeasonVerifiedAt: null, favouriteSeasonObservedAt: expired,
+  });
+  await dal.getShow(id);
+  expect.soft(await storedEntry(id)).toMatchObject({
+    favouriteEpisodeSeason: 2, favouriteEpisodeNumber: 4, favouriteSeasonNumber: 2, progressRevision: 2,
+  });
+
+  await pg.exec(await readFile(new URL("../scripts/purge-tmdb.sql", import.meta.url), "utf8"));
+  expect.soft(await storedEntry(id)).toMatchObject({
+    favouriteEpisodeTmdbId: 1100, favouriteSeasonTmdbId: 501,
+    favouriteEpisodeSeason: null, favouriteEpisodeNumber: null, favouriteEpisodeName: null,
+    favouriteEpisodeVerifiedAt: null, favouriteSeasonVerifiedAt: null, favouriteSeasonNumber: null,
+    favouriteEpisodeObservedAt: expect.any(Date), favouriteSeasonObservedAt: expect.any(Date),
+  });
+});
+
+test("F6 AC6 older and partial replies preserve newer copies and confirmed absences", async () => {
+  const { id } = await add();
+  const renamed = season(1, [past]);
+  renamed.episodes[0].name = "Current name";
+  fetchCatalog.mockImplementation(async (input) => tmdbReply(input, [renamed, ...seasons.filter((s) => s.season_number !== 1)]));
+  // Keep the cached membership's episode count consistent with the fake catalogue.
+  await getCache().delete(summaryKey);
+  await dal.setFavouriteEpisode?.({ id, ...first });
+  await dal.setFavouriteSeason?.({ id, ...firstSeason });
+  const original = await storedEntry(id);
+  const old = Date.now() - 86_400_000;
+  vi.setSystemTime(old);
+  try {
+    renamed.episodes[0].name = "Older name";
+    await dal.getShow(id);
+    expect.soft(await storedEntry(id)).toMatchObject({
+      favouriteEpisodeName: "Current name", favouriteEpisodeVerifiedAt: original.favouriteEpisodeVerifiedAt,
+      favouriteSeasonVerifiedAt: original.favouriteSeasonVerifiedAt,
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+
+  const absent = [season(2, [past])];
+  fetchCatalog.mockImplementation(async (input) => tmdbReply(input, absent));
+  await dal.getShow(id);
+  const missing = await storedEntry(id);
+  expect.soft(missing).toMatchObject({
+    favouriteEpisodeTmdbId: 1100, favouriteSeasonTmdbId: 501,
+    favouriteEpisodeName: null, favouriteEpisodeVerifiedAt: null, favouriteSeasonVerifiedAt: null,
+  });
+  fetchCatalog.mockImplementation(async (input) => {
+    const response = tmdbReply(input, [renamed, ...absent]);
+    if (!new URL(String(input)).searchParams.has("append_to_response")) return response;
+    const body = await response.json();
+    delete body["season/2"];
+    return Response.json(body);
+  });
+  await dal.getShow(id);
+  expect.soft(await storedEntry(id)).toMatchObject({
+    favouriteEpisodeVerifiedAt: null, favouriteSeasonVerifiedAt: null,
+    favouriteEpisodeObservedAt: missing.favouriteEpisodeObservedAt,
+    favouriteSeasonObservedAt: missing.favouriteSeasonObservedAt,
+  });
+  fetchCatalog.mockImplementation(async (input) => tmdbReply(input, [renamed, ...absent]));
+  await dal.getShow(id);
+  expect.soft(await storedEntry(id)).toMatchObject({
+    favouriteEpisodeName: "Older name", favouriteEpisodeNumber: 1, favouriteSeasonNumber: 1, progressRevision: 2,
+  });
+});
+
+test("F6 AC5 and AC6 an existing entry read applies the copy cutoff before the purge", async () => {
+  const { id } = await add();
+  await dal.setFavouriteEpisode?.({ id, ...first });
+  await dal.setFavouriteSeason?.({ id, ...firstSeason });
+  const now = Date.now();
+  const cutoff = now - 150 * 86_400_000;
+  const expired = new Date(cutoff - 1);
+  await db.update(entries).set({
+    favouriteEpisodeVerifiedAt: expired, favouriteEpisodeObservedAt: expired,
+    favouriteSeasonVerifiedAt: new Date(cutoff), favouriteSeasonObservedAt: new Date(cutoff),
+  }).where(eq(entries.id, id));
+  vi.setSystemTime(now);
+  try {
+    expect.soft(await dal.getEntry(id)).toMatchObject({
+      favouriteEpisodeTmdbId: 1100, favouriteEpisodeSeason: null, favouriteEpisodeNumber: null,
+      favouriteEpisodeName: null, favouriteEpisodeVerifiedAt: null,
+      favouriteSeasonTmdbId: 501, favouriteSeasonNumber: 1,
+    });
+    expect.soft(await storedEntry(id)).toMatchObject({
+      favouriteEpisodeNumber: 1, favouriteEpisodeVerifiedAt: expired,
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("F6 AC7 returns only eligible top ties and the choice is revision guarded", async () => {
+  const { id } = await add();
+  const seasonThree = { seasonNumber: 3, tmdbSeasonId: 503 };
+  fetchCatalog.mockImplementation(async (input) => tmdbReply(input, [season(3, [past, past]), ...seasons.filter((s) => s.season_number !== 3)]));
+  await dal.rateSeason({ id, ...seasonThree, rating: "10" });
+  await db.update(seasonRatings).set({ verifiedAt: new Date("2000-01-01") }).where(eq(seasonRatings.tmdbSeasonId, 503));
+  await dal.rateSeason({ id, ...firstSeason, rating: "8" });
+  const tied = { seasons: [firstSeason, seasonTwo], progressRevision: 3 };
+  expect.soft(await actions.rateSeasonAction(form({ id, ...seasonTwo, rating: "8" }))).toMatchObject({
+    ok: true, seasonTie: tied,
+  });
+  expect.soft(await storedEntry(id)).toMatchObject({ favouriteSeasonTmdbId: null, progressRevision: 3 });
+  expect.soft(await dal.rateSeason({ id, ...seasonTwo, rating: "8" })).not.toHaveProperty("seasonTie");
+  expect.soft(await actions.setFavouriteSeasonAction?.(form({ id, ...seasonTwo, progressRevision: tied.progressRevision })))
+    .toMatchObject({ ok: true, entry: { favouriteSeasonTmdbId: 502, progressRevision: 4 } });
+  expect.soft(await dal.setFavouriteSeason?.({ id, ...firstSeason, progressRevision: tied.progressRevision }))
+    .toEqual({ ok: false, error: "stale-progress" });
+  expect.soft(await storedEntry(id)).toMatchObject({ favouriteSeasonTmdbId: 502, progressRevision: 4 });
+  await dal.rateSeason({ id, ...firstSeason, rating: "7" });
+  expect.soft(await dal.rateSeason({ id, ...firstSeason, rating: "8" })).not.toHaveProperty("seasonTie");
+});
+
+test("F6 AC8 a favourite-only show requires confirmation and a favourite change makes it stale", async () => {
+  const { id } = await add();
+  await dal.setFavouriteEpisode?.({ id, ...first });
+  const prompt = {
+    ok: false, error: "confirm-needed", tickCount: 0, episodeRatingCount: 0, seasonRatingCount: 0,
+    clearsFavourites: true, progressRevision: 1,
+  };
+  expect.soft(await actions.setShowStatusAction(id, "watchlist")).toEqual(prompt);
+  await dal.setFavouriteSeason?.({ id, ...firstSeason });
+  expect.soft(await actions.setShowStatusAction(id, "watchlist", 1)).toEqual({ ...prompt, progressRevision: 2 });
+  expect.soft(await actions.setShowStatusAction(id, "watchlist", 2)).toMatchObject({
+    ok: true, entry: { status: "watchlist", favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, progressRevision: 3 },
+  });
+});
+
+test("F6 AC8 a failed Watchlist move rolls back all progress and favourites", async () => {
+  const { id } = await add();
+  await dal.rateEpisode({ id, ...last, rating: "8" });
+  await dal.rateSeason({ id, ...firstSeason, rating: "9" });
+  await dal.setFavouriteEpisode?.({ id, ...first });
+  await dal.setFavouriteSeason?.({ id, ...firstSeason });
+  const untick = await dal.untickEpisode({ id, ...last });
+  await dal.setFavouriteSeason?.({ id, ...seasonTwo });
+  if (!untick.ok && untick.error === "confirm-needed") {
+    expect.soft(await dal.untickEpisode({ id, ...last, confirmation: untick.confirmation })).toMatchObject({
+      ok: false, error: "confirm-needed", confirmation: { progressRevision: 5 },
+    });
+  }
+  const prompt = {
+    ok: false, error: "confirm-needed", tickCount: 1, episodeRatingCount: 1, seasonRatingCount: 1,
+    clearsFavourites: true, progressRevision: 5,
+  };
+  expect.soft(await dal.setShowStatus(id, "watchlist")).toEqual(prompt);
+  await pg.exec(`
+    CREATE FUNCTION reject_watchlist_move() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'fixture Watchlist move failed'; END $$;
+    CREATE TRIGGER reject_watchlist_move BEFORE UPDATE ON entries FOR EACH ROW
+    WHEN (NEW.status = 'watchlist') EXECUTE FUNCTION reject_watchlist_move();
+  `);
+  try {
+    await expect.soft(dal.setShowStatus(id, "watchlist", 5)).rejects.toThrow();
+    expect.soft(await storedEntry(id)).toMatchObject({
+      status: "watching", favouriteEpisodeTmdbId: 1100, favouriteSeasonTmdbId: 502, progressRevision: 5,
+    });
+    expect.soft(await ticks(id)).toMatchObject([{ rating: 80 }]);
+    expect.soft(await ratings(id)).toMatchObject([{ rating: 90 }]);
+  } finally {
+    await pg.exec("DROP TRIGGER reject_watchlist_move ON entries; DROP FUNCTION reject_watchlist_move()");
+  }
+  expect.soft(await dal.setShowStatus(id, "watchlist", 5)).toMatchObject({
+    ok: true, entry: { status: "watchlist", favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, progressRevision: 6 },
+  });
+  expect.soft(await ticks(id)).toEqual([]);
+  expect.soft(await ratings(id)).toEqual([]);
+});
 
 function failSecondSeason() {
   fetchCatalog.mockImplementation(async (input) => {
