@@ -635,7 +635,7 @@ test("Watchlist reset requires fresh confirmation and L3 AC9 clears the submitte
   await dal.rateSeason({ id, ...seasonTwo, rating: "7.5" });
   const reset = { id, status: "watchlist", take: "Reset" };
   revalidatePath.mockClear();
-  const prompt = { ok: false, error: "confirm-needed", tickCount: 4, seasonRatingCount: 1, progressRevision: 2 };
+  const prompt = { ok: false, error: "confirm-needed", tickCount: 4, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 2 };
   expect(await actions.updateEntryAction(form(reset))).toEqual(prompt);
   expect(revalidatePath).not.toHaveBeenCalled();
   expect(await dal.getEntry(id)).toMatchObject({ status: "watched", take: null, progressRevision: 2 });
@@ -681,6 +681,184 @@ test("AC8 season ratings store independent integer tenths and null removes the r
   expect(await ratings(id)).toEqual([]);
   expect(await actions.rateSeasonAction(form({ ...input, rating: "" })))
     .toMatchObject({ ok: true, entry: { progressRevision: 4 } });
+});
+
+test.each(["watching", "watched"] as const)("F6 AC1 saves integer tenths on a %s show's tick once", async (status) => {
+  const entry = await add(status);
+  const { id } = entry;
+  const fields = { id, ...first, rating: "8.5" };
+  const before = await ticks(id);
+  const saved = await actions.rateEpisodeAction(form(fields));
+  expect(saved).toMatchObject({ ok: true, entry: { status, rating: 80, progressRevision: entry.progressRevision + 1 } });
+  const after = await ticks(id);
+  expect(after).toHaveLength(status === "watching" ? 1 : before.length);
+  expect(after[0]).toMatchObject({ entryId: id, userId: entry.userId, tmdbEpisodeId: 1100, rating: 85 });
+  if (before.length) expect(after[0]).toEqual({ ...before[0], rating: 85 });
+  expect(await dal.rateEpisode(fields)).toEqual(saved);
+  expect(await ticks(id)).toEqual(after);
+  expect(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
+});
+
+test("F6 AC2 rating the last unticked aired episode completes the show in one revision", async () => {
+  const { id } = await add();
+  await dal.tickUpToHere({ id, seasonNumber: 2, tmdbEpisodeId: 1200 });
+  expect(await dal.rateEpisode({ id, ...last, rating: "10" })).toMatchObject({
+    ok: true, entry: { status: "watched", progressRevision: 2 },
+  });
+  expect(await tickNumbers(id)).toEqual(aired);
+  expect((await ticks(id)).at(-1)).toMatchObject({ tmdbEpisodeId: 1201, rating: 100 });
+});
+
+test("F6 AC3 clearing preserves the tick and leaves unticked episodes untouched", async () => {
+  const { id } = await add();
+  expect(await dal.rateEpisode({ id, ...first, rating: "0" })).toMatchObject({ ok: true });
+  const [rated] = await ticks(id);
+  expect(rated).toMatchObject({ rating: 0 });
+  expect(await actions.rateEpisodeAction(form({ id, ...first, rating: "" }))).toMatchObject({
+    ok: true, entry: { status: "watching", progressRevision: 2 },
+  });
+  const [cleared] = await ticks(id);
+  expect(cleared).toMatchObject({ id: rated.id, tickedAt: rated.tickedAt, rating: null });
+  expect(await dal.rateEpisode({ id, ...first, rating: null })).toMatchObject({ ok: true, entry: { progressRevision: 2 } });
+  expect(await dal.rateEpisode({ id, ...last, rating: null })).toMatchObject({ ok: true, entry: { progressRevision: 2 } });
+  expect(await ticks(id)).toEqual([cleared]);
+});
+
+test("F6 AC4 single untick reports the score and asks again after another tab changes it", async () => {
+  const { id } = await add("watched");
+  const target = { id, ...last };
+  const input = form(target);
+  await dal.rateEpisode({ ...target, rating: "8.5" });
+  const saved = await ticks(id);
+  const confirmation = { ...target, operation: "untick" as const, progressRevision: 2, tickIds: [saved[3].id] };
+  const prompt = { ok: false, error: "confirm-needed", episodeLabel: "S2E2", rating: 85, confirmation };
+  expect(await actions.untickEpisodeAction(input)).toEqual(prompt);
+  expect(await ticks(id)).toEqual(saved);
+  expect(revalidatePath).not.toHaveBeenCalled();
+
+  expect(await dal.rateEpisode({ ...target, rating: "0" })).toMatchObject({ ok: true, entry: { progressRevision: 3 } });
+  expect(await dal.untickEpisode({ ...target, confirmation })).toEqual({
+    ...prompt, rating: 0, confirmation: { ...confirmation, progressRevision: 3 },
+  });
+  expect((await ticks(id)).at(-1)).toMatchObject({ id: saved[3].id, rating: 0 });
+  expect(await actions.untickEpisodeAction(input, { ...confirmation, progressRevision: 3 })).toMatchObject({
+    ok: true, entry: { status: "watching", progressRevision: 4 },
+  });
+  expect(await ticks(id)).toEqual(saved.slice(0, 3));
+  expect(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
+});
+
+test("F6 AC4 bulk untick binds the entry, operation, anchor and full tick set even at the same count and revision", async () => {
+  const { id } = await add("watched");
+  const target = { id, seasonNumber: 1, tmdbEpisodeId: 1101 };
+  const input = form(target);
+  await dal.rateEpisode({ id, ...last, rating: "8.5" });
+  const saved = await ticks(id);
+  const tickIds = saved.slice(1).map(({ id }) => id).sort();
+  const confirmation = { ...target, operation: "untick-from" as const, progressRevision: 2, tickIds };
+  const prompt = { ok: false, error: "confirm-needed", episodeRatingCount: 1, confirmation };
+  expect(await actions.untickFromHereAction(input)).toEqual(prompt);
+  for (const changes of [
+    { id: randomUUID() }, { operation: "untick" as const }, { tmdbEpisodeId: first.tmdbEpisodeId },
+    { seasonNumber: 2 }, { tickIds: [tickIds[0], tickIds[0], tickIds[2]] },
+  ]) {
+    expect(await dal.untickFromHere({ ...target, confirmation: { ...confirmation, ...changes } })).toEqual(prompt);
+  }
+  expect(await ticks(id)).toEqual(saved);
+  expect(revalidatePath).not.toHaveBeenCalled();
+
+  // TMDB swaps S1E1 and S1E3 around the unticked anchor, with the rated tick still in range.
+  const current = seasons.map((list) => list.season_number !== 1 ? list : {
+    ...list, episodes: list.episodes.map((episode) => ({ ...episode, episode_number: 4 - episode.episode_number })),
+  });
+  fetchCatalog.mockImplementation(async (request) => tmdbReply(request, current));
+  const changedIds = [saved[0].id, saved[2].id, saved[3].id].sort();
+  const next = { ...confirmation, tickIds: changedIds };
+  expect(await actions.untickFromHereAction(input, confirmation)).toEqual({
+    ...prompt, confirmation: next,
+  });
+  expect(await ticks(id)).toEqual(saved);
+  expect(await actions.untickFromHereAction(input, next)).toMatchObject({
+    ok: true, entry: { status: "watching", progressRevision: 3 },
+    deletedTmdbEpisodeIds: expect.arrayContaining([1100, 1200, 1201]),
+  });
+  expect((await ticks(id)).map(({ tmdbEpisodeId }) => tmdbEpisodeId)).toEqual([1102]);
+});
+
+test("F6 AC8 a Watchlist reset counts episode ratings and a rating-only change invalidates confirmation", async () => {
+  const { id } = await add("watched");
+  await dal.rateSeason({ id, ...seasonTwo, rating: "7.5" });
+  const prompt = { ok: false, error: "confirm-needed", tickCount: 4, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 2 };
+  expect.soft(await actions.setShowStatusAction(id, "watchlist")).toEqual(prompt);
+  expect(await dal.rateEpisode({ id, ...first, rating: "0" })).toMatchObject({ ok: true });
+  expect(await actions.setShowStatusAction(id, "watchlist", 2)).toEqual({
+    ...prompt, episodeRatingCount: 1, progressRevision: 3,
+  });
+  expect(await tickNumbers(id)).toEqual(aired);
+  expect(await ratings(id)).toHaveLength(1);
+  expect(await actions.setShowStatusAction(id, "watchlist", 3)).toMatchObject({
+    ok: true, entry: { status: "watchlist", rating: null, progressRevision: 4 },
+  });
+  expect(await ticks(id)).toEqual([]);
+  expect(await ratings(id)).toEqual([]);
+});
+
+test("F6 AC1 and AC13 reject other accounts, Watchlist, movies, bad ratings and invalid episode membership", async () => {
+  const { id } = await add();
+  const target = { id, ...first, rating: "8.5" };
+  const movie = await add("watching", film);
+  requestHeaders = other;
+  const notFound = { ok: false, error: "entry-not-found" };
+  fetchCatalog.mockClear();
+  expect(await dal.rateEpisode(target)).toEqual(notFound);
+  expect(await actions.rateEpisodeAction(form({ ...target, rating: "" }))).toEqual(notFound);
+  requestHeaders = owner;
+  expect(await dal.rateEpisode({ ...target, id: movie.id })).toEqual(notFound);
+  expect(fetchCatalog).not.toHaveBeenCalled();
+  for (const change of [
+    { id: "forged" }, { seasonNumber: 0, tmdbEpisodeId: 1000 }, { seasonNumber: 2, tmdbEpisodeId: 1100 },
+    { tmdbEpisodeId: 0 }, { tmdbEpisodeId: 2_147_483_648 }, { tmdbEpisodeId: "1e3" },
+    { tmdbEpisodeId: 1101 }, { seasonNumber: 2, tmdbEpisodeId: 1202 }, { tmdbEpisodeId: 9999 },
+  ]) {
+    expect(await dal.rateEpisode({ ...target, ...change })).toEqual(invalid);
+    expect(await dal.rateEpisode({ ...target, ...change, rating: null })).toEqual(invalid);
+  }
+  for (const rating of ["-0.1", "10.1", "8.55", "8e0"]) {
+    expect(await actions.rateEpisodeAction(form({ ...target, rating }))).toEqual(invalid);
+  }
+  expect(await dal.rateEpisode({ ...target, rating: undefined })).toEqual(invalid);
+  expect(await dal.getEntry(id)).toMatchObject({ status: "watching", progressRevision: 0 });
+  await dal.setShowStatus(id, "watchlist");
+  expect(await actions.rateEpisodeAction(form(target))).toEqual(invalid);
+  expect(await dal.rateEpisode({ ...target, rating: null })).toEqual(invalid);
+  expect(await ticks(id)).toEqual([]);
+  expect(revalidatePath).not.toHaveBeenCalled();
+});
+
+test("F6 AC13 a Watchlist reset during rating validation leaves no new tick or rating", async () => {
+  const { id } = await add();
+  await dal.tickEpisode({ id, ...first });
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  fetchCatalog.mockImplementationOnce(async (request) => {
+    started.resolve();
+    await release.promise;
+    return tmdbReply(request);
+  });
+  const pending = actions.rateEpisodeAction?.(form({ id, ...last, rating: "8.5" }));
+  try {
+    expect(pending).toBeDefined();
+    expect(await Promise.race([pending!.then(() => false), started.promise.then(() => true)])).toBe(true);
+    expect(await dal.setShowStatus(id, "watchlist", 1)).toMatchObject({
+      ok: true, entry: { status: "watchlist", progressRevision: 2 },
+    });
+  } finally {
+    release.resolve();
+  }
+  expect(await pending).toEqual(invalid);
+  expect(await dal.getEntry(id)).toMatchObject({ status: "watchlist", progressRevision: 2 });
+  expect(await ticks(id)).toEqual([]);
+  expect(revalidatePath).not.toHaveBeenCalled();
 });
 
 test("AC13 all writes refuse another account's entry before TMDB and reject films for episode writes", async () => {
@@ -756,7 +934,7 @@ test("C1 status-only action keeps concurrent Watched edits and L3 AC9 clears the
   await dal.untickEpisode({ id, ...first });
   expect(await dal.getEntry(id)).toMatchObject({ status: "watching", progressRevision: 2 });
   await dal.rateSeason({ id, ...seasonTwo, rating: "7.5" });
-  const prompt = { ok: false, error: "confirm-needed", tickCount: 3, seasonRatingCount: 1, progressRevision: 3 };
+  const prompt = { ok: false, error: "confirm-needed", tickCount: 3, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 3 };
   expect(await actions.setShowStatusAction(id, "watchlist")).toEqual(prompt);
   await dal.rateSeason({ id, ...seasonTwo, rating: "8.5" });
   expect(await actions.setShowStatusAction(id, "watchlist", 3)).toEqual({ ...prompt, progressRevision: 4 });

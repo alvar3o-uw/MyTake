@@ -1,0 +1,2 @@
+ALTER TABLE "episode_ticks" ADD COLUMN "rating" smallint;--> statement-breakpoint
+ALTER TABLE "episode_ticks" ADD CONSTRAINT "episode_ticks_rating_check" CHECK ("episode_ticks"."rating" BETWEEN 0 AND 100);

@@ -332,7 +332,7 @@ test("AC13: Tick Up to Here on S2E2 with Season 1 open keeps Season 1's list", a
 
 test("AC13: Watchlist then Watching with a season open keeps its list", async () => {
   // The show has ticks, so Watchlist asks first; the confirm sends the move again with the counts' revision.
-  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, progressRevision: 1 });
+  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 1 });
   setStatus.mockResolvedValueOnce({ ok: true, entry: entry("watchlist", 2) });
   setStatus.mockResolvedValueOnce({ ok: true, entry: entry("watching", 3) });
   const { user, rerender } = await renderShow(watching); // Season 2 open

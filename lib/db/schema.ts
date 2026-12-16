@@ -141,6 +141,7 @@ export const episodeTicks = pgTable(
     tmdbEpisodeId: integer("tmdb_episode_id").notNull(),
     seasonNumber: integer("season_number"),
     episodeNumber: integer("episode_number"),
+    rating: smallint("rating"),
     tickedAt: timestamp("ticked_at").defaultNow().notNull(),
     verifiedAt: timestamp("verified_at"),
     missingAt: timestamp("missing_at"),
@@ -151,6 +152,7 @@ export const episodeTicks = pgTable(
     check("episode_ticks_tmdb_episode_id_check", sql`${table.tmdbEpisodeId} > 0`),
     check("episode_ticks_season_number_check", sql`${table.seasonNumber} >= 1`),
     check("episode_ticks_episode_number_check", sql`${table.episodeNumber} >= 1`),
+    check("episode_ticks_rating_check", sql`${table.rating} BETWEEN 0 AND 100`),
     check("episode_ticks_copy_check", sql`(${table.seasonNumber} IS NULL) = (${table.episodeNumber} IS NULL)
       AND (${table.seasonNumber} IS NULL) = (${table.verifiedAt} IS NULL)`),
   ],

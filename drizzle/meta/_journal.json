@@ -85,6 +85,13 @@
       "when": 1797214384983,
       "tag": "0011_nightly_progress",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797435669998,
+      "tag": "0012_episode_ratings",
+      "breakpoints": true
     }
   ]
 }

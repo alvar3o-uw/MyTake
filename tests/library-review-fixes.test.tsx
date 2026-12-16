@@ -122,7 +122,7 @@ test("M1 a Save with nothing touched writes nothing and closes the panel", async
 });
 
 test("M1 Watchlist (no rating or take to send) still asks first, then moves the show with the confirm's revision", async () => {
-  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 4, seasonRatingCount: 0, progressRevision: 6 });
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 4, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 6 });
   update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watchlist", rating: null, take: null } });
   const { user, dialog } = await backFromShowPage(async (user, panel) => {
     await user.type(field(panel, "Rating"), "8.5");

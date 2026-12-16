@@ -29,7 +29,7 @@ import {
 import type { ShowView } from "./types";
 
 type Tick = { id: number; seasonNumber: number; episodeNumber: number };
-type WriteResult = Awaited<ReturnType<typeof tickEpisodeAction | typeof untickFromHereAction>>;
+type WriteResult = Awaited<ReturnType<typeof tickEpisodeAction | typeof untickEpisodeAction | typeof untickFromHereAction>>;
 type WriteSuccess = Extract<WriteResult, { ok: true }>;
 type WriteFailure = Extract<WriteResult, { ok: false }>;
 
