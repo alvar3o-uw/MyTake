@@ -62,7 +62,7 @@ function cellName(episode: EpisodeRef, rating: number | null, favourite: boolean
  *  "S2E6 · Attila", the typed box (Enter saves, Escape closes), Save, the Favourite Episode star and Clear (rated
  *  only). Focus goes into the box and back to the trigger. A save is pending (the box locked with its value, the
  *  spinner after 200ms, the old figure kept), then closes; a failure keeps it open with the fix. */
-export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, anchor, finalFocus }: {
+export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, anchor, finalFocus, onSaved }: {
   episode: EpisodeRef;
   trigger?: ReactElement;
   /** Opened from elsewhere (the row's "⋯" menu), anchored to `anchor`. */
@@ -71,6 +71,8 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
   anchor?: RefObject<HTMLElement | null>;
   /** Where focus goes on close when the trigger itself left with the change. */
   finalFocus?: () => HTMLElement | null;
+  /** A save or Clear is in: its trigger may leave with the change (a row's figure and Rate swap), taking the popover. */
+  onSaved?: () => void;
 }) {
   const controls = useRatings();
   const rating = controls.ratingOf(episode.id);
@@ -128,6 +130,7 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
       startSave(() => {
         if (!result?.ok) return setError(result?.error === "invalid-input" ? STALE_PAGE : CANT_SAVE);
         controls.onRated(episode, parsed.kind === "valid" ? parsed.tenths : null, result.entry);
+        onSaved?.();
         setOwnOpen(false);
         onOpenChange?.(false);
       });
@@ -230,11 +233,17 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
 }
 
 /** A rated episode's figure in its band colour, on its Seasons row beside the date (it opens the rating input). */
-export function RowFigure({ episode, rating, finalFocus }: { episode: EpisodeRef; rating: number; finalFocus: () => HTMLElement | null }) {
+export function RowFigure({ episode, rating, finalFocus, onSaved }: {
+  episode: EpisodeRef;
+  rating: number;
+  finalFocus: () => HTMLElement | null;
+  onSaved: () => void;
+}) {
   return (
     <RatingInput
       episode={episode}
       finalFocus={finalFocus}
+      onSaved={onSaved}
       trigger={(
         <button
           type="button"

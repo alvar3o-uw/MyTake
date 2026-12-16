@@ -305,15 +305,16 @@ test("a failed save keeps the input open with its value and the fix; bad input s
   await waitFor(() => expect(document.activeElement).toBe(button("S1E1, 8.2")));
 });
 
-test("Clear removes the rating and keeps the tick; the favourite star toggles the episode", async () => {
-  rateEpisode.mockResolvedValueOnce({ ok: true, entry: entry({ progressRevision: 2 }) });
+test("Clear removes the rating and keeps the tick; the favourite star toggles the episode on and off", async () => {
+  rateEpisode.mockResolvedValueOnce({ ok: true, entry: entry({ progressRevision: 4 }) });
   favouriteEpisode.mockResolvedValueOnce({ ok: true, entry: { ...entry({ progressRevision: 3 }), ...favourites(seasonOne[0].id, 701) } as never });
+  favouriteEpisode.mockResolvedValueOnce({ ok: true, entry: { ...entry({ progressRevision: 5 }), ...favourites(null, 701) } as never });
   loadSeason.mockResolvedValue(seasonOneRead);
   const { user } = await openRatings();
 
   await user.click(button("S1E1, 8.2"));
   let popup = await screen.findByRole("dialog", { name: "S1E1 · Pilot Light" });
-  const star = within(popup).getByRole("button", { name: "Favourite Episode" });
+  let star = within(popup).getByRole("button", { name: "Favourite Episode" });
   expect(star.getAttribute("aria-pressed")).toBe("false");
   await user.click(star);
   expect(Object.fromEntries(favouriteEpisode.mock.calls[0][0])).toEqual({
@@ -328,6 +329,23 @@ test("Clear removes the rating and keeps the tick; the favourite star toggles th
   expect(Object.fromEntries(rateEpisode.mock.calls[0][0])).toMatchObject({ tmdbEpisodeId: String(seasonOne[0].id), rating: "" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(button("S1E1, not rated, favourite episode")).toBeTruthy();
+
+  // Starring again removes it.
+  await user.click(button("S1E1, not rated, favourite episode"));
+  popup = await screen.findByRole("dialog", { name: "S1E1 · Pilot Light" });
+  star = within(popup).getByRole("button", { name: "Favourite Episode" });
+  expect(star.getAttribute("aria-pressed")).toBe("true");
+  await user.click(star);
+  await waitFor(() => expect(star.getAttribute("aria-pressed")).toBe("false"));
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(button("S1E1, not rated")).toBeTruthy();
+
+  // The tick stays.
+  await user.click(tab("Seasons"));
+  await user.click(button("Season 1"));
+  expect((await screen.findByRole("checkbox", { name: "S1E1 · Pilot Light" }) as HTMLInputElement).checked).toBe(true);
+  expect(noButton(/^S1E1 Rating/)).toBeNull();
 });
 
 test("a held Clear is busy on Clear (label kept, spinner after 200ms), Save is only locked, the cell keeps its figure", async () => {
@@ -354,19 +372,34 @@ test("a held Clear is busy on Clear (label kept, spinner after 200ms), Save is o
   expect(button("S1E1, not rated")).toBeTruthy();
 });
 
-test("AC15 a rating cleared in the table stays cleared when a season read from before the save arrives", async () => {
+test("AC15 a rating cleared in the table stays cleared when a season read from before the save arrives late", async () => {
+  // Opening the input starts Season 1's read; it was taken at revision 2, before the clear (3), and still carries 8.2.
+  const season = held<Awaited<ReturnType<typeof loadShowSeasonAction>>>();
+  loadSeason.mockReturnValueOnce(season.promise);
   rateEpisode.mockResolvedValueOnce({ ok: true, entry: entry({ progressRevision: 3 }) });
-  // Season 1's read was taken at revision 2, before the clear (3) landed: it still carries 8.2.
-  loadSeason.mockResolvedValue({ seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 2, episodes: ratedOne });
-  const { user } = await openRatings();
+  const { user, rerender } = await openRatings();
 
   await user.click(button("S1E1, 8.2"));
+  expect(loadSeason).toHaveBeenCalledWith(SHOW_ID, 1);
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear" }));
   await waitFor(() => expect(button("S1E1, not rated")).toBeTruthy());
 
+  // The refreshed page (revision 3) is in, then the old read lands.
+  const refreshed: ShowView = {
+    ...rated,
+    header: { ...rated.header, progressRevision: 3 },
+    ratingsGrid: { ...rated.ratingsGrid, columns: [
+      { seasonNumber: 1, firstEpisodeNumber: 1, unavailable: false, cells: [rate(ratedOne[0], null), ratedOne[1], ratedOne[2]].map(cell) },
+      rated.ratingsGrid.columns[1],
+    ] },
+  };
+  await act(async () => rerender(<ShowScreen show={refreshed} />));
+  await act(async () => season.settle({ seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 2, episodes: ratedOne }));
+
+  expect(button("S1E1, not rated")).toBeTruthy();
   await user.click(tab("Seasons"));
   await user.click(button("Season 1"));
-  expect(await screen.findByRole("checkbox", { name: "S1E1 · Pilot Light" })).toBeTruthy();
+  expect((screen.getByRole("checkbox", { name: "S1E1 · Pilot Light" }) as HTMLInputElement).checked).toBe(true);
   expect(noButton(/^S1E1 Rating/)).toBeNull();
   expect(button("S1E2 Rating, 7.4. Edit Rating")).toBeTruthy();
   await user.click(tab("Ratings"));
@@ -421,6 +454,28 @@ test("on touch the row's \"⋯\" menu offers Rate, which opens the same input ov
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(more));
+});
+
+test("AC16 a row's figure: Escape and a keyboard Clear both leave focus on the row's rating control", async () => {
+  rateEpisode.mockResolvedValueOnce({ ok: true, entry: entry() });
+  const { user } = await renderShow(rated);
+
+  const figure = button("S2E1 Rating, 9.6. Edit Rating");
+  figure.focus();
+  await user.keyboard("{Enter}");
+  let popup = await screen.findByRole("dialog", { name: "S2E1 · Second Draft" });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(figure));
+
+  await user.keyboard("{Enter}");
+  popup = await screen.findByRole("dialog", { name: "S2E1 · Second Draft" });
+  within(popup).getByRole("button", { name: "Clear" }).focus();
+  await user.keyboard("{Enter}");
+  expect(Object.fromEntries(rateEpisode.mock.calls[0][0])).toMatchObject({ tmdbEpisodeId: String(ratedTwo[0].id), rating: "" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  // The figure left with its rating: focus goes to the row's Rate that replaced it.
+  await waitFor(() => expect(document.activeElement).toBe(button("Rate S2E1")));
 });
 
 test("the season header's star sets the favourite season; on Watchlist neither it nor Rate shows", async () => {
@@ -584,6 +639,57 @@ test("AC8 a move with only favourites still names them", async () => {
   await user.click(within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Watchlist" }));
   const dialog = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
   expect(within(dialog).getByText("This deletes no ticked episodes and no season ratings. Favourites are cleared.")).toBeTruthy();
+});
+
+test("AC8 AC15 a confirmed Watchlist reset stays reset through a partial refresh and a restart", async () => {
+  loadSeason.mockResolvedValue(seasonOneRead);
+  setStatus.mockResolvedValueOnce({
+    ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 3,
+    clearsFavourites: true, progressRevision: 1,
+  });
+  // The refreshed page carries the move's own version, as the server's would.
+  const movedAt = new Date("2026-12-16T10:00:00Z");
+  setStatus.mockResolvedValueOnce({ ok: true, entry: entry({ status: "watchlist", rating: null, take: null, progressRevision: 3, updatedAt: movedAt }) });
+  setStatus.mockResolvedValueOnce({
+    ok: true, entry: entry({ status: "watching", rating: null, take: null, progressRevision: 4, updatedAt: new Date("2026-12-16T10:01:00Z") }),
+  });
+  const { user, rerender } = await renderShow(rated);
+  const status = (name: string) => within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name });
+
+  await user.click(button("Season 1"));
+  expect(await screen.findByRole("button", { name: "S1E1 Rating, 8.2. Edit Rating" })).toBeTruthy();
+  await user.click(status("Watchlist"));
+  const dialog = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 450))); // the confirm arms after 400 ms
+  await user.click(within(dialog).getByRole("button", { name: "Move to Watchlist" }));
+  await waitFor(() => expect(status("Watchlist").getAttribute("aria-pressed")).toBe("true"));
+
+  // The refreshed page: Season 1's list unavailable, Season 2 readable, nothing ticked or rated.
+  const unticked = ratedTwo.map((one) => ({ ...one, ticked: false, rating: null }));
+  const reset: ShowView = {
+    ...rated,
+    header: { ...rated.header, status: "watchlist", rating: null, take: null, progressRevision: 3, updatedAt: movedAt },
+    ticks: [], progress: null, tickedCount: 0,
+    openSeason: { ...rated.openSeason!, episodes: unticked },
+    ratingsGrid: {
+      source: "catalogue", favouriteEpisode: null, favouriteSeason: null,
+      columns: [
+        { seasonNumber: 1, firstEpisodeNumber: 1, unavailable: true, cells: [] },
+        { seasonNumber: 2, firstEpisodeNumber: 1, unavailable: false, cells: unticked.map(cell) },
+      ],
+    },
+  };
+  await act(async () => rerender(<ShowScreen show={reset} />));
+
+  await user.click(status("Watching"));
+  await waitFor(() => expect(status("Watching").getAttribute("aria-pressed")).toBe("true"));
+  // Season 1's old read (revision 1) is still on the page: its rating doesn't come back beside the empty tick.
+  expect((screen.getByRole("checkbox", { name: "S1E1 · Pilot Light" }) as HTMLInputElement).checked).toBe(false);
+  expect(noButton(/^S1E1 Rating/)).toBeNull();
+  expect(button("Rate S1E1")).toBeTruthy();
+  expect(button("Favourite Season 1").getAttribute("aria-pressed")).toBe("false");
+  await user.click(tab("Ratings"));
+  expect(button("S2E1, not rated")).toBeTruthy();
 });
 
 // ---------- AC11: the library card lines ----------

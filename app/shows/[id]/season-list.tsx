@@ -299,6 +299,15 @@ function EpisodeRow({
   const rateable = ratings.writable && episode.aired;
   const rate = rateable && rating === null;
   const ratingTrigger = () => row.current?.querySelector<HTMLElement>(".show-ep-rating, .show-ep-rate, .show-ep-more") ?? null;
+  // A save or Clear swaps the figure and "Rate", and the trigger that left takes its popover (and focus) with it: once
+  // the change is on the page, focus goes to the row's rating control that's there now, if focus fell to the page.
+  const ratingSaved = useRef(false);
+  useEffect(() => {
+    if (!ratingSaved.current) return;
+    ratingSaved.current = false;
+    if (!document.activeElement || document.activeElement === document.body) ratingTrigger()?.focus();
+  });
+  const onRatingSaved = () => { ratingSaved.current = true; };
   const more = useRef<HTMLButtonElement>(null);
   const [rateOpen, setRateOpen] = useState(false);
   const rateFromMenu = useRef(false);
@@ -362,7 +371,7 @@ function EpisodeRow({
               : episode.aired ? formatDate(episode.airDate) : `Airs ${formatDate(episode.airDate)}`}
           </span>
           {next && <span className="show-tag">Next</span>}
-          {rateable && rating !== null && <RowFigure episode={episode} rating={rating} finalFocus={ratingTrigger} />}
+          {rateable && rating !== null && <RowFigure episode={episode} rating={rating} finalFocus={ratingTrigger} onSaved={onRatingSaved} />}
         </span>
       </span>
       {episode.overview && <Description key={episode.overview} text={episode.overview} label={label} />}
@@ -414,6 +423,7 @@ function EpisodeRow({
               <RatingInput
                 episode={episode}
                 finalFocus={ratingTrigger}
+                onSaved={onRatingSaved}
                 trigger={<button type="button" className="show-upto show-ep-rate" aria-label={`Rate ${label}`}>Rate</button>}
               />
             )}
@@ -421,7 +431,8 @@ function EpisodeRow({
         )}
       </span>
       {touch && rateable && (
-        <RatingInput episode={episode} open={rateOpen} onOpenChange={setRateOpen} anchor={more} finalFocus={ratingTrigger} />
+        <RatingInput episode={episode} open={rateOpen} onOpenChange={setRateOpen} anchor={more} finalFocus={ratingTrigger}
+          onSaved={onRatingSaved} />
       )}
       {error && <p role="alert" className="show-error show-ep-error">{error}</p>}
     </li>

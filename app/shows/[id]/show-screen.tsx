@@ -209,6 +209,9 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const [view, setView] = useState<View>("seasons");
   const [savedRatings, setSavedRatings] = useState<ReadonlyMap<number, Observed<number | null>>>(new Map());
   const [savedFavourites, setSavedFavourites] = useState<Observed<Favourites> | null>(null);
+  // The last Watchlist move confirmed here: every rating and favourite observed before it is gone (AC8). Kept on its own,
+  // since the status patch leaves once the refreshed page arrives, and that page may not cover every season read.
+  const [resetAt, setResetAt] = useState(-1);
   const [tie, setTie] = useState<SeasonTie | null>(null);
   const [untickAsk, setUntickAsk] = useState<UntickAsk | null>(null);
   const [seen, setSeen] = useState(show);
@@ -249,8 +252,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
   // wins, so a late read never brings back a rating cleared here; a Watchlist move saved here clears all before it.
   const pageRevision = header.progressRevision;
   const grid = show.ratingsGrid;
-  const clearedAt = saved.reduce((at, { change, entry }) =>
-    (change.kind === "status" && change.cleared ? Math.max(at, entry.progressRevision) : at), -1);
+  const clearedAt = resetAt;
   const observedRatings = useMemo(() => {
     const best = new Map<number, Observed<number | null>>();
     const see = (id: number, value: number | null, revision: number) => {
@@ -656,7 +658,10 @@ export function ShowScreen({ show }: { show: ShowView }) {
   function acknowledgeStatus(entry: Saved["entry"], episodes: Tick[] = []) {
     const { status } = entry;
     const cleared = status === "watchlist";
-    if (cleared) setEntrySaved({});
+    if (cleared) {
+      setEntrySaved({});
+      setResetAt((at) => Math.max(at, entry.progressRevision));
+    }
     setSaved((all) => [...all, {
       change: { kind: "status", status, cleared, episodes: status === "watched" ? episodes : [] },
       entry,
