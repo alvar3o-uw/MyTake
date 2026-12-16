@@ -81,6 +81,8 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
   const [touched, setTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startSave] = useTransition();
+  // Which button sent the request in flight: it alone shows busy with its spinner (Save or Clear).
+  const [sent, setSent] = useState<"save" | "clear">("save");
   const [starring, startStar] = useTransition();
   const showSpinner = useDelayedFlag(pending);
   const box = useRef<HTMLInputElement>(null);
@@ -111,10 +113,11 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
     onOpenChange?.(next);
   }
 
-  function send(value: string) {
+  function send(value: string, from: "save" | "clear") {
     const parsed = parseRatingInput(value);
     if (parsed.kind === "invalid") return setError(RATING_ERROR);
     setError(null);
+    setSent(from);
     const form = new FormData();
     form.set("id", controls.showId);
     form.set("seasonNumber", String(episode.seasonNumber));
@@ -135,7 +138,7 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
     if (pending) return;
     const value = normalizeRatingDecimal(text);
     if (!touched || (value === "" && rating === null)) return setOpen(false);
-    send(value);
+    send(value, "save");
   }
 
   function star() {
@@ -188,8 +191,8 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
             aria-describedby={error ? `${hintId} ${errorId}` : hintId}
             className="show-rate-input"
           />
-          <Button type="button" disabled={pending} aria-busy={pending || undefined} onClick={save}>
-            {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
+          <Button type="button" disabled={pending} aria-busy={(pending && sent === "save") || undefined} onClick={save}>
+            {showSpinner && sent === "save" && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
             Save
           </Button>
         </div>
@@ -207,7 +210,15 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
             Favourite Episode
           </Button>
           {rating !== null && (
-            <Button type="button" variant="outline" className="show-rate-clear" disabled={pending} onClick={() => send("")}>
+            <Button
+              type="button"
+              variant="outline"
+              className="show-rate-clear"
+              disabled={pending}
+              aria-busy={(pending && sent === "clear") || undefined}
+              onClick={() => send("", "clear")}
+            >
+              {showSpinner && sent === "clear" && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
               Clear
             </Button>
           )}
@@ -254,7 +265,11 @@ export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, wat
   const copies = grid.source === "copies";
   const position = (column: Column, cell: Cell) => cell.episodeNumber - column.firstEpisodeNumber + 1;
   const rows = Math.max(0, ...columns.flatMap((column) => column.cells.map((cell) => position(column, cell))));
+  // Rows are by position once any column starts past E1 (a season over 25 episodes, or numbering that continues from
+  // the season before); then every column says which episodes it holds.
   const wrapped = columns.some((column) => column.firstEpisodeNumber > 1);
+  const seasonStart = (seasonNumber: number) => Math.min(...columns
+    .filter((one) => one.seasonNumber === seasonNumber).map((one) => one.firstEpisodeNumber));
   const aired = columns.flatMap((column) => column.cells.filter((cell) => cell.state !== "unaired"));
   const ratedCount = aired.filter((cell) => controls.ratingOf(cell.tmdbEpisodeId) !== null).length;
   const countLine = copies
@@ -266,15 +281,16 @@ export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, wat
 
   function header(column: Column) {
     const last = Math.max(column.firstEpisodeNumber, ...column.cells.map((cell) => cell.episodeNumber));
-    const chunked = wrapped && columns.filter((one) => one.seasonNumber === column.seasonNumber).length > 1;
-    const first = column.firstEpisodeNumber === 1;
+    const ranged = wrapped && !column.unavailable;
+    // The season's line and star go on its first column, wherever its numbering starts.
+    const first = column.firstEpisodeNumber === seasonStart(column.seasonNumber);
     const season = seasons.find((one) => one.seasonNumber === column.seasonNumber);
     const rating = season ? seasonRating(season) : null;
     const starred = first && favouriteSeason(column.seasonNumber);
     return (
       <th key={`${column.seasonNumber}-${column.firstEpisodeNumber}`} scope="col" className="show-rt-season">
         <span className="show-rt-season-label">
-          S{column.seasonNumber}{chunked && ` · ${column.firstEpisodeNumber}–${last}`}
+          S{column.seasonNumber}{ranged && ` · ${column.firstEpisodeNumber}–${last}`}
           {starred && <><Star aria-hidden="true" className="show-rt-star" /><span className="sr-only">, favourite season</span></>}
         </span>
         {column.unavailable ? (

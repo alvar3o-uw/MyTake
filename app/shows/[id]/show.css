@@ -548,14 +548,17 @@ button.show-take-empty {
   padding: 0;
 }
 
+/* Pinned where it starts: the table's 4px border spacing puts it 4px in from the scroller's edge (the scroller's -4px
+   margin lines the cells up with the title), so it sticks at 4px, and its shadow covers that strip as cells pass under. */
 .show-rt-corner,
 .show-rt-ep {
   position: sticky;
-  left: 0;
+  left: var(--mt-space-1);
   z-index: 1;
   width: 52px;
   min-width: 52px;
   background: var(--mt-surface);
+  box-shadow: calc(-1 * var(--mt-space-1)) 0 0 var(--mt-surface);
   color: var(--mt-text-2);
   font: 700 var(--mt-size-meta) / 1 var(--mt-body);
   text-align: left;

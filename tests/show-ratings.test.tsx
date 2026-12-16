@@ -205,6 +205,41 @@ test("AC9 a season over 25 episodes wraps into columns of 25 with rows by positi
   expect(button("S1E60, not rated")).toBeTruthy();
 });
 
+test("AC9 continuing numbering: a season from E63 over 3 columns and one from E137 keep their season line and star", async () => {
+  const cells = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => ({
+    tmdbEpisodeId: 9000 + first + index, episodeNumber: first + index, state: "unrated" as const, rating: null,
+  }));
+  await openRatings({
+    ...rated,
+    seasons: [
+      { ...watching.seasons[0], seasonNumber: 1, episodeCount: 62, airedCount: 62 },
+      { ...watching.seasons[1], seasonNumber: 2, episodeCount: 74, airedCount: 74, rating: 84 },
+      { ...watching.seasons[2], seasonNumber: 3, episodeCount: 12, airedCount: 12, aired: true, rating: null },
+    ],
+    ratingsGrid: {
+      ...rated.ratingsGrid,
+      favouriteSeason: { tmdbSeasonId: 702, seasonNumber: 2 },
+      columns: [
+        { seasonNumber: 2, firstEpisodeNumber: 63, unavailable: false, cells: cells(63, 87) },
+        { seasonNumber: 2, firstEpisodeNumber: 88, unavailable: false, cells: cells(88, 112) },
+        { seasonNumber: 2, firstEpisodeNumber: 113, unavailable: false, cells: cells(113, 136) },
+        { seasonNumber: 3, firstEpisodeNumber: 137, unavailable: false, cells: cells(137, 148) },
+      ],
+    },
+  });
+  const headers = within(table()).getAllByRole("columnheader").map((one) => one.textContent);
+  expect(headers.slice(1)).toEqual([
+    "S2 · 63–87, favourite seasonSeason 8.4", "S2 · 88–112", "S2 · 113–136", "S3 · 137–148Not rated",
+  ]);
+  const rowHeaders = within(table()).getAllByRole("rowheader");
+  expect(rowHeaders).toHaveLength(25);
+  expect(rowHeaders[0].textContent).toBe("1");
+  // Row 1 holds each column's first episode.
+  const firstRow = within(table()).getAllByRole("row")[1];
+  expect(within(firstRow).getAllByRole("button").map((one) => one.getAttribute("aria-label")))
+    .toEqual(["S2E63, not rated", "S2E88, not rated", "S2E113, not rated", "S3E137, not rated"]);
+});
+
 // ---------- the rating input (AC15, AC16) ----------
 
 test("a cell opens the rating input: its episode, the box focused, Save pending, then the cell and its Seasons row", async () => {
@@ -293,6 +328,30 @@ test("Clear removes the rating and keeps the tick; the favourite star toggles th
   expect(Object.fromEntries(rateEpisode.mock.calls[0][0])).toMatchObject({ tmdbEpisodeId: String(seasonOne[0].id), rating: "" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(button("S1E1, not rated, favourite episode")).toBeTruthy();
+});
+
+test("a held Clear is busy on Clear (label kept, spinner after 200ms), Save is only locked, the cell keeps its figure", async () => {
+  const clear = held<Awaited<ReturnType<typeof rateEpisodeAction>>>();
+  rateEpisode.mockReturnValueOnce(clear.promise);
+  loadSeason.mockResolvedValue(seasonOneRead);
+  const { user } = await openRatings();
+
+  await user.click(button("S1E1, 8.2"));
+  const popup = await screen.findByRole("dialog", { name: "S1E1 · Pilot Light" });
+  const clearButton = within(popup).getByRole("button", { name: "Clear" }) as HTMLButtonElement;
+  const saveButton = within(popup).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+  await user.click(clearButton);
+  expect(clearButton.getAttribute("aria-busy")).toBe("true");
+  expect(clearButton.textContent).toBe("Clear");
+  expect(saveButton.hasAttribute("aria-busy")).toBe(false);
+  expect(saveButton.disabled).toBe(true);
+  await waitFor(() => expect(clearButton.querySelector('[data-slot="spinner"]')).toBeTruthy(), { timeout: 1000 });
+  expect(saveButton.querySelector('[data-slot="spinner"]')).toBeNull();
+  expect(button("S1E1, 8.2")).toBeTruthy();
+
+  await act(async () => clear.settle({ ok: true, entry: entry({ progressRevision: 2 }) }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(button("S1E1, not rated")).toBeTruthy();
 });
 
 test("AC15 a rating cleared in the table stays cleared when a season read from before the save arrives", async () => {
