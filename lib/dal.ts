@@ -90,6 +90,7 @@ export type LibraryEntry = Entry & { title: CatalogTitle | null };
 type ProgressLabel = "Caught up" | "New episode" | "New season" | null;
 type ShowCardExtra = { kind: "favourite-episode"; label: string }
   | { kind: "favourite-season"; seasonNumber: number }
+  | { kind: "top-rated-episode"; seasonNumber: number; episodeNumber: number; rating: number }
   | { kind: "top-rated-season"; seasonNumber: number; rating: number };
 export type LibraryListItem = LibraryEntry & { progress: string | null; progressLabel: ProgressLabel; showExtras?: ShowCardExtra[] };
 export type LibraryListing<Item = LibraryListItem> = { items: Item[]; total: number; page: number; pageCount: number };
@@ -468,22 +469,31 @@ function libraryOrder(sort: LibraryQuery["sort"], cutoff: Date) {
 }
 
 function showCardExtras(
-  item: LibraryEntry & FavouriteFields, progress: string | null, top: { seasonNumber: number | null; rating: number } | null,
+  item: LibraryEntry & FavouriteFields, progress: string | null,
+  topEpisode: { seasonNumber: number | null; episodeNumber: number | null; rating: number | null } | null,
+  topSeason: { seasonNumber: number | null; rating: number } | null,
 ): ShowCardExtra[] {
   if (item.status === "watchlist" || (item.status === "watching" && progress === null)) return [];
   const { favouriteEpisode: episode, favouriteSeason: season } = readFavourites(item);
-  const extras: ShowCardExtra[] = [];
+  let favouriteEpisode: ShowCardExtra | null = null;
   if (episode?.seasonNumber != null && episode.episodeNumber != null) {
     const position = `S${episode.seasonNumber}E${episode.episodeNumber}`;
-    extras.push({ kind: "favourite-episode", label: episode.name ? `${position} · ${episode.name}` : position });
+    favouriteEpisode = { kind: "favourite-episode", label: episode.name ? `${position} · ${episode.name}` : position };
   }
-  if (season?.seasonNumber != null && (!item.take || !extras.length)) {
-    extras.push({ kind: "favourite-season", seasonNumber: season.seasonNumber });
+  const favouriteSeason: ShowCardExtra | null = season?.seasonNumber != null
+    ? { kind: "favourite-season", seasonNumber: season.seasonNumber } : null;
+  const ratedEpisode: ShowCardExtra | null = topEpisode?.seasonNumber != null
+    && topEpisode.episodeNumber != null && topEpisode.rating != null
+    ? { kind: "top-rated-episode", seasonNumber: topEpisode.seasonNumber,
+      episodeNumber: topEpisode.episodeNumber, rating: topEpisode.rating } : null;
+  const ratedSeason: ShowCardExtra | null = topSeason?.seasonNumber != null
+    ? { kind: "top-rated-season", seasonNumber: topSeason.seasonNumber, rating: topSeason.rating } : null;
+  if (item.take) {
+    const extra = favouriteEpisode ?? favouriteSeason ?? ratedEpisode ?? ratedSeason;
+    return extra ? [extra] : [];
   }
-  if (!item.take && !extras.length && top?.seasonNumber != null) {
-    extras.push({ kind: "top-rated-season", seasonNumber: top.seasonNumber, rating: top.rating });
-  }
-  return extras;
+  return [favouriteEpisode ?? ratedEpisode, favouriteSeason ?? (favouriteEpisode ? null : ratedSeason)]
+    .filter((extra) => extra !== null);
 }
 
 export async function listLibrary(query: LibraryQuery, schedule: Scheduler = after): Promise<LibraryListing> {
@@ -508,19 +518,27 @@ export async function listLibrary(query: LibraryQuery, schedule: Scheduler = aft
     const beforePage = sql`(least(${query.page}::numeric, ${lastPage}) - 1) * ${pageSize}`;
     const paged = tx.select({ id: ranked.id, rank: ranked.rank }).from(ranked)
       .where(sql`${ranked.rank} > ${beforePage} and ${ranked.rank} <= ${beforePage} + ${pageSize}`).as("paged");
+    const usableEntryTick = and(eq(entries.mediaType, "tv"), tickOwner(entries), usableTickCopy(cutoff));
     const latest = tx.select({ seasonNumber: episodeTicks.seasonNumber, episodeNumber: episodeTicks.episodeNumber })
-      .from(episodeTicks).where(and(eq(entries.mediaType, "tv"), tickOwner(entries), usableTickCopy(cutoff)))
+      .from(episodeTicks).where(usableEntryTick)
       .orderBy(desc(episodeTicks.seasonNumber), desc(episodeTicks.episodeNumber)).limit(1).as("latest_tick");
-    const top = tx.select({ seasonNumber: seasonRatings.seasonNumber, rating: seasonRatings.rating })
-      .from(seasonRatings).where(and(eq(entries.mediaType, "tv"), isNull(entries.take),
+    const topEpisode = tx.select({
+      seasonNumber: episodeTicks.seasonNumber, episodeNumber: episodeTicks.episodeNumber, rating: episodeTicks.rating,
+    }).from(episodeTicks).where(and(usableEntryTick, isNotNull(episodeTicks.rating)))
+      .orderBy(desc(episodeTicks.rating), asc(episodeTicks.seasonNumber), asc(episodeTicks.episodeNumber))
+      .limit(1).as("top_rated_episode");
+    const topSeason = tx.select({ seasonNumber: seasonRatings.seasonNumber, rating: seasonRatings.rating })
+      .from(seasonRatings).where(and(eq(entries.mediaType, "tv"),
         eligibleSeasonRatings(entries.id, entries.userId, cutoff)))
       .orderBy(desc(seasonRatings.rating), asc(seasonRatings.seasonNumber)).limit(1).as("top_rated_season");
     const rows = await tx.with(ranked, summary).select({
       ...libraryColumns, latest: { seasonNumber: latest.seasonNumber, episodeNumber: latest.episodeNumber },
-      top: { seasonNumber: top.seasonNumber, rating: top.rating },
+      topEpisode: { seasonNumber: topEpisode.seasonNumber, episodeNumber: topEpisode.episodeNumber, rating: topEpisode.rating },
+      topSeason: { seasonNumber: topSeason.seasonNumber, rating: topSeason.rating },
       total: summary.total, hasMissing: summary.hasMissing,
     }).from(summary).leftJoinLateral(paged, sql`true`).leftJoin(entries, eq(entries.id, paged.id))
-      .leftJoin(titles, titleJoin).leftJoinLateral(latest, sql`true`).leftJoinLateral(top, sql`true`).orderBy(paged.rank);
+      .leftJoin(titles, titleJoin).leftJoinLateral(latest, sql`true`)
+      .leftJoinLateral(topEpisode, sql`true`).leftJoinLateral(topSeason, sql`true`).orderBy(paged.rank);
     const { total, hasMissing } = rows[0];
     const pageCount = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(query.page, pageCount);
@@ -532,7 +550,7 @@ export async function listLibrary(query: LibraryQuery, schedule: Scheduler = aft
       return [{
         ...item, progress,
         progressLabel: readProgressLabel(row.entry, item.title ? row.title?.airingStatus ?? null : null),
-        ...(item.mediaType === "tv" ? { showExtras: showCardExtras(item, progress, row.top) } : {}),
+        ...(item.mediaType === "tv" ? { showExtras: showCardExtras(item, progress, row.topEpisode, row.topSeason) } : {}),
       }];
     });
     return { hasMissing, listing: { items, total, page, pageCount } };

@@ -758,11 +758,17 @@ test("F6 AC11 card extras follow take, progress and favourite priority in the ca
   };
   const episodeExtra = { kind: "favourite-episode", label: "S5E14 · Arrival" };
   const seasonExtra = { kind: "favourite-season", seasonNumber: 5 };
+  const ratedCopy = {
+    userId: owner, tmdbEpisodeId: 204, seasonNumber: 2, episodeNumber: 4, verifiedAt: stamp, rating: 95,
+  };
+  const topEpisode = { kind: "top-rated-episode", seasonNumber: 2, episodeNumber: 4, rating: 95 };
+  const topSeason = { kind: "top-rated-season", seasonNumber: 1, rating: 75 };
   const cases = [
-    { fields: { status: "watching", ...namedEpisode, ...favouriteSeason }, progress: "S5E14", extras: [episodeExtra] },
-    { fields: favouriteSeason, extras: [seasonExtra] },
+    { fields: { status: "watching", ...namedEpisode, ...favouriteSeason }, ticks: [ratedCopy], progress: "S5E14", extras: [episodeExtra] },
+    { fields: favouriteSeason, ticks: [ratedCopy], extras: [seasonExtra] },
     { fields: { take: null, ...namedEpisode, ...favouriteSeason }, extras: [episodeExtra, seasonExtra] },
-    { fields: { take: null, ...namedEpisode, favouriteEpisodeName: null }, extras: [{ kind: "favourite-episode", label: "S5E14" }] },
+    { fields: { take: null, ...namedEpisode, favouriteEpisodeName: null }, ticks: [ratedCopy], ratedSeason: true,
+      extras: [{ kind: "favourite-episode", label: "S5E14" }] },
     { fields: { take: null, ...favouriteSeason }, extras: [seasonExtra] },
     { fields: { take: null }, extras: [{ kind: "top-rated-season", seasonNumber: 1, rating: 75 }] },
     { fields: { take: null }, extras: [] },
@@ -770,12 +776,32 @@ test("F6 AC11 card extras follow take, progress and favourite priority in the ca
     { fields: {}, extras: [] },
     { fields: { ...favouriteSeason, ...namedEpisode,
       favouriteEpisodeVerifiedAt: daysAgo(151), favouriteEpisodeObservedAt: daysAgo(151) }, extras: [seasonExtra] },
+    { fields: {}, ticks: [ratedCopy], ratedSeason: true, extras: [topEpisode] },
+    { fields: {}, ticks: [{ ...ratedCopy, rating: null }], ratedSeason: true, extras: [topSeason] },
+    { fields: { take: null, ...favouriteSeason }, ticks: [ratedCopy], extras: [topEpisode, seasonExtra] },
+    { fields: { take: null }, ratedSeason: true, extras: [topEpisode, topSeason], ticks: [
+      { ...ratedCopy, tmdbEpisodeId: 301, seasonNumber: 3, episodeNumber: 1 },
+      { ...ratedCopy, tmdbEpisodeId: 205, episodeNumber: 5 },
+      { ...ratedCopy, tmdbEpisodeId: 101, seasonNumber: 1, episodeNumber: 1, rating: 90 },
+      { ...ratedCopy, tmdbEpisodeId: 201, episodeNumber: 1, rating: 100, verifiedAt: daysAgo(151) },
+      { ...ratedCopy, tmdbEpisodeId: 202, episodeNumber: 2, rating: 100, missingAt: stamp },
+      { ...ratedCopy, tmdbEpisodeId: 203, episodeNumber: 3, rating: 100, userId: other },
+      ratedCopy,
+    ] },
+    { fields: { take: null, ...namedEpisode, favouriteEpisodeSeason: null, favouriteEpisodeNumber: null,
+      favouriteEpisodeName: null, favouriteEpisodeVerifiedAt: null, favouriteEpisodeMissing: true,
+      ...favouriteSeason, favouriteSeasonVerifiedAt: daysAgo(151), favouriteSeasonObservedAt: daysAgo(151) },
+      ticks: [{ ...ratedCopy, rating: 0 }], ratedSeason: true, extras: [{ ...topEpisode, rating: 0 }, topSeason] },
+    { fields: { status: "watchlist", take: null, rating: null }, ticks: [ratedCopy], ratedSeason: true, extras: [] },
   ] as const;
   const ids: string[] = [];
-  for (const [index, { fields }] of cases.entries()) {
+  for (const [index, example] of cases.entries()) {
     const key = tmdbId + index;
     if (index) await db.insert(titles).values(title({ tmdbId: key }));
-    ids.push(await entry({ status: "watched", ...fields, tmdbId: key }));
+    const entryId = await entry({ status: "watched", ...example.fields, tmdbId: key });
+    ids.push(entryId);
+    if ("ticks" in example) await db.insert(episodeTicks).values(example.ticks.map((copy) => ({ ...copy, entryId })));
+    if ("ratedSeason" in example) await rate(entryId, 701, 1);
   }
   await tick(ids[0], 514, 5, 14);
   await rate(ids[5], 702, 2);
@@ -784,9 +810,9 @@ test("F6 AC11 card extras follow take, progress and favourite priority in the ca
     { entryId: ids[5], userId: owner, tmdbSeasonId: 703, seasonNumber: 3, rating: 100, verifiedAt: daysAgo(151) },
     { entryId: ids[5], userId: owner, tmdbSeasonId: 704, rating: 100 },
     { entryId: ids[7], userId: owner, tmdbSeasonId: 705, seasonNumber: 5, rating: 100, verifiedAt: stamp },
-    { entryId: ids[8], userId: owner, tmdbSeasonId: 705, seasonNumber: 5, rating: 100, verifiedAt: stamp },
   ]);
   const foreign = await entry({ userId: other, tmdbId: tmdbId + 5 });
+  await db.insert(episodeTicks).values({ ...ratedCopy, entryId: foreign, userId: other, rating: 100 });
   await db.insert(seasonRatings).values({
     entryId: foreign, userId: other, tmdbSeasonId: 703, seasonNumber: 3, rating: 100, verifiedAt: stamp,
   });
