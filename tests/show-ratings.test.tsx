@@ -704,10 +704,21 @@ test("AC11 show cards list the favourite episode, favourite season or top season
   expect(lines.every((one) => one.querySelector("svg"))).toBe(true);
   unmount();
 
-  render(<EntryBody item={{ ...show, showExtras: [{ kind: "top-rated-season", seasonNumber: 2, rating: 91 }] }} />);
+  const topSeason = render(<EntryBody item={{ ...show, showExtras: [{ kind: "top-rated-season", seasonNumber: 2, rating: 91 }] }} />);
   const top = document.querySelector(".lib-extra")!;
   expect(top.textContent).toBe("Top Season 2 · 9.1");
   expect(top.querySelector(".lib-extra-figure")?.textContent).toBe("9.1");
+  topSeason.unmount();
+
+  render(<EntryBody item={{ ...show, showExtras: [
+    { kind: "top-rated-episode", seasonNumber: 1, episodeNumber: 4, rating: 100 },
+    { kind: "top-rated-season", seasonNumber: 1, rating: 91 },
+  ] }} />);
+  const [episode, season] = [...document.querySelectorAll(".lib-extra")];
+  expect(episode.textContent).toBe("Top S1E4 · 10.0");
+  expect(episode.querySelector(".lib-extra-figure")?.textContent).toBe("10.0");
+  expect(episode.querySelector("svg")).toBeNull();
+  expect(season.textContent).toBe("Top Season 1 · 9.1");
 });
 
 test("AC11 the library passes each card's lines through", async () => {

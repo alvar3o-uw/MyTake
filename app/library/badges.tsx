@@ -98,8 +98,15 @@ export function QuoteMark({ className }: { className?: string }) {
 
 type ShowExtra = NonNullable<LibraryItem["showExtras"]>[number];
 
-/** A show card's favourite or top-rated season line (F6 AC11, in the order listLibrary gives them). */
+/** A show card's favourite or top-rated episode or season line (F6 AC11, in the order listLibrary gives them). */
 function ShowExtraLine({ extra }: { extra: ShowExtra }) {
+  if (extra.kind === "top-rated-episode") {
+    return (
+      <span className="lib-extra">
+        Top S{extra.seasonNumber}E{extra.episodeNumber} · <b className="lib-extra-figure">{formatRating(extra.rating)}</b>
+      </span>
+    );
+  }
   if (extra.kind === "top-rated-season") {
     return (
       <span className="lib-extra">
