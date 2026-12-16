@@ -8,7 +8,7 @@ import type { SeasonEpisodes } from "./tmdb";
 
 type CopyWriter = Pick<ReturnType<typeof getDb>, "execute">;
 
-export function eligibleSeasonRatings(entryId: string, userId: string, cutoff: Date) {
+export function eligibleSeasonRatings(entryId: string | typeof entries.id, userId: string | typeof entries.userId, cutoff: Date) {
   return and(eq(seasonRatings.entryId, entryId), eq(seasonRatings.userId, userId), gte(seasonRatings.verifiedAt, cutoff));
 }
 

@@ -10,13 +10,14 @@ import { entries, episodeTicks, seasonRatings, titles, user } from "../lib/db/sc
 import { parseLibraryQuery } from "../lib/library-query";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn() }));
+vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn(), revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("../lib/session", () => ({ readSession: async () => ({ user: { id: viewer } }) }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 
 const pg = new PGlite();
-const db = drizzle(pg);
+const logQuery = vi.fn<(query: string) => void>();
+const db = drizzle(pg, { logger: { logQuery } });
 const owner = randomUUID();
 const other = randomUUID();
 let viewer = owner;
@@ -533,7 +534,7 @@ test("getShowSeason reports unavailable when TMDB cannot refill membership", asy
   const id = await entry({ progressRevision: 7 });
 
   expect.soft(await dal.getShowSeason(id, 2)).toEqual({
-    seasonNumber: 2, progressRevision: 7, unavailable: true, episodes: [], fetchedAt: null,
+    seasonNumber: 2, progressRevision: 7, unavailable: true, episodes: [], fetchedAt: null, copiedRatings: [],
   });
   expect.soft(fetchTmdb.mock.calls.map(([input]) => String(input)))
     .toEqual(["https://api.themoviedb.org/3/tv/603?"]);
@@ -562,4 +563,208 @@ test("N1 page and season action expose the timestamps of their TMDB lists", asyn
   vi.setSystemTime(second);
   const { loadShowSeasonAction } = await import("../app/actions/entries");
   expect(await loadShowSeasonAction(id, 1)).toMatchObject({ fetchedAt: second });
+});
+
+test("F6 AC9 grid joins by episode ID across renumbering and marks sparse, unaired and unavailable cells", async () => {
+  const id = await entry();
+  await db.update(titles).set({ lastAiredSeason: 1 });
+  const utcToday = new Date().toISOString().slice(0, 10);
+  catalog([
+    season(0, [episode(1, 0, 1)]),
+    season(1, [episode(19, 1, 1), episode(11, 1, 3, utcToday), episode(14, 1, 4, null), episode(15, 1, 5, future)]),
+    season(2, [episode(21, 2, 1, future)]),
+    { ...season(3, [episode(31, 3, 1)]), episode_count: 2 },
+  ]);
+  await db.insert(episodeTicks).values({
+    entryId: id, userId: owner, tmdbEpisodeId: 11, seasonNumber: 1, episodeNumber: 1, rating: 0, verifiedAt: daysAgo(1),
+  });
+
+  expect.soft((await dal.getShow(id))?.ratingsGrid).toMatchObject({ source: "catalogue", columns: [
+    { seasonNumber: 1, firstEpisodeNumber: 1, unavailable: false, cells: [
+      { tmdbEpisodeId: 19, episodeNumber: 1, state: "unrated", rating: null },
+      { tmdbEpisodeId: 11, episodeNumber: 3, state: "rated", rating: 0 },
+      { tmdbEpisodeId: 14, episodeNumber: 4, state: "unaired", rating: null },
+      { tmdbEpisodeId: 15, episodeNumber: 5, state: "unaired", rating: null },
+    ] },
+    { seasonNumber: 3, firstEpisodeNumber: 1, unavailable: true, cells: [] },
+  ] });
+  expect(fetchTmdb.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("append_to_response")))
+    .toEqual([null, "season/0,season/1,season/2,season/3"]);
+});
+
+test("F6 AC9 101 episodes wrap every 25 slots with two cold TMDB calls and zero on a warm catalogue hit", async () => {
+  const id = await entry();
+  await db.update(titles).set({ lastAiredSeason: 1, seasonCount: 1 });
+  catalog([season(1, Array.from({ length: 101 }, (_, index) => episode(index + 100, 1, index + 1)))]);
+  const tmdb = await import("../lib/tmdb");
+  const loadCatalogue = tmdb.getShowCatalog;
+  // Vitest does not run Next's remote cache transform. Replay the catalogue from the cold DAL read.
+  const cached = vi.spyOn(tmdb, "getShowCatalog").mockImplementation((...args) => {
+    const result = loadCatalogue(...args);
+    cached.mockReturnValue(result);
+    return result;
+  });
+  try {
+    const cold = await dal.getShow(id);
+    expect.soft(fetchTmdb).toHaveBeenCalledTimes(2);
+    expect.soft(cold?.ratingsGrid?.columns.map(({ firstEpisodeNumber, cells }) => [
+      firstEpisodeNumber, cells.length, cells[0]?.episodeNumber, cells.at(-1)?.episodeNumber,
+    ])).toEqual([[1, 25, 1, 25], [26, 25, 26, 50], [51, 25, 51, 75], [76, 25, 76, 100], [101, 1, 101, 101]]);
+    fetchTmdb.mockClear();
+    expect.soft((await dal.getShow(id))?.ratingsGrid).toEqual(cold?.ratingsGrid);
+    expect(fetchTmdb).not.toHaveBeenCalled();
+  } finally {
+    cached.mockRestore();
+  }
+});
+
+test("F6 AC9 the first show read returns corrected favourite copies and hides missing ones", async () => {
+  const stored = daysAgo(2);
+  const id = await entry({
+    progressRevision: 7,
+    favouriteEpisodeTmdbId: 11, favouriteEpisodeSeason: 1, favouriteEpisodeNumber: 1,
+    favouriteEpisodeName: "Old name", favouriteEpisodeVerifiedAt: stored, favouriteEpisodeObservedAt: stored,
+    favouriteSeasonTmdbId: 703, favouriteSeasonNumber: 3, favouriteSeasonVerifiedAt: stored, favouriteSeasonObservedAt: stored,
+  });
+  catalog([season(2, [{ ...episode(11, 2, 4), name: "Current name" }])]);
+
+  expect((await dal.getShow(id))?.ratingsGrid).toMatchObject({
+    progressRevision: 7,
+    favouriteEpisode: { tmdbEpisodeId: 11, seasonNumber: 2, episodeNumber: 4, name: "Current name" },
+    favouriteSeason: { tmdbSeasonId: 703, seasonNumber: null },
+  });
+});
+
+test("F6 AC14 outage returns only fresh rated copies and disables rating and starring", async () => {
+  const id = await entry({
+    progressRevision: 7,
+    favouriteEpisodeTmdbId: 21, favouriteEpisodeObservedAt: daysAgo(2), favouriteEpisodeMissing: true,
+    favouriteSeasonTmdbId: 703, favouriteSeasonNumber: 3,
+    favouriteSeasonVerifiedAt: daysAgo(151), favouriteSeasonObservedAt: daysAgo(151),
+  });
+  const rated = { entryId: id, userId: owner, seasonNumber: 2, rating: 86, verifiedAt: daysAgo(2) };
+  await db.insert(episodeTicks).values([
+    { ...rated, tmdbEpisodeId: 21, episodeNumber: 28 },
+    { ...rated, tmdbEpisodeId: 22, episodeNumber: 29, verifiedAt: daysAgo(151) },
+    { ...rated, tmdbEpisodeId: 23, episodeNumber: 30, missingAt: daysAgo(1) },
+    { ...rated, tmdbEpisodeId: 24, episodeNumber: 31, missingAt: rated.verifiedAt },
+    { ...rated, tmdbEpisodeId: 25, episodeNumber: 32, rating: null },
+    { entryId: id, userId: owner, tmdbEpisodeId: 26, rating: 100 },
+  ]);
+
+  expect.soft((await dal.getShow(id))?.ratingsGrid).toMatchObject({
+    source: "copies", writesAvailable: false, progressRevision: 7,
+    favouriteEpisode: { tmdbEpisodeId: 21, seasonNumber: null, episodeNumber: null, name: null },
+    favouriteSeason: { tmdbSeasonId: 703, seasonNumber: null },
+    columns: [{ seasonNumber: 2, firstEpisodeNumber: 26, unavailable: false, cells: [
+      { tmdbEpisodeId: 21, episodeNumber: 28, state: "rated", rating: 86 },
+    ] }],
+  });
+  expect.soft(await dal.getShowSeason(id, 2)).toMatchObject({
+    progressRevision: 7, unavailable: true, episodes: [],
+    copiedRatings: [{ tmdbEpisodeId: 21, seasonNumber: 2, episodeNumber: 28, rating: 86 }],
+  });
+  expect(fetchTmdb.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual(["/3/tv/603", "/3/tv/603"]);
+});
+
+test("F6 AC15 grid and season reads carry the saved and cleared score for the same ID at the locked revision", async () => {
+  const id = await entry();
+  const foreign = await entry({ userId: other });
+  catalog([season(1, [episode(11, 1, 1)]), season(2, [episode(21, 2, 2), episode(22, 2, 3)])]);
+  await db.insert(episodeTicks).values({
+    entryId: foreign, userId: other, seasonNumber: 2, episodeNumber: 2, tmdbEpisodeId: 21, verifiedAt: daysAgo(1), rating: 100,
+  });
+  const { rateEpisodeAction, loadShowSeasonAction } = await import("../app/actions/entries");
+  const input = new FormData();
+  input.set("id", id);
+  input.set("seasonNumber", "2");
+  input.set("tmdbEpisodeId", "21");
+  input.set("rating", "8.5");
+
+  expect.soft(await dal.getShow(id)).toMatchObject({ openSeason: { seasonNumber: 1 } });
+  expect.soft(await rateEpisodeAction(input)).toMatchObject({ ok: true, entry: { progressRevision: 1 } });
+  const oldSeason = await loadShowSeasonAction(id, 2);
+  const oldShow = await dal.getShow(id);
+  expect.soft(oldSeason).toMatchObject({ progressRevision: 1, episodes: [
+    { id: 21, rating: 85, ticked: true }, { id: 22, rating: null, ticked: false },
+  ] });
+  expect.soft(oldShow?.openSeason).toMatchObject({ episodes: [{ id: 21, rating: 85 }, { id: 22, rating: null }] });
+  expect.soft(oldShow?.ratingsGrid).toMatchObject({ progressRevision: 1, columns: [
+    { seasonNumber: 1 }, { seasonNumber: 2, cells: [{ tmdbEpisodeId: 21, rating: 85 }, { tmdbEpisodeId: 22, rating: null }] },
+  ] });
+
+  input.set("rating", "");
+  expect.soft(await rateEpisodeAction(input)).toMatchObject({ ok: true, entry: { progressRevision: 2 } });
+  const reloaded = await dal.getShow(id);
+  const seasonAfterClear = await loadShowSeasonAction(id, 2);
+  expect.soft(reloaded?.ratingsGrid).toMatchObject({ progressRevision: 2, columns: [
+    { seasonNumber: 1 }, { seasonNumber: 2, cells: [{ tmdbEpisodeId: 21, state: "unrated", rating: null }, { tmdbEpisodeId: 22 }] },
+  ] });
+  expect.soft(seasonAfterClear).toMatchObject({ progressRevision: 2, episodes: [{ id: 21, rating: null, ticked: true }, { id: 22 }] });
+  expect.soft(seasonAfterClear?.progressRevision).toBeGreaterThan(oldSeason?.progressRevision ?? Infinity);
+  viewer = other;
+  expect(await loadShowSeasonAction(id, 2)).toBeNull();
+});
+
+test("F6 AC11 card extras follow take, progress and favourite priority in the card query with zero TMDB calls", async () => {
+  const stamp = daysAgo(1);
+  const namedEpisode = {
+    favouriteEpisodeTmdbId: 514, favouriteEpisodeSeason: 5, favouriteEpisodeNumber: 14,
+    favouriteEpisodeName: "Arrival", favouriteEpisodeVerifiedAt: stamp, favouriteEpisodeObservedAt: stamp,
+  };
+  const favouriteSeason = {
+    favouriteSeasonTmdbId: 705, favouriteSeasonNumber: 5,
+    favouriteSeasonVerifiedAt: stamp, favouriteSeasonObservedAt: stamp,
+  };
+  const episodeExtra = { kind: "favourite-episode", label: "S5E14 · Arrival" };
+  const seasonExtra = { kind: "favourite-season", seasonNumber: 5 };
+  const cases = [
+    { fields: { status: "watching", ...namedEpisode, ...favouriteSeason }, progress: "S5E14", extras: [episodeExtra] },
+    { fields: favouriteSeason, extras: [seasonExtra] },
+    { fields: { take: null, ...namedEpisode, ...favouriteSeason }, extras: [episodeExtra, seasonExtra] },
+    { fields: { take: null, ...namedEpisode, favouriteEpisodeName: null }, extras: [{ kind: "favourite-episode", label: "S5E14" }] },
+    { fields: { take: null, ...favouriteSeason }, extras: [seasonExtra] },
+    { fields: { take: null }, extras: [{ kind: "top-rated-season", seasonNumber: 1, rating: 75 }] },
+    { fields: { take: null }, extras: [] },
+    { fields: { take: null, status: "watching", ...namedEpisode, ...favouriteSeason }, extras: [] },
+    { fields: {}, extras: [] },
+    { fields: { ...favouriteSeason, ...namedEpisode,
+      favouriteEpisodeVerifiedAt: daysAgo(151), favouriteEpisodeObservedAt: daysAgo(151) }, extras: [seasonExtra] },
+  ] as const;
+  const ids: string[] = [];
+  for (const [index, { fields }] of cases.entries()) {
+    const key = tmdbId + index;
+    if (index) await db.insert(titles).values(title({ tmdbId: key }));
+    ids.push(await entry({ status: "watched", ...fields, tmdbId: key }));
+  }
+  await tick(ids[0], 514, 5, 14);
+  await rate(ids[5], 702, 2);
+  await rate(ids[5], 701, 1);
+  await db.insert(seasonRatings).values([
+    { entryId: ids[5], userId: owner, tmdbSeasonId: 703, seasonNumber: 3, rating: 100, verifiedAt: daysAgo(151) },
+    { entryId: ids[5], userId: owner, tmdbSeasonId: 704, rating: 100 },
+    { entryId: ids[7], userId: owner, tmdbSeasonId: 705, seasonNumber: 5, rating: 100, verifiedAt: stamp },
+    { entryId: ids[8], userId: owner, tmdbSeasonId: 705, seasonNumber: 5, rating: 100, verifiedAt: stamp },
+  ]);
+  const foreign = await entry({ userId: other, tmdbId: tmdbId + 5 });
+  await db.insert(seasonRatings).values({
+    entryId: foreign, userId: other, tmdbSeasonId: 703, seasonNumber: 3, rating: 100, verifiedAt: stamp,
+  });
+  await db.insert(titles).values(title({ mediaType: "movie", medium: "Film", lastAiredSeason: null, seasonCount: null }));
+  const film = await entry({ mediaType: "movie", status: "watched" });
+
+  logQuery.mockClear();
+  const { items } = await library();
+  expect.soft(items).toHaveLength(cases.length + 1);
+  for (const [index, example] of cases.entries()) {
+    expect.soft(items.find(({ id }) => id === ids[index]), `card case ${index + 1}`).toMatchObject({
+      progress: "progress" in example ? example.progress : null, showExtras: example.extras,
+    });
+  }
+  expect.soft(items.find(({ id }) => id === film)).not.toHaveProperty("showExtras");
+  const reads = logQuery.mock.calls.map(([query]) => query).filter((query) => /^(select|with)\b/i.test(query));
+  expect.soft(reads).toHaveLength(1);
+  expect.soft(reads[0]).toContain('"episode_ticks"');
+  expect.soft(reads[0]).toContain('"season_ratings"');
+  expect(fetchTmdb).not.toHaveBeenCalled();
 });
