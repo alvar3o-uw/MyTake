@@ -534,7 +534,7 @@ test("getShowSeason reports unavailable when TMDB cannot refill membership", asy
   const id = await entry({ progressRevision: 7 });
 
   expect.soft(await dal.getShowSeason(id, 2)).toEqual({
-    seasonNumber: 2, progressRevision: 7, unavailable: true, episodes: [], fetchedAt: null, copiedRatings: [],
+    seasonNumber: 2, progressRevision: 7, unavailable: true, episodes: [], fetchedAt: null,
   });
   expect.soft(fetchTmdb.mock.calls.map(([input]) => String(input)))
     .toEqual(["https://api.themoviedb.org/3/tv/603?"]);
@@ -671,7 +671,6 @@ test("F6 AC9 the first show read returns corrected favourite copies and hides mi
   catalog([season(2, [{ ...episode(11, 2, 4), name: "Current name" }])]);
 
   expect((await dal.getShow(id))?.ratingsGrid).toMatchObject({
-    progressRevision: 7,
     favouriteEpisode: { tmdbEpisodeId: 11, seasonNumber: 2, episodeNumber: 4, name: "Current name" },
     favouriteSeason: { tmdbSeasonId: 703, seasonNumber: null },
   });
@@ -695,7 +694,7 @@ test("F6 AC14 outage returns only fresh rated copies and disables rating and sta
   ]);
 
   expect.soft((await dal.getShow(id))?.ratingsGrid).toMatchObject({
-    source: "copies", writesAvailable: false, progressRevision: 7,
+    source: "copies",
     favouriteEpisode: { tmdbEpisodeId: 21, seasonNumber: null, episodeNumber: null, name: null },
     favouriteSeason: { tmdbSeasonId: 703, seasonNumber: null },
     columns: [{ seasonNumber: 2, firstEpisodeNumber: 28, unavailable: false, cells: [
@@ -704,7 +703,6 @@ test("F6 AC14 outage returns only fresh rated copies and disables rating and sta
   });
   expect.soft(await dal.getShowSeason(id, 2)).toMatchObject({
     progressRevision: 7, unavailable: true, episodes: [],
-    copiedRatings: [{ tmdbEpisodeId: 21, seasonNumber: 2, episodeNumber: 28, rating: 86 }],
   });
   expect(fetchTmdb.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual(["/3/tv/603", "/3/tv/603"]);
 });
@@ -731,7 +729,7 @@ test("F6 AC15 grid and season reads carry the saved and cleared score for the sa
     { id: 21, rating: 85, ticked: true }, { id: 22, rating: null, ticked: false },
   ] });
   expect.soft(oldShow?.openSeason).toMatchObject({ episodes: [{ id: 21, rating: 85 }, { id: 22, rating: null }] });
-  expect.soft(oldShow?.ratingsGrid).toMatchObject({ progressRevision: 1, columns: [
+  expect.soft(oldShow?.ratingsGrid).toMatchObject({ columns: [
     { seasonNumber: 1 }, { seasonNumber: 2, cells: [{ tmdbEpisodeId: 21, rating: 85 }, { tmdbEpisodeId: 22, rating: null }] },
   ] });
 
@@ -739,7 +737,7 @@ test("F6 AC15 grid and season reads carry the saved and cleared score for the sa
   expect.soft(await rateEpisodeAction(input)).toMatchObject({ ok: true, entry: { progressRevision: 2 } });
   const reloaded = await dal.getShow(id);
   const seasonAfterClear = await loadShowSeasonAction(id, 2);
-  expect.soft(reloaded?.ratingsGrid).toMatchObject({ progressRevision: 2, columns: [
+  expect.soft(reloaded?.ratingsGrid).toMatchObject({ columns: [
     { seasonNumber: 1 }, { seasonNumber: 2, cells: [{ tmdbEpisodeId: 21, state: "unrated", rating: null }, { tmdbEpisodeId: 22 }] },
   ] });
   expect.soft(seasonAfterClear).toMatchObject({ progressRevision: 2, episodes: [{ id: 21, rating: null, ticked: true }, { id: 22 }] });

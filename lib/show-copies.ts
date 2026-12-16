@@ -12,13 +12,18 @@ export function eligibleSeasonRatings(entryId: string | typeof entries.id, userI
   return and(eq(seasonRatings.entryId, entryId), eq(seasonRatings.userId, userId), gte(seasonRatings.verifiedAt, cutoff));
 }
 
-export async function correctShowCopies(db: CopyWriter, scope: SQL, lists: SeasonEpisodes[], completeAt?: Date) {
+export async function correctShowCopies(
+  db: CopyWriter, scope: SQL, lists: SeasonEpisodes[], completeAt?: Date,
+  repairTick?: { tmdbEpisodeId: number; cutoff: Date },
+) {
   const regular = lists.filter(({ seasonNumber }) => seasonNumber >= 1);
   if (!regular.length && !completeAt) return;
   const today = new Date().toISOString().slice(0, 10);
-  const episodes = regular.flatMap(({ episodes, fetchedAt }) => episodes.map(({ id, seasonNumber, episodeNumber, name, airDate }) =>
-    ({ id, seasonNumber, episodeNumber, name: name || null, fetchedAt, aired: hasAired(airDate, today) })));
-  const seasons = regular.map(({ id, seasonNumber, fetchedAt, episodes }) => ({
+  const episodes = regular.flatMap(({ episodes, fetchedAt }) => episodes
+    .filter(({ id }) => !repairTick || id === repairTick.tmdbEpisodeId)
+    .map(({ id, seasonNumber, episodeNumber, name, airDate }) =>
+      ({ id, seasonNumber, episodeNumber, name: name || null, fetchedAt, aired: hasAired(airDate, today) })));
+  const seasons = repairTick ? [] : regular.map(({ id, seasonNumber, fetchedAt, episodes }) => ({
     id, seasonNumber, fetchedAt, aired: episodes.some(({ airDate }) => hasAired(airDate, today)),
   }));
   // Absence is only as recent as the oldest observation in a complete regular-season snapshot.
@@ -48,6 +53,11 @@ export async function correctShowCopies(db: CopyWriter, scope: SQL, lists: Seaso
       FROM ${episodeTicks} tick
       JOIN scoped ON scoped.id = tick.entry_id AND scoped.user_id = tick.user_id
       LEFT JOIN observed ON observed.id = tick.tmdb_episode_id
+      ${repairTick ? sql`WHERE observed.id IS NOT NULL AND (
+        tick.verified_at < ${repairTick.cutoff.toISOString()}::timestamp OR tick.missing_at IS NOT NULL
+        OR tick.season_number IS DISTINCT FROM observed."seasonNumber"
+        OR tick.episode_number IS DISTINCT FROM observed."episodeNumber"
+      )` : sql``}
     ), corrected AS (
       UPDATE ${episodeTicks} tick
       SET season_number = CASE WHEN present IS NULL THEN tick.season_number ELSE "seasonNumber" END,
@@ -82,7 +92,7 @@ export async function correctShowCopies(db: CopyWriter, scope: SQL, lists: Seaso
       FROM scoped CROSS JOIN stamp
       LEFT JOIN observed episode ON episode.id = scoped.favourite_episode_tmdb_id
       LEFT JOIN observed_seasons season ON season.id = scoped.favourite_season_tmdb_id
-      WHERE scoped.favourite_episode_tmdb_id IS NOT NULL OR scoped.favourite_season_tmdb_id IS NOT NULL
+      WHERE ${!repairTick} AND (scoped.favourite_episode_tmdb_id IS NOT NULL OR scoped.favourite_season_tmdb_id IS NOT NULL)
     )
     UPDATE ${entries} entry SET
       favourite_episode_season = CASE WHEN refresh_episode THEN CASE WHEN episode_aired THEN episode_season END ELSE entry.favourite_episode_season END,

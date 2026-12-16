@@ -74,7 +74,7 @@ const rated: ShowView = {
   ...watching,
   openSeason: { ...watching.openSeason!, episodes: ratedTwo },
   ratingsGrid: {
-    source: "catalogue", writesAvailable: true, progressRevision: 1,
+    source: "catalogue",
     columns: [
       { seasonNumber: 1, firstEpisodeNumber: 1, unavailable: false, cells: ratedOne.map(cell) },
       { seasonNumber: 2, firstEpisodeNumber: 1, unavailable: false, cells: ratedTwo.map(cell) },
@@ -437,7 +437,7 @@ test("the season header's star sets the favourite season; on Watchlist neither i
   expect(button("Favourite Season 1").getAttribute("aria-pressed")).toBe("false");
   unmount();
 
-  await renderShow({ ...watchlist, ratingsGrid: { ...watchlist.ratingsGrid, writesAvailable: false } });
+  await renderShow(watchlist);
   expect(noButton(/Favourite Season/)).toBeNull();
   expect(noButton(/^Rate S1E/)).toBeNull();
 });
@@ -448,7 +448,7 @@ test("AC10 Watchlist: the table read-only with its note", async () => {
   const cells = seasonOne.map((one) => ({ tmdbEpisodeId: one.id, episodeNumber: one.episodeNumber, state: "unrated" as const, rating: null }));
   await openRatings({
     ...watchlist,
-    ratingsGrid: { ...watchlist.ratingsGrid, writesAvailable: false, columns: [{ seasonNumber: 1, firstEpisodeNumber: 1, unavailable: false, cells }] },
+    ratingsGrid: { ...watchlist.ratingsGrid, columns: [{ seasonNumber: 1, firstEpisodeNumber: 1, unavailable: false, cells }] },
   });
   expect(screen.getByText("Start Watching to rate episodes.")).toBeTruthy();
   expect(within(table()).queryAllByRole("button")).toHaveLength(0);
@@ -459,7 +459,7 @@ test("AC14 TMDB down: your ratings by their copied numbers, read-only, starring 
   await openRatings({
     ...tmdbDown,
     ratingsGrid: {
-      ...tmdbDown.ratingsGrid, source: "copies", writesAvailable: false,
+      ...tmdbDown.ratingsGrid, source: "copies",
       columns: [{ seasonNumber: 1, firstEpisodeNumber: 1, unavailable: false, cells: [
         { tmdbEpisodeId: seasonOne[0].id, episodeNumber: 1, state: "rated", rating: 82 },
         { tmdbEpisodeId: seasonOne[2].id, episodeNumber: 3, state: "rated", rating: 91 },

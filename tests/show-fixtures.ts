@@ -63,7 +63,7 @@ export const watching: ShowView = {
   progressLabel: null,
   unavailable: false,
   ratingsGrid: {
-    source: "catalogue", columns: [], writesAvailable: true, progressRevision: 1,
+    source: "catalogue", columns: [],
     favouriteEpisode: null, favouriteSeason: null,
   },
 };

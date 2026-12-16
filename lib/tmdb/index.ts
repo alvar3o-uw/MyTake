@@ -307,7 +307,8 @@ function compactSeason(value: unknown, tmdbId: number, summary: SeasonMembership
       id: tmdbInteger(episode.id),
       seasonNumber,
       episodeNumber: tmdbInteger(episode.episode_number),
-      name: string(episode.name),
+      // JSONB rejects NUL and unpaired surrogates. Unicode matching preserves valid pairs.
+      name: string(episode.name).replace(/\p{Surrogate}/gu, "").replaceAll("\0", ""),
       airDate: airDate(episode.air_date),
       stillUrl: typeof still_path === "string" && imagePath.test(still_path) ? imageUrl(still_path, "w300") : null,
       overview: typeof overview === "string" && overview ? overview : null,
