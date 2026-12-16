@@ -633,11 +633,12 @@ const states = [
     ready: { selector: '[role="alertdialog"]:has-text("share your top rating")' },
   },
   {
-    // Severance (with a take): only its favourite episode; Hunter x Hunter (no take, no favourites): its top season.
+    // Severance (with a take): only its favourite episode; Hunter x Hunter (no take, no favourites): its top-rated
+    // episode, then its top-rated season.
     name: "library-show-extras",
     route: "/library",
     steps: [settle],
-    ready: { selector: `${showCard("Hunter x Hunter")} .lib-extra:has-text("Top Season 1")` },
+    ready: { selector: `${showCard("Hunter x Hunter")} .lib-extra:has-text("Season 1 · 9.1")` },
   },
   { name: "library-show-progress", route: "/library", steps: [settle], ready: { text: "Watched Up to S2E5" } },
   { name: "library-show-one-season", route: "/library", steps: [settle], ready: { text: "Watched Up to Ep 3" } },

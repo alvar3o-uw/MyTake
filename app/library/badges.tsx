@@ -103,14 +103,14 @@ function ShowExtraLine({ extra }: { extra: ShowExtra }) {
   if (extra.kind === "top-rated-episode") {
     return (
       <span className="lib-extra">
-        Top S{extra.seasonNumber}E{extra.episodeNumber} · <b className="lib-extra-figure">{formatRating(extra.rating)}</b>
+        <span className="sr-only">Top-rated episode </span>S{extra.seasonNumber}E{extra.episodeNumber} · <b className="lib-extra-figure">{formatRating(extra.rating)}</b>
       </span>
     );
   }
   if (extra.kind === "top-rated-season") {
     return (
       <span className="lib-extra">
-        Top Season {extra.seasonNumber} · <b className="lib-extra-figure">{formatRating(extra.rating)}</b>
+        <span className="sr-only">Top-rated season </span>Season {extra.seasonNumber} · <b className="lib-extra-figure">{formatRating(extra.rating)}</b>
       </span>
     );
   }

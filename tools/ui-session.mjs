@@ -55,7 +55,7 @@ const shows = [
   // Several seasons and no specials.
   { tmdbId: 66732, status: "watching", rating: 80, take: null, ticks: { 1: Infinity } },
   // F6: a 62-episode first season (the Ratings table wraps into columns of 25), E1–E40 ticked and rated across every
-  // band, S1 rated 9.1; no take and no favourites, so its card shows "Top Season 1 · 9.1".
+  // band, S1 rated 9.1; no take and no favourites, so its card shows "S1E4 · 10.0" then "Season 1 · 9.1" (no "Top").
   { tmdbId: 46298, status: "watching", rating: 87, take: null, ticks: { 1: 40 }, seasonRating: [1, 91],
     episodeRatings: { 1: Array.from({ length: 40 }, (_, index) => 45 + ((index * 37) % 56)) } },
 ];
