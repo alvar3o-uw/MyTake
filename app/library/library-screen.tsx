@@ -277,7 +277,7 @@ export function LibraryScreen({ library, search }: {
     const before = content.kind === "edit" && content.item.status === status ? content.item : null;
     const item: LibraryItem = {
       id, mediaType, tmdbId, status, rating, take, title, progress: before?.progress ?? null,
-      progressLabel: before?.progressLabel ?? null,
+      progressLabel: before?.progressLabel ?? null, showExtras: before?.showExtras,
     };
     setAdded((items) => [...items.filter((other) => other.id !== id), item]);
     if (content.kind === "add") {

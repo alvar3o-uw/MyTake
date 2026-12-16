@@ -51,3 +51,30 @@ export function useWide() {
 export function useRowMenu() {
   return useMediaQuery("(hover: none), (max-width: 767px)");
 }
+
+// "Untick an episode to move back to Watching" leaves after this long (AC12), fading over FADE_OUT_MS.
+export const NOTICE_MS = 3000;
+const FADE_OUT_MS = 200;
+
+/** A message that leaves on its own (AC12): `shown` marks each showing (a new value restarts the clock); after
+ *  NOTICE_MS it fades for 200ms (the returned flag, for `data-leaving`), then `onGone` runs. Under reduced motion it
+ *  goes at once, with no fade. */
+export function useExpiring(shown: unknown, onGone: () => void) {
+  const [fading, setFading] = useState<unknown>(null);
+  const gone = useRef(onGone);
+  useEffect(() => { gone.current = onGone; });
+  useEffect(() => {
+    if (shown === null || shown === undefined) return;
+    let fade: ReturnType<typeof setTimeout> | undefined;
+    const timer = setTimeout(() => {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return gone.current();
+      setFading(shown);
+      fade = setTimeout(() => gone.current(), FADE_OUT_MS);
+    }, NOTICE_MS);
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(fade);
+    };
+  }, [shown]);
+  return shown !== null && shown !== undefined && fading === shown;
+}

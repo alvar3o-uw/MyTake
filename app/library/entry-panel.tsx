@@ -21,10 +21,10 @@ import {
   CAUGHT_UP_ERROR, Poster, QuoteMark, RATING_ERROR, ratingProblem, StatusIcon, statuses, titleMeta, UNAVAILABLE,
   type Status,
 } from "./badges";
-import { useDelayedFlag, useWide } from "./hooks";
+import { useDelayedFlag, useExpiring, useWide } from "./hooks";
 import { ShowHandle } from "./show-handle";
 import type { LibraryItem } from "./types";
-import { WatchedConfirm, WatchlistConfirm, type ConfirmAsk, type WatchedAsk } from "./status-confirm";
+import { confirmAsk, WatchedConfirm, WatchlistConfirm, type ConfirmAsk, type WatchedAsk } from "./status-confirm";
 
 export type PanelContent = { kind: "add"; title: CatalogTitle } | { kind: "edit"; item: LibraryItem };
 /** Where an added title landed: its page in the current view, or (`hidden`) in every title under the same sort. */
@@ -139,6 +139,9 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
   const [ask, setAsk] = useState<ConfirmAsk | null>(null); // the Watchlist confirm's counts (AC7)
   const [watchedAsk, setWatchedAsk] = useState<WatchedAsk | null>(null);
   const showSpinner = useDelayedFlag(saving);
+  // Watching refused on a caught-up show: the reason leaves after 3 s (AC12).
+  const refusalLeaving = useExpiring(errors.form === CAUGHT_UP_ERROR ? errors : null,
+    () => setErrors((current) => (current.form === CAUGHT_UP_ERROR ? { ...current, form: undefined } : current)));
   const ratingRef = useRef<HTMLInputElement>(null);
   const takeRef = useRef<HTMLTextAreaElement>(null);
   const takeLength = Array.from(take).length;
@@ -198,8 +201,7 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
       // leaving its busy state show together.
       if (result.ok) return onSaved(result.entry, content, result.placement ?? null);
       if (result.error === "confirm-needed") {
-        const { tickCount, seasonRatingCount, progressRevision } = result;
-        return startSave(() => setAsk({ tickCount, seasonRatingCount, progressRevision }));
+        return startSave(() => setAsk(confirmAsk(result)));
       }
       startSave(() => setErrors({ form: messages[result.error] }));
     });
@@ -337,7 +339,7 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
       </div>
 
       <div className="lib-footer">
-        {errors.form && <p role="alert" className="lib-alert">{errors.form}</p>}
+        {errors.form && <p role="alert" className="lib-alert" data-leaving={refusalLeaving || undefined}>{errors.form}</p>}
         <Button type="submit" disabled={saving} aria-busy={saving || undefined}>
           {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
           {editing ? "Save Changes" : "Add to Library"}

@@ -1,28 +1,36 @@
 "use client";
 
-import { ArrowDown, Check, Pencil } from "lucide-react";
+import { ArrowDown, Check, Grid3x3, List, Pencil } from "lucide-react";
 import {
-  useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useTransition, type ReactNode,
+  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useTransition, type ReactNode,
 } from "react";
 import {
-  loadShowSeasonAction, markSeasonWatchedAction, saveEntryFieldAction, setShowStatusAction,
+  loadShowSeasonAction, markSeasonWatchedAction, saveEntryFieldAction, setFavouriteSeasonAction, setShowStatusAction,
   tickEpisodeAction, tickUpToHereAction, tickUpToSeasonAction, untickEpisodeAction, untickFromHereAction,
 } from "@/app/actions/entries";
 import {
   CAUGHT_UP_ERROR, Poster, QuoteMark, RATING_ERROR, StatusIcon, statuses, titleMeta,
   UNAVAILABLE, type Status,
 } from "@/app/library/badges";
-import { useDelayedFlag, useRowMenu } from "@/app/library/hooks";
-import { WatchedConfirm, WatchlistConfirm, type ConfirmAsk, type WatchedAsk } from "@/app/library/status-confirm";
+import { useDelayedFlag, useExpiring, useRowMenu } from "@/app/library/hooks";
+import {
+  confirmAsk, WatchedConfirm, WatchlistConfirm, type ConfirmAsk, type WatchedAsk,
+} from "@/app/library/status-confirm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ShowSeasonRead } from "@/lib/dal";
+import type { UntickConfirmation } from "@/lib/entry-input";
 import { formatRating, normalizeRatingDecimal, parseRatingInput } from "@/lib/rating-input";
 import { cn } from "@/lib/utils";
 import { ShowFrame } from "./frame";
+import { TiePrompt, UntickConfirm, type SeasonTie, type UntickAsk } from "./prompts";
+import {
+  RatingContext, RatingsPanel, type EpisodeRef, type FavouriteEntry, type RatingControls, type SavedEntry,
+} from "./ratings";
 import {
   code, plural, SeasonCard, Specials, type Click, type Episode, type Loaded, type Season, type SeasonList,
 } from "./season-list";
@@ -44,6 +52,10 @@ type Change =
 
 type Version = Pick<ShowView["header"], "progressRevision" | "updatedAt">;
 type Saved = { change: Change; entry: Version & { status: Status } };
+
+/** An episode rating or the show's favourites as some read or save saw them, at that progress revision (AC15). */
+type Observed<T> = { value: T; revision: number };
+type Favourites = { episode: number | null; season: number | null };
 
 type Catalogue = {
   order: number;
@@ -80,6 +92,10 @@ const SAVE_FAILED: Record<string, string> = {
 const CONNECTION = "Check your connection and try again.";
 const LABELS = { "Caught up": "Caught Up", "New episode": "New Episode", "New season": "New Season" } as const;
 type Label = (typeof LABELS)[keyof typeof LABELS];
+
+// A rated episode's untick waits for the server's confirm (AC4) instead of showing at once.
+const NO_CHANGE: Change = { kind: "tick", episodes: [] };
+type View = "seasons" | "ratings";
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -189,6 +205,12 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const statusSaving = [...pending.values()].some(({ kind }) => kind === "status");
   const [ratings, setRatings] = useState<Record<number, number | null>>({});
   const [entrySaved, setEntrySaved] = useState<{ rating?: number | null; take?: string | null }>({});
+  // F6: the Seasons | Ratings switch (not in the URL), episode ratings and favourites saved here, and the prompts.
+  const [view, setView] = useState<View>("seasons");
+  const [savedRatings, setSavedRatings] = useState<ReadonlyMap<number, Observed<number | null>>>(new Map());
+  const [savedFavourites, setSavedFavourites] = useState<Observed<Favourites> | null>(null);
+  const [tie, setTie] = useState<SeasonTie | null>(null);
+  const [untickAsk, setUntickAsk] = useState<UntickAsk | null>(null);
   const [seen, setSeen] = useState(show);
   const [catalogue, setCatalogue] = useState(() => withOpenSeason({ order: 0, lists: {}, reads: {}, requests: {} }, show));
   if (show !== seen) {
@@ -222,6 +244,64 @@ export function ShowScreen({ show }: { show: ShowView }) {
       .reduce((now, step) => step.run(now), fromServer(show));
   }, [show, saved, catalogue.reads]);
   const progress = [...pending.values()].reduce(apply, base);
+
+  // Episode ratings and favourites (AC15): every read and save says what it saw at its progress revision, the newest
+  // wins, so a late read never brings back a rating cleared here; a Watchlist move saved here clears all before it.
+  const pageRevision = header.progressRevision;
+  const grid = show.ratingsGrid;
+  const clearedAt = saved.reduce((at, { change, entry }) =>
+    (change.kind === "status" && change.cleared ? Math.max(at, entry.progressRevision) : at), -1);
+  const observedRatings = useMemo(() => {
+    const best = new Map<number, Observed<number | null>>();
+    const see = (id: number, value: number | null, revision: number) => {
+      const kept = best.get(id);
+      if (!kept || revision >= kept.revision) best.set(id, { value, revision });
+    };
+    for (const column of show.ratingsGrid.columns) {
+      for (const cell of column.cells) if (cell.state !== "unaired") see(cell.tmdbEpisodeId, cell.rating, pageRevision);
+    }
+    for (const one of show.openSeason?.episodes ?? []) see(one.id, one.rating, pageRevision);
+    for (const read of Object.values(catalogue.reads)) {
+      for (const one of read.episodes) see(one.id, one.rating, read.progressRevision);
+    }
+    for (const [id, { value, revision }] of savedRatings) see(id, value, revision);
+    return best;
+  }, [show, catalogue.reads, savedRatings, pageRevision]);
+  const ratingOf = (episodeId: number) => {
+    const seen = observedRatings.get(episodeId);
+    return !seen || seen.revision < clearedAt ? null : seen.value;
+  };
+  const pageFavourites: Observed<Favourites> = {
+    value: { episode: grid.favouriteEpisode?.tmdbEpisodeId ?? null, season: grid.favouriteSeason?.tmdbSeasonId ?? null },
+    revision: pageRevision,
+  };
+  const latestFavourites = savedFavourites && savedFavourites.revision >= pageRevision ? savedFavourites : pageFavourites;
+  const favourites = latestFavourites.revision < clearedAt ? { episode: null, season: null } : latestFavourites.value;
+  const seasonIdOf = (seasonNumber: number) => show.seasons.find((season) => season.seasonNumber === seasonNumber)?.id
+    ?? (grid.favouriteSeason?.seasonNumber === seasonNumber ? grid.favouriteSeason.tmdbSeasonId : undefined);
+  const isFavouriteSeason = (seasonNumber: number) =>
+    favourites.season !== null && seasonIdOf(seasonNumber) === favourites.season;
+
+  function rememberRatings(ids: number[], value: number | null, revision: number) {
+    setSavedRatings((all) => {
+      const next = new Map(all);
+      for (const one of ids) next.set(one, { value, revision });
+      return next;
+    });
+  }
+
+  function rememberFavourites(entry: FavouriteEntry) {
+    setSavedFavourites({
+      value: { episode: entry.favouriteEpisodeTmdbId ?? null, season: entry.favouriteSeasonTmdbId ?? null },
+      revision: entry.progressRevision,
+    });
+  }
+
+  // Rating an unticked episode ticks it (and may finish the show): the saved entry carries the status.
+  function episodeRated(episode: EpisodeRef, value: number | null, entry: SavedEntry) {
+    rememberRatings([episode.id], value, entry.progressRevision);
+    setSaved((all) => [...all, { change: { kind: "tick", episodes: value === null ? [] : [episode] }, entry }]);
+  }
 
   const [expanded, setExpanded] = useState<Set<number>>(
     () => new Set(show.openSeason ? [show.openSeason.seasonNumber] : []),
@@ -358,6 +438,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
     if (!next) return;
     ticksIgnoredUntil.current = Date.now() + SCROLL_GUARD_MS;
     focusTarget.current = next.id;
+    setView("seasons");
     setOutlined(next.id);
     setTurning(null);
     open(next.seasonNumber); // re-renders, so the effect above finds the row (now, or once its season loads)
@@ -378,6 +459,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
     key: string, prefix: string, optimistic: Change,
     action: (form: FormData) => Promise<Success | WriteFailure>, fields: Record<string, string | number>,
     done?: (ok: boolean) => void, acknowledged: (result: NoInfer<Success>) => Change = () => optimistic,
+    refused?: (result: WriteFailure) => boolean,
   ) {
     const form = new FormData();
     for (const [name, value] of Object.entries(fields)) form.set(name, String(value));
@@ -388,10 +470,15 @@ export function ShowScreen({ show }: { show: ShowView }) {
     startWrite(async () => {
       const result = await action(form).catch(() => null);
       retire();
-      if (result?.ok) setSaved((all) => [...all, { change: acknowledged(result), entry: result.entry }]);
+      if (result?.ok) {
+        const change = acknowledged(result);
+        setSaved((all) => [...all, { change, entry: result.entry }]);
+        // An untick takes its episodes' ratings with it (Q1).
+        if (change.kind === "untick") rememberRatings(change.ids, null, result.entry.progressRevision);
+      }
       if (latestWrite.current.get(key) === token) {
         latestWrite.current.delete(key);
-        if (!result?.ok) setError(key, failure(prefix, result));
+        if (!result?.ok && !(result && refused?.(result))) setError(key, failure(prefix, result));
       }
       done?.(!!result?.ok);
     });
@@ -401,14 +488,36 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const blocked = (event: Click) => event.detail > 0 && Date.now() < ticksIgnoredUntil.current;
 
   function tickOne(episode: Episode) {
-    const key = `ep-${episode.id}`;
-    const prefix = `Couldn't save ${code(episode)}.`;
-    const fields = { id, seasonNumber: episode.seasonNumber, tmdbEpisodeId: episode.id };
-    if (progress.ticks.has(episode.id)) {
-      write(key, prefix, { kind: "untick", ids: [episode.id] }, untickEpisodeAction, fields);
+    if (progress.ticks.has(episode.id)) return untick(episode);
+    write(`ep-${episode.id}`, `Couldn't save ${code(episode)}.`, { kind: "tick", episodes: [asTick(episode)] },
+      tickEpisodeAction, { id, seasonNumber: episode.seasonNumber, tmdbEpisodeId: episode.id });
+  }
+
+  /** A "confirm-needed" reply (AC4): the confirm names the episode and its score, or counts the ratings; Untick sends the
+   *  repeat with the server's confirmation, and a repeat refused again asks again with the new words. */
+  function askUntick(result: WriteFailure, repeat: (confirmation: UntickConfirmation) => void) {
+    if (result.error !== "confirm-needed" || !("confirmation" in result)) return false;
+    const { confirmation } = result;
+    const confirm = () => repeat(confirmation);
+    if ("episodeLabel" in result) {
+      setUntickAsk({ title: `Untick ${result.episodeLabel}?`, description: `Its rating ${formatRating(result.rating)} goes too.`, confirm });
     } else {
-      write(key, prefix, { kind: "tick", episodes: [asTick(episode)] }, tickEpisodeAction, fields);
+      const count = result.episodeRatingCount;
+      setUntickAsk({
+        title: `Untick ${plural(confirmation.tickIds.length, "episode", "episodes")}?`,
+        description: `${count === 1 ? "1 rating goes" : `${count} ratings go`} too.`,
+        confirm,
+      });
     }
+    return true;
+  }
+
+  function untick(episode: Episode, confirmation?: UntickConfirmation) {
+    const change: Change = { kind: "untick", ids: [episode.id] };
+    write(`ep-${episode.id}`, `Couldn't save ${code(episode)}.`,
+      confirmation || ratingOf(episode.id) === null ? change : NO_CHANGE,
+      (form) => untickEpisodeAction(form, confirmation), { id, seasonNumber: episode.seasonNumber, tmdbEpisodeId: episode.id },
+      undefined, () => change, (result) => askUntick(result, (next) => untick(episode, next)));
   }
 
   function tickUpTo(episode: Episode) {
@@ -417,11 +526,38 @@ export function ShowScreen({ show }: { show: ShowView }) {
       { id, seasonNumber: episode.seasonNumber, tmdbEpisodeId: episode.id });
   }
 
-  function untickFrom(episode: Episode) {
-    // The optimistic change guesses by airing order; the server says which ticks it deleted (M7).
-    write(`ep-${episode.id}`, `Couldn't save ${code(episode)}.`, { kind: "untick-from", from: asTick(episode) },
-      untickFromHereAction, { id, seasonNumber: episode.seasonNumber, tmdbEpisodeId: episode.id }, undefined,
-      (result) => ({ kind: "untick", ids: result.deletedTmdbEpisodeIds }));
+  function untickFrom(episode: Episode, confirmation?: UntickConfirmation) {
+    // The optimistic change guesses by airing order; the server says which ticks it deleted (M7). Over rated episodes
+    // it waits for the server's confirm (AC4).
+    const rated = ticks.some((tick) => byAiring(tick, episode) >= 0 && ratingOf(tick.id) !== null);
+    write(`ep-${episode.id}`, `Couldn't save ${code(episode)}.`,
+      confirmation || !rated ? { kind: "untick-from", from: asTick(episode) } : NO_CHANGE,
+      (form) => untickFromHereAction(form, confirmation), { id, seasonNumber: episode.seasonNumber, tmdbEpisodeId: episode.id },
+      undefined, (result) => ({ kind: "untick", ids: result.deletedTmdbEpisodeIds }),
+      (result) => askUntick(result, (next) => untickFrom(episode, next)));
+  }
+
+  /** The season head's star (F6 AC5) and the tie prompt's pick (AC7, with the tie's revision). */
+  function favouriteSeasonForm(season: { seasonNumber: number; tmdbSeasonId: number }, progressRevision?: number) {
+    const form = new FormData();
+    form.set("id", id);
+    form.set("seasonNumber", String(season.seasonNumber));
+    form.set("tmdbSeasonId", String(season.tmdbSeasonId));
+    if (progressRevision !== undefined) form.set("progressRevision", String(progressRevision));
+    return form;
+  }
+
+  function starSeason(season: Season) {
+    const { seasonNumber } = season;
+    const key = `fav-${seasonNumber}`;
+    if (!setBusy(key, true)) return;
+    setError(`season-${seasonNumber}`, null);
+    startWrite(async () => {
+      const result = await setFavouriteSeasonAction(favouriteSeasonForm({ seasonNumber, tmdbSeasonId: season.id })).catch(() => null);
+      setBusy(key, false);
+      if (result?.ok) rememberFavourites(result.entry);
+      else setError(`season-${seasonNumber}`, `Couldn't save the favourite season. ${CONNECTION}`);
+    });
   }
 
   /** Marks `key` busy; false when it already was (a second press while its save is out). */
@@ -512,8 +648,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
       if (result?.ok) {
         acknowledgeStatus(result.entry, episodes);
       } else if (result?.error === "confirm-needed") {
-        const { tickCount, seasonRatingCount, progressRevision } = result;
-        setAsk({ tickCount, seasonRatingCount, progressRevision });
+        setAsk(confirmAsk(result));
       } else setError("status", failure("Couldn't change the status.", result));
     });
   }
@@ -564,6 +699,35 @@ export function ShowScreen({ show }: { show: ShowView }) {
     }
   }, [rated]);
   const refused = errors.status === CAUGHT_UP_ERROR;
+  // The refusal leaves after 3 s (AC12).
+  const refusalLeaving = useExpiring(refused ? errors : null, () => setErrors((all) => {
+    if (all.status !== CAUGHT_UP_ERROR) return all;
+    const rest = { ...all };
+    delete rest.status;
+    return rest;
+  }));
+
+  // What the table and the rating input share (one input for both views, Q2). The season read for an episode's
+  // name is the same one Seasons makes when it opens.
+  const openRef = useRef<(episode: EpisodeRef) => void>(() => {});
+  useEffect(() => {
+    openRef.current = ({ seasonNumber }) => {
+      const list = listOf(seasonNumber);
+      if (!list || list.state === "failed") void load(seasonNumber);
+    };
+  });
+  const onOpen = useCallback((episode: EpisodeRef) => openRef.current(episode), []);
+  const ratingControls: RatingControls = {
+    showId: id,
+    writable: rated && !show.unavailable && grid.source === "catalogue",
+    ratingOf,
+    favouriteEpisode: favourites.episode,
+    nameOf: (episode) => known.find((one) => one.id === episode.id)?.name
+      ?? (grid.favouriteEpisode?.tmdbEpisodeId === episode.id ? grid.favouriteEpisode.name : null) ?? null,
+    onOpen,
+    onRated: episodeRated,
+    onFavourite: rememberFavourites,
+  };
 
   // The label getShow derived (P4), while this page still agrees with it: Caught Up while Watched; New Episode and
   // New Season while Watching, until the next tick change.
@@ -623,7 +787,10 @@ export function ShowScreen({ show }: { show: ShowView }) {
                   ))}
                 </ToggleGroup>
                 {errors.status && (
-                  <p role="alert" className={cn("show-error", refused && "show-refusal")}>{errors.status}</p>
+                  <p role="alert" className={cn("show-error", refused && "show-refusal")}
+                    data-leaving={refusalLeaving || undefined}>
+                    {errors.status}
+                  </p>
                 )}
               </div>
             </div>
@@ -633,7 +800,17 @@ export function ShowScreen({ show }: { show: ShowView }) {
           )}
         </section>
 
-        <div className="show-main">
+        <Tabs value={view} onValueChange={(value) => setView(value as View)} className="show-main">
+          <TabsList className="show-tabs" aria-label="Show view" activateOnFocus>
+            <TabsTrigger value="seasons" className="show-tab">
+              <List aria-hidden="true" strokeWidth={2.4} />
+              Seasons
+            </TabsTrigger>
+            <TabsTrigger value="ratings" className="show-tab">
+              <Grid3x3 aria-hidden="true" strokeWidth={2.4} />
+              Ratings
+            </TabsTrigger>
+          </TabsList>
           <section className="show-progress" aria-labelledby="show-progress">
             <div className="show-progress-text">
               <div className="show-progress-head">
@@ -668,6 +845,8 @@ export function ShowScreen({ show }: { show: ShowView }) {
             )}
           </section>
 
+          <RatingContext value={ratingControls}>
+          <TabsContent value="seasons" className="show-tabpanel">
           {show.unavailable ? (
             <TicksOnly ticks={ticks} />
           ) : (
@@ -698,9 +877,15 @@ export function ShowScreen({ show }: { show: ShowView }) {
                 onUntickFrom={untickFrom}
                 onTickUpToSeason={() => tickUpToSeason(season)}
                 onMark={() => markSeason(season)}
-                onRated={(value) => setRatings((all) => ({ ...all, [season.id]: value }))}
+                onRated={(value, seasonTie) => {
+                  setRatings((all) => ({ ...all, [season.id]: value }));
+                  if (seasonTie) setTie(seasonTie);
+                }}
                 blocked={blocked}
                 showId={id}
+                favourite={rated ? isFavouriteSeason(season.seasonNumber) : undefined}
+                favouriteBusy={busyNow.has(`fav-${season.seasonNumber}`)}
+                onFavourite={() => starSeason(season)}
               />
             ))
           )}
@@ -714,7 +899,18 @@ export function ShowScreen({ show }: { show: ShowView }) {
               onRetry={() => void load(SPECIALS)}
             />
           )}
-        </div>
+          </TabsContent>
+          <TabsContent value="ratings" className="show-tabpanel">
+            <RatingsPanel
+              grid={grid}
+              seasons={show.seasons}
+              seasonRating={(season) => (rated ? rating(season) : null)}
+              favouriteSeason={isFavouriteSeason}
+              watchlist={!rated}
+            />
+          </TabsContent>
+          </RatingContext>
+        </Tabs>
       </div>
 
       <WatchedConfirm
@@ -728,6 +924,13 @@ export function ShowScreen({ show }: { show: ShowView }) {
         send={sendConfirmed}
         onSaved={acknowledgeStatus}
         onClose={() => setAsk(null)}
+      />
+      <UntickConfirm ask={untickAsk} onClose={() => setUntickAsk(null)} />
+      <TiePrompt
+        tie={tie}
+        pick={(season, progressRevision) => setFavouriteSeasonAction(favouriteSeasonForm(season, progressRevision))}
+        onSaved={rememberFavourites}
+        onClose={() => setTie(null)}
       />
     </ShowFrame>
   );

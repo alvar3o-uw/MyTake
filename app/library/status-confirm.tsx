@@ -13,8 +13,18 @@ import { cn } from "@/lib/utils";
 import { useDelayedFlag } from "./hooks";
 
 type UpdateResult = Awaited<ReturnType<typeof updateEntryAction>>;
-/** What a "confirm-needed" reply said: the counts the move deletes and the progress revision they belong to. */
-export type ConfirmAsk = { tickCount: number; seasonRatingCount: number; progressRevision: number };
+/** What a "confirm-needed" reply said: the counts the move deletes, whether it clears favourites (F6 AC8) and the
+ *  progress revision they belong to. */
+export type ConfirmAsk = {
+  tickCount: number; seasonRatingCount: number; episodeRatingCount?: number; clearsFavourites?: true; progressRevision: number;
+};
+
+/** The confirm's fields from a "confirm-needed" reply. */
+export function confirmAsk(
+  { tickCount, seasonRatingCount, episodeRatingCount, clearsFavourites, progressRevision }: ConfirmAsk,
+): ConfirmAsk {
+  return { tickCount, seasonRatingCount, episodeRatingCount, clearsFavourites, progressRevision };
+}
 export type WatchedAsk = { remaining: number | null };
 
 const CONFIRM_ARM_MS = 400; // the confirm ignores clicks this long (craft.md's double-click Ban), as "Yes, delete"
@@ -25,20 +35,21 @@ const failures: Record<string, string> = {
   "entry-not-found": "This entry was deleted. Close the panel to refresh.",
 };
 const CANT_SAVE = "Couldn't save. Check your connection and try again.";
-const FOCUS_RING = "focus:outline-2 focus:outline-solid focus:outline-offset-3 focus:outline-primary";
+export const FOCUS_RING = "focus:outline-2 focus:outline-solid focus:outline-offset-3 focus:outline-primary";
 
 function plural(count: number, one: string, many: string, none: string) {
   if (count === 0) return none;
   return `${count} ${count === 1 ? one : many}`;
 }
 
-function countsLine({ tickCount, seasonRatingCount }: Pick<ConfirmAsk, "tickCount" | "seasonRatingCount">) {
+function countsLine({ tickCount, seasonRatingCount, episodeRatingCount = 0, clearsFavourites }: ConfirmAsk) {
   const ticks = plural(tickCount, "ticked episode", "ticked episodes", "no ticked episodes");
   const ratings = plural(seasonRatingCount, "season rating", "season ratings", "no season ratings");
-  return `This deletes ${ticks} and ${ratings}.`;
+  const episodes = episodeRatingCount > 0 ? `, ${plural(episodeRatingCount, "episode rating", "episode ratings", "")}` : "";
+  return `This deletes ${ticks}${episodes} and ${ratings}.${clearsFavourites ? " Favourites are cleared." : ""}`;
 }
 
-function useConfirmArmed(ask: object | null) {
+export function useConfirmArmed(ask: object | null) {
   const [armedFor, setArmedFor] = useState<object | null>(null);
   useEffect(() => {
     if (!ask) return;
@@ -49,7 +60,7 @@ function useConfirmArmed(ask: object | null) {
 }
 
 // Base UI's focus guards move focus a frame later, so wrap Tab at once to keep a quick second Tab in the dialog.
-function keepTabInside(event: KeyboardEvent<HTMLDivElement>) {
+export function keepTabInside(event: KeyboardEvent<HTMLDivElement>) {
   if (event.key !== "Tab") return;
   const actions = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled)")];
   const [first, last] = [actions[0], actions.at(-1)];
@@ -133,8 +144,7 @@ export function WatchlistConfirm({ ask, send, onSaved, onClose }: {
           onSaved(result.entry);
           onClose();
         } else if (result?.error === "confirm-needed") {
-          const { tickCount, seasonRatingCount, progressRevision: revision } = result;
-          setShown({ tickCount, seasonRatingCount, progressRevision: revision, stale: true });
+          setShown({ ...confirmAsk(result), stale: true });
           setError(null);
         } else {
           setError((result && failures[result.error]) ?? CANT_SAVE);

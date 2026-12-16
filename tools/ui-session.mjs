@@ -4,8 +4,8 @@
 // --seed many: the 12 sample entries plus 48 more (60 across films, TV and anime and every status, some Watching and
 // Watched with no rating), for paging and the filters; it loads the library until every title is stored (none
 // pending), so the first capture shows them all.
-// --seed shows: six real TMDB shows for the show page's states (F5), with episode ticks and a season rating copied
-// from TMDB's own episode lists (read with TMDB_READ_ACCESS_TOKEN, never printed).
+// --seed shows: seven real TMDB shows for the show page's states (F5, F6), with episode ticks, episode and season
+// ratings and favourites copied from TMDB's own episode lists (read with TMDB_READ_ACCESS_TOKEN, never printed).
 
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -32,11 +32,16 @@ const moreTitles = [
   ["movie", 872585], ["tv", 119051], ["tv", 30991], ["movie", 545611], ["movie", 4935], ["movie", 8392],
 ];
 
-// --seed shows: each show's status and which aired regular episodes are ticked ("all", or season → last episode).
+// --seed shows: each show's status and which aired regular episodes are ticked ("all", or season → last episode);
+// F6: ticked episodes' ratings (season → ratings from E1, in tenths), and the favourite episode and season.
 const shows = [
   // Watching, partly ticked (the main state): S1 complete, S2 up to E5; S1 rated 8.8; S3 not aired; one special.
+  // F6: S1 and S2's ticked episodes rated (the approved sketch's figures), S2E4 the favourite episode, S1 the favourite
+  // season; with a take, its card shows only the episode.
   { tmdbId: 95396, status: "watching", rating: 91, take: "Office satire that turns into a thriller. The finale had me shouting at the screen.",
-    ticks: { 1: Infinity, 2: 5 }, seasonRating: [1, 88] },
+    ticks: { 1: Infinity, 2: 5 }, seasonRating: [1, 88],
+    episodeRatings: { 1: [82, 74, 68, 79, 85, 71, 90, 87, 98], 2: [80, 75, 88, 96, 82] },
+    favouriteEpisode: [2, 4], favouriteSeason: 1 },
   // A new season: only S1 ticked, S2 aired since, so the nightly job moved it back from Watched to Watching with its
   // New Season notice.
   { tmdbId: 94605, status: "watching", sweepNewSeason: true, rating: 90,
@@ -49,6 +54,10 @@ const shows = [
   { tmdbId: 87108, status: "watching", rating: 88, take: null, ticks: { 1: 3 } },
   // Several seasons and no specials.
   { tmdbId: 66732, status: "watching", rating: 80, take: null, ticks: { 1: Infinity } },
+  // F6: a 62-episode first season (the Ratings table wraps into columns of 25), E1–E40 ticked and rated across every
+  // band, S1 rated 9.1; no take and no favourites, so its card shows "Top Season 1 · 9.1".
+  { tmdbId: 46298, status: "watching", rating: 87, take: null, ticks: { 1: 40 }, seasonRating: [1, 91],
+    episodeRatings: { 1: Array.from({ length: 40 }, (_, index) => 45 + ((index * 37) % 56)) } },
 ];
 
 /** A show's regular seasons from TMDB: ids, numbers and air dates of every episode. */
@@ -176,6 +185,7 @@ async function run() {
             && (show.ticks === "all" || e <= (show.ticks[s] ?? 0)))
           .map(({ id, season_number: seasonNumber, episode_number: episodeNumber }) => ({
             entryId, userId, tmdbEpisodeId: id, seasonNumber, episodeNumber, verifiedAt,
+            rating: show.episodeRatings?.[seasonNumber]?.[episodeNumber - 1] ?? null,
           })));
         if (ticks.length) await db.insert(episodeTicks).values(ticks);
         if (show.seasonRating) {
@@ -183,6 +193,24 @@ async function run() {
           const season = seasons.find(({ season_number: number }) => number === seasonNumber);
           await db.insert(seasonRatings).values({ entryId, userId, tmdbSeasonId: season.id, seasonNumber, verifiedAt, rating });
         }
+        const favourites = {};
+        if (show.favouriteEpisode) {
+          const [seasonNumber, episodeNumber] = show.favouriteEpisode;
+          const episode = seasons.find(({ season_number: number }) => number === seasonNumber).episodes
+            .find(({ episode_number: number }) => number === episodeNumber);
+          Object.assign(favourites, {
+            favouriteEpisodeTmdbId: episode.id, favouriteEpisodeSeason: seasonNumber, favouriteEpisodeNumber: episodeNumber,
+            favouriteEpisodeName: episode.name || null, favouriteEpisodeVerifiedAt: verifiedAt, favouriteEpisodeObservedAt: verifiedAt,
+          });
+        }
+        if (show.favouriteSeason) {
+          const season = seasons.find(({ season_number: number }) => number === show.favouriteSeason);
+          Object.assign(favourites, {
+            favouriteSeasonTmdbId: season.id, favouriteSeasonNumber: show.favouriteSeason,
+            favouriteSeasonVerifiedAt: verifiedAt, favouriteSeasonObservedAt: verifiedAt,
+          });
+        }
+        if (Object.keys(favourites).length) await db.update(entries).set(favourites).where(eq(entries.id, entryId));
       }
     }
 

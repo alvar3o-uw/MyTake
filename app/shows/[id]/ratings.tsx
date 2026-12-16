@@ -1,0 +1,354 @@
+"use client";
+
+import { Star } from "lucide-react";
+import {
+  createContext, use, useEffect, useId, useRef, useState, useTransition, type ReactElement, type RefObject,
+} from "react";
+import { rateEpisodeAction, setFavouriteEpisodeAction } from "@/app/actions/entries";
+import { RATING_ERROR } from "@/app/library/badges";
+import { useDelayedFlag } from "@/app/library/hooks";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
+import { Spinner } from "@/components/ui/spinner";
+import { formatRating, normalizeRatingDecimal, parseRatingInput } from "@/lib/rating-input";
+import { cn } from "@/lib/utils";
+import { code, plural, type Season } from "./season-list";
+import type { ShowView } from "./types";
+
+type Grid = ShowView["ratingsGrid"];
+type Column = Grid["columns"][number];
+type Cell = Column["cells"][number];
+type RateResult = Awaited<ReturnType<typeof rateEpisodeAction>>;
+export type SavedEntry = Extract<RateResult, { ok: true }>["entry"];
+export type FavouriteEntry = SavedEntry & { favouriteEpisodeTmdbId?: number | null; favouriteSeasonTmdbId?: number | null };
+export type EpisodeRef = { id: number; seasonNumber: number; episodeNumber: number };
+
+/** What the rating input and the table read and write, from the show page (one source for both views, AC15). */
+export type RatingControls = {
+  showId: string;
+  /** Watching or Watched with the episode list in: cells and rows can be rated and starred. */
+  writable: boolean;
+  ratingOf: (id: number) => number | null;
+  favouriteEpisode: number | null;
+  nameOf: (episode: EpisodeRef) => string | null;
+  /** The input opened: the page may read the episode's season for its name. */
+  onOpen: (episode: EpisodeRef) => void;
+  onRated: (episode: EpisodeRef, rating: number | null, entry: SavedEntry) => void;
+  onFavourite: (entry: FavouriteEntry) => void;
+};
+export const RatingContext = createContext<RatingControls | null>(null);
+
+export function useRatings() {
+  const controls = use(RatingContext);
+  if (!controls) throw new Error("RatingContext missing");
+  return controls;
+}
+
+const CANT_SAVE = "Couldn't save. Check your connection and try again.";
+const STALE_PAGE = "Couldn't save. Reload the page and try again.";
+
+/** The five bands (F6 contract): under 5, 5–6.9, 7–7.9, 8–8.9, 9–10. */
+export function band(rating: number) {
+  return rating < 50 ? 1 : rating < 70 ? 2 : rating < 80 ? 3 : rating < 90 ? 4 : 5;
+}
+
+/** "S1E4, 7.9", "S2E6, not rated", "S2E4, 9.6, favourite episode". */
+function cellName(episode: EpisodeRef, rating: number | null, favourite: boolean) {
+  return `${code(episode)}, ${rating === null ? "not rated" : formatRating(rating)}${favourite ? ", favourite episode" : ""}`;
+}
+
+/** The shared rating input (Q2): from a table cell or an episode row, a popover anchored to its trigger with
+ *  "S2E6 · Attila", the typed box (Enter saves, Escape closes), Save, the Favourite Episode star and Clear (rated
+ *  only). Focus goes into the box and back to the trigger. A save is pending (the box locked with its value, the
+ *  spinner after 200ms, the old figure kept), then closes; a failure keeps it open with the fix. */
+export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, anchor, finalFocus }: {
+  episode: EpisodeRef;
+  trigger?: ReactElement;
+  /** Opened from elsewhere (the row's "⋯" menu), anchored to `anchor`. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  anchor?: RefObject<HTMLElement | null>;
+  /** Where focus goes on close when the trigger itself left with the change. */
+  finalFocus?: () => HTMLElement | null;
+}) {
+  const controls = useRatings();
+  const rating = controls.ratingOf(episode.id);
+  const favourite = controls.favouriteEpisode === episode.id;
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = shownOpen ?? ownOpen;
+  const [text, setText] = useState("");
+  const [touched, setTouched] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startSave] = useTransition();
+  const [starring, startStar] = useTransition();
+  const showSpinner = useDelayedFlag(pending);
+  const box = useRef<HTMLInputElement>(null);
+  const hintId = useId();
+  const errorId = useId();
+  const name = controls.nameOf(episode);
+  const label = code(episode);
+
+  // Each opening starts from the saved rating (opened by its trigger or from the row's menu).
+  const [seenOpen, setSeenOpen] = useState(open);
+  if (open !== seenOpen) {
+    setSeenOpen(open);
+    if (open) {
+      setText(rating === null ? "" : formatRating(rating));
+      setTouched(false);
+      setError(null);
+    }
+  }
+  const { onOpen } = controls;
+  const { id, seasonNumber, episodeNumber } = episode;
+  useEffect(() => {
+    if (open) onOpen({ id, seasonNumber, episodeNumber });
+  }, [open, onOpen, id, seasonNumber, episodeNumber]);
+
+  function setOpen(next: boolean) {
+    if (!next && pending) return; // the box stays locked until the save is in
+    setOwnOpen(next);
+    onOpenChange?.(next);
+  }
+
+  function send(value: string) {
+    const parsed = parseRatingInput(value);
+    if (parsed.kind === "invalid") return setError(RATING_ERROR);
+    setError(null);
+    const form = new FormData();
+    form.set("id", controls.showId);
+    form.set("seasonNumber", String(episode.seasonNumber));
+    form.set("tmdbEpisodeId", String(episode.id));
+    form.set("rating", value);
+    startSave(async () => {
+      const result = await rateEpisodeAction(form).catch(() => null);
+      startSave(() => {
+        if (!result?.ok) return setError(result?.error === "invalid-input" ? STALE_PAGE : CANT_SAVE);
+        controls.onRated(episode, parsed.kind === "valid" ? parsed.tenths : null, result.entry);
+        setOwnOpen(false);
+        onOpenChange?.(false);
+      });
+    });
+  }
+
+  function save() {
+    if (pending) return;
+    const value = normalizeRatingDecimal(text);
+    if (!touched || (value === "" && rating === null)) return setOpen(false);
+    send(value);
+  }
+
+  function star() {
+    if (starring) return;
+    const form = new FormData();
+    form.set("id", controls.showId);
+    form.set("seasonNumber", String(episode.seasonNumber));
+    form.set("tmdbEpisodeId", String(episode.id));
+    setError(null);
+    startStar(async () => {
+      const result = await setFavouriteEpisodeAction(form).catch(() => null);
+      startStar(() => {
+        if (!result?.ok) return setError(result?.error === "invalid-input" ? STALE_PAGE : CANT_SAVE);
+        controls.onFavourite(result.entry);
+      });
+    });
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      {trigger && <PopoverTrigger render={trigger} />}
+      <PopoverContent
+        className="show-rate-pop"
+        side="bottom"
+        align="center"
+        sideOffset={8}
+        anchor={anchor}
+        initialFocus={box}
+        finalFocus={finalFocus ? () => finalFocus() ?? true : undefined}
+      >
+        <div className="show-rate-pop-head">
+          <PopoverTitle className="show-rate-pop-title">{name ? `${label} · ${name}` : label}</PopoverTitle>
+          <span id={hintId} className="show-rate-hint">0.0–10.0</span>
+        </div>
+        <div className="show-rate-pop-row">
+          <Input
+            ref={box}
+            aria-label={`${label} Rating`}
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="8.7"
+            value={text}
+            readOnly={pending}
+            onFocus={(event) => event.currentTarget.select()}
+            onChange={(event) => { setText(event.target.value); setTouched(true); }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") { event.preventDefault(); save(); }
+            }}
+            aria-invalid={error === RATING_ERROR ? true : undefined}
+            aria-describedby={error ? `${hintId} ${errorId}` : hintId}
+            className="show-rate-input"
+          />
+          <Button type="button" disabled={pending} aria-busy={pending || undefined} onClick={save}>
+            {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
+            Save
+          </Button>
+        </div>
+        <div className="show-rate-pop-row">
+          <Button
+            type="button"
+            variant="outline"
+            className="show-fav"
+            aria-pressed={favourite}
+            aria-busy={starring || undefined}
+            disabled={pending}
+            onClick={star}
+          >
+            <Star aria-hidden="true" className="show-fav-star" />
+            Favourite Episode
+          </Button>
+          {rating !== null && (
+            <Button type="button" variant="outline" className="show-rate-clear" disabled={pending} onClick={() => send("")}>
+              Clear
+            </Button>
+          )}
+        </div>
+        {error && <p id={errorId} role="alert" className="show-error show-rate-pop-error">{error}</p>}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A rated episode's figure in its band colour, on its Seasons row beside the date (it opens the rating input). */
+export function RowFigure({ episode, rating, finalFocus }: { episode: EpisodeRef; rating: number; finalFocus: () => HTMLElement | null }) {
+  return (
+    <RatingInput
+      episode={episode}
+      finalFocus={finalFocus}
+      trigger={(
+        <button
+          type="button"
+          className="show-ep-rating"
+          data-band={band(rating)}
+          aria-label={`${code(episode)} Rating, ${formatRating(rating)}. Edit Rating`}
+        >
+          {formatRating(rating)}
+        </button>
+      )}
+    />
+  );
+}
+
+/** The Ratings tab (F6 AC9, AC10, AC14): seasons as columns, episodes as rows, each rated cell's figure in its band,
+ *  a dash for aired unrated, a dim empty slot for unaired; then the legend. Read-only on Watchlist and while the
+ *  episode list is unavailable (your ratings by their copied numbers). */
+export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, watchlist }: {
+  grid: Grid;
+  seasons: Season[];
+  seasonRating: (season: Season) => number | null;
+  favouriteSeason: (seasonNumber: number) => boolean;
+  watchlist: boolean;
+}) {
+  const controls = useRatings();
+  const titleId = useId();
+  const { columns } = grid;
+  const copies = grid.source === "copies";
+  const position = (column: Column, cell: Cell) => cell.episodeNumber - column.firstEpisodeNumber + 1;
+  const rows = Math.max(0, ...columns.flatMap((column) => column.cells.map((cell) => position(column, cell))));
+  const wrapped = columns.some((column) => column.firstEpisodeNumber > 1);
+  const aired = columns.flatMap((column) => column.cells.filter((cell) => cell.state !== "unaired"));
+  const ratedCount = aired.filter((cell) => controls.ratingOf(cell.tmdbEpisodeId) !== null).length;
+  const countLine = copies
+    ? plural(ratedCount, "episode rated", "episodes rated")
+    : `${ratedCount} of ${aired.length} aired episodes rated`;
+  const note = copies ? "Ratings are read-only while the episode list is unavailable."
+    : watchlist ? "Start Watching to rate episodes." : null;
+  const writable = controls.writable;
+
+  function header(column: Column) {
+    const last = Math.max(column.firstEpisodeNumber, ...column.cells.map((cell) => cell.episodeNumber));
+    const chunked = wrapped && columns.filter((one) => one.seasonNumber === column.seasonNumber).length > 1;
+    const first = column.firstEpisodeNumber === 1;
+    const season = seasons.find((one) => one.seasonNumber === column.seasonNumber);
+    const rating = season ? seasonRating(season) : null;
+    const starred = first && favouriteSeason(column.seasonNumber);
+    return (
+      <th key={`${column.seasonNumber}-${column.firstEpisodeNumber}`} scope="col" className="show-rt-season">
+        <span className="show-rt-season-label">
+          S{column.seasonNumber}{chunked && ` · ${column.firstEpisodeNumber}–${last}`}
+          {starred && <><Star aria-hidden="true" className="show-rt-star" /><span className="sr-only">, favourite season</span></>}
+        </span>
+        {column.unavailable ? (
+          <span className="show-rt-season-rating show-rt-none">List unavailable</span>
+        ) : first && !copies && (rating === null
+          ? <span className="show-rt-season-rating show-rt-none">Not rated</span>
+          : <span className="show-rt-season-rating">Season <b>{formatRating(rating)}</b></span>)}
+      </th>
+    );
+  }
+
+  function body(column: Column, row: number) {
+    const cell = column.cells.find((one) => position(column, one) === row);
+    const key = `${column.seasonNumber}-${column.firstEpisodeNumber}`;
+    if (!cell || cell.state === "unaired") return <td key={key}><span className="show-cell show-cell-none" /></td>;
+    const episode = { id: cell.tmdbEpisodeId, seasonNumber: column.seasonNumber, episodeNumber: cell.episodeNumber };
+    const rating = controls.ratingOf(cell.tmdbEpisodeId);
+    const favourite = controls.favouriteEpisode === cell.tmdbEpisodeId;
+    const name = cellName(episode, rating, favourite);
+    const look = {
+      className: cn("show-cell", rating === null && "show-cell-unrated"),
+      "data-band": rating === null ? undefined : band(rating),
+    };
+    const content = (
+      <>
+        {rating === null ? "–" : formatRating(rating)}
+        {favourite && <Star aria-hidden="true" className="show-cell-star" />}
+      </>
+    );
+    if (!writable) return <td key={key} aria-label={name}><span {...look}>{content}</span></td>;
+    return (
+      <td key={key}>
+        <RatingInput episode={episode} trigger={<button type="button" {...look} aria-label={name}>{content}</button>} />
+      </td>
+    );
+  }
+
+  return (
+    <section className="show-ratings" aria-labelledby={titleId}>
+      <div>
+        <h2 id={titleId} className="show-ratings-title">Episode Ratings</h2>
+        <p className="show-ratings-line">{countLine}</p>
+      </div>
+      {note && <p className="show-ratings-note">{note}</p>}
+      {columns.length === 0 ? (
+        <p className="show-ratings-empty">{copies ? "No episode ratings saved yet." : "Nothing has aired to rate yet."}</p>
+      ) : (
+        // A read-only table has no controls, so the scroller itself takes focus for the keyboard to scroll it.
+        <div className="show-rt-scroll" tabIndex={writable ? undefined : 0} role={writable ? undefined : "group"}
+          aria-labelledby={writable ? undefined : titleId}>
+          <table className="show-rt" aria-labelledby={titleId}>
+            <thead>
+              <tr>
+                <th scope="col" className="show-rt-corner">Ep</th>
+                {columns.map(header)}
+              </tr>
+            </thead>
+            <tbody>
+              {Array.from({ length: rows }, (_, index) => index + 1).map((row) => (
+                <tr key={row}>
+                  <th scope="row" className="show-rt-ep">{wrapped ? row : `E${row}`}</th>
+                  {columns.map((column) => body(column, row))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <ul className="show-rt-legend" aria-label="Rating bands">
+        {["Under 5", "5–6.9", "7–7.9", "8–8.9", "9–10"].map((label, index) => (
+          <li key={label}><span className="show-rt-swatch" data-band={index + 1} aria-hidden="true" />{label}</li>
+        ))}
+        <li><Star aria-hidden="true" className="show-rt-star" />Favourite</li>
+      </ul>
+    </section>
+  );
+}

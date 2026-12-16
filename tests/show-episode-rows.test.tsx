@@ -211,7 +211,8 @@ test("AC11b: on touch, a \"⋯\" button opens the row's actions as a menu", asyn
 
   await user.click(more);
   const menu = await screen.findByRole("menu");
-  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Tick Up to Here"]);
+  // F6 slice 4: an unrated aired episode's menu offers Rate too (tests/show-ratings.test.tsx).
+  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Tick Up to Here", "Rate"]);
   await user.click(within(menu).getByRole("menuitem", { name: "Tick Up to Here" }));
   expect(Object.fromEntries(upTo.mock.calls[0][0])).toEqual({ id: SHOW_ID, seasonNumber: "2", tmdbEpisodeId: "1203" });
   expect(box("S2E3 · Attic Window").checked).toBe(true);
@@ -219,7 +220,7 @@ test("AC11b: on touch, a \"⋯\" button opens the row's actions as a menu", asyn
 
   await user.click(button("S2E1 Actions"));
   const ticked = await screen.findByRole("menu");
-  expect(within(ticked).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Untick from Here"]);
+  expect(within(ticked).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Untick from Here", "Rate"]);
 });
 
 // ---------- AC11l: Tick Up to Season ----------
