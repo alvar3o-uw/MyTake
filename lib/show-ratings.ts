@@ -14,9 +14,11 @@ type RatingColumn = { seasonNumber: number; firstEpisodeNumber: number; unavaila
 const rowsPerColumn = 25;
 
 function wrapColumns(seasonNumber: number, cells: RatingCell[]): RatingColumn[] {
+  const seasonFirstEpisodeNumber = cells.reduce((first, cell) => Math.min(first, cell.episodeNumber), Infinity);
   const columns = new Map<number, RatingColumn>();
   for (const cell of cells) {
-    const firstEpisodeNumber = cell.episodeNumber - (cell.episodeNumber - 1) % rowsPerColumn;
+    const firstEpisodeNumber = seasonFirstEpisodeNumber
+      + Math.floor((cell.episodeNumber - seasonFirstEpisodeNumber) / rowsPerColumn) * rowsPerColumn;
     let column = columns.get(firstEpisodeNumber);
     if (!column) {
       column = { seasonNumber, firstEpisodeNumber, unavailable: false, cells: [] };

@@ -618,6 +618,48 @@ test("F6 AC9 101 episodes wrap every 25 slots with two cold TMDB calls and zero 
   }
 });
 
+test.each([
+  {
+    name: "continuing episodes E63–E136",
+    seasonNumber: 2,
+    windows: [
+      { firstEpisodeNumber: 63, episodeNumbers: Array.from({ length: 25 }, (_, index) => 63 + index) },
+      { firstEpisodeNumber: 88, episodeNumbers: Array.from({ length: 25 }, (_, index) => 88 + index) },
+      { firstEpisodeNumber: 113, episodeNumbers: Array.from({ length: 24 }, (_, index) => 113 + index) },
+    ],
+  },
+  {
+    name: "a single column for E137–E148",
+    seasonNumber: 3,
+    windows: [{ firstEpisodeNumber: 137, episodeNumbers: Array.from({ length: 12 }, (_, index) => 137 + index) }],
+  },
+  {
+    name: "sparse episodes starting at E1",
+    seasonNumber: 1,
+    windows: [
+      { firstEpisodeNumber: 1, episodeNumbers: [1, 3, 25] },
+      { firstEpisodeNumber: 26, episodeNumbers: [28] },
+      { firstEpisodeNumber: 76, episodeNumbers: [76] },
+    ],
+  },
+])("F6 ISSUE-001 ratings windows for $name", async ({ seasonNumber, windows }) => {
+  const id = await entry();
+  const episodes = windows.flatMap(({ episodeNumbers }) =>
+    episodeNumbers.map((number) => episode(number, seasonNumber, number)));
+  const columns = windows.map(({ firstEpisodeNumber, episodeNumbers }) => ({
+    seasonNumber, firstEpisodeNumber, cells: episodeNumbers.map((episodeNumber) => ({ episodeNumber })),
+  }));
+
+  catalog([season(seasonNumber, episodes)]);
+  expect.soft((await dal.getShow(id))?.ratingsGrid).toMatchObject({ source: "catalogue", columns });
+
+  await db.insert(episodeTicks).values(episodes.map(({ id: tmdbEpisodeId, episode_number: episodeNumber }) => ({
+    entryId: id, userId: owner, tmdbEpisodeId, seasonNumber, episodeNumber, rating: 86, verifiedAt: daysAgo(1),
+  })));
+  outage();
+  expect((await dal.getShow(id))?.ratingsGrid).toMatchObject({ source: "copies", columns });
+});
+
 test("F6 AC9 the first show read returns corrected favourite copies and hides missing ones", async () => {
   const stored = daysAgo(2);
   const id = await entry({
@@ -656,7 +698,7 @@ test("F6 AC14 outage returns only fresh rated copies and disables rating and sta
     source: "copies", writesAvailable: false, progressRevision: 7,
     favouriteEpisode: { tmdbEpisodeId: 21, seasonNumber: null, episodeNumber: null, name: null },
     favouriteSeason: { tmdbSeasonId: 703, seasonNumber: null },
-    columns: [{ seasonNumber: 2, firstEpisodeNumber: 26, unavailable: false, cells: [
+    columns: [{ seasonNumber: 2, firstEpisodeNumber: 28, unavailable: false, cells: [
       { tmdbEpisodeId: 21, episodeNumber: 28, state: "rated", rating: 86 },
     ] }],
   });
