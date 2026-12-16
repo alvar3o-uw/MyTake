@@ -2,10 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import {
-  addEntry, deleteEntry, entryPage, getShowSeason, markSeasonWatched, rateSeason, saveEntryField, saveShowEdits, setShowStatus,
-  tickEpisode, tickUpToHere, tickUpToSeason, untickEpisode, untickFromHere, updateEntry, type Entry,
+  addEntry, deleteEntry, entryPage, getShowSeason, markSeasonWatched, rateEpisode, rateSeason, saveEntryField, saveShowEdits, setShowStatus,
+  setFavouriteEpisode, setFavouriteSeason, tickEpisode, tickUpToHere, tickUpToSeason, untickEpisode, untickFromHere,
+  updateEntry, type Entry,
 } from "../../lib/dal";
 import { databaseErrorCode } from "../../lib/db/errors";
+import type { UntickConfirmation } from "../../lib/entry-input";
 import { parseLibraryQuery, type LibrarySearchParams } from "../../lib/library-query";
 
 function refreshLibrary<Result extends { ok: true; entry: Entry } | { ok: false }>(result: Result, refreshShow = false) {
@@ -51,8 +53,8 @@ export async function tickEpisodeAction(form: FormData) {
   return refreshLibrary(await tickEpisode(Object.fromEntries(form)), true);
 }
 
-export async function untickEpisodeAction(form: FormData) {
-  return refreshLibrary(await untickEpisode(Object.fromEntries(form)), true);
+export async function untickEpisodeAction(form: FormData, confirmation?: UntickConfirmation) {
+  return refreshLibrary(await untickEpisode({ ...Object.fromEntries(form), confirmation }), true);
 }
 
 export async function markSeasonWatchedAction(form: FormData) {
@@ -63,8 +65,8 @@ export async function tickUpToHereAction(form: FormData) {
   return refreshLibrary(await tickUpToHere(Object.fromEntries(form)), true);
 }
 
-export async function untickFromHereAction(form: FormData) {
-  return refreshLibrary(await untickFromHere(Object.fromEntries(form)), true);
+export async function untickFromHereAction(form: FormData, confirmation?: UntickConfirmation) {
+  return refreshLibrary(await untickFromHere({ ...Object.fromEntries(form), confirmation }), true);
 }
 
 export async function tickUpToSeasonAction(form: FormData) {
@@ -73,6 +75,18 @@ export async function tickUpToSeasonAction(form: FormData) {
 
 export async function rateSeasonAction(form: FormData) {
   return refreshLibrary(await rateSeason(Object.fromEntries(form)), true);
+}
+
+export async function rateEpisodeAction(form: FormData) {
+  return refreshLibrary(await rateEpisode(Object.fromEntries(form)), true);
+}
+
+export async function setFavouriteEpisodeAction(form: FormData) {
+  return refreshLibrary(await setFavouriteEpisode(Object.fromEntries(form)), true);
+}
+
+export async function setFavouriteSeasonAction(form: FormData) {
+  return refreshLibrary(await setFavouriteSeason(Object.fromEntries(form)), true);
 }
 
 /** A season the show page opens: getShowSeason checks the session, ownership and input itself. */

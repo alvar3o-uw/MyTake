@@ -347,7 +347,7 @@ test("a season rating's save failure keeps the box open with the error", async (
 });
 
 test("the Watchlist confirm gives both counts; Cancel changes nothing; OK resubmits; a stale confirm asks again (AC7)", async () => {
-  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, progressRevision: 7 });
+  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 7 });
   const { user } = await renderShow(watching);
   const status = screen.getByRole("group", { name: "Status" });
 
@@ -362,8 +362,8 @@ test("the Watchlist confirm gives both counts; Cancel changes nothing; OK resubm
   expect(setStatus).toHaveBeenCalledTimes(1);
   expect(within(status).getByRole("button", { name: "Watching" }).getAttribute("aria-pressed")).toBe("true");
 
-  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, progressRevision: 7 });
-  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 6, seasonRatingCount: 1, progressRevision: 8 });
+  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 7 });
+  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 6, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 8 });
   setStatus.mockResolvedValueOnce({ ok: true, entry: entry("watchlist") });
   await user.click(within(status).getByRole("button", { name: "Watchlist" }));
   dialog = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
@@ -382,7 +382,7 @@ test("the Watchlist confirm gives both counts; Cancel changes nothing; OK resubm
 });
 
 test("the confirm ignores a click in its first 400 ms (craft.md's double-click Ban)", async () => {
-  setStatus.mockResolvedValue({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, progressRevision: 7 });
+  setStatus.mockResolvedValue({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 7 });
   const { user } = await renderShow(watching);
 
   await user.click(within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Watchlist" }));
@@ -562,7 +562,7 @@ function addShowStyles() {
 }
 
 test("the Watchlist confirm starts on Cancel and keeps Tab and Shift+Tab inside it (S-2)", async () => {
-  setStatus.mockResolvedValue({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, progressRevision: 7 });
+  setStatus.mockResolvedValue({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 7 });
   const { user } = await renderShow(watching);
 
   await user.click(within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Watchlist" }));
@@ -585,8 +585,8 @@ test("the Watchlist confirm starts on Cancel and keeps Tab and Shift+Tab inside 
 });
 
 test("after a stale reply the confirm puts focus back on Cancel, so Tab stays inside (S-2)", async () => {
-  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, progressRevision: 7 });
-  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 6, seasonRatingCount: 1, progressRevision: 8 });
+  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 7 });
+  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 6, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 8 });
   const { user } = await renderShow(watching);
 
   await user.click(within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Watchlist" }));

@@ -25,9 +25,8 @@ export const addEntryInput = z.object({
   tmdbId: positiveInteger,
 }).and(entryFields);
 
-const entryRevision = entryKey.extend({
-  progressRevision: formInteger.pipe(z.number().int().min(0).max(2_147_483_647)).optional(),
-});
+const progressRevision = formInteger.pipe(z.number().int().min(0).max(2_147_483_647));
+const entryRevision = entryKey.extend({ progressRevision: progressRevision.optional() });
 export const updateEntryInput = entryRevision.and(entryFields);
 export const saveEntryFieldInput = z.discriminatedUnion("field", [
   entryKey.extend({ field: z.literal("rating"), value: rating }),
@@ -43,10 +42,22 @@ export const saveShowEditsInput = entryKey.extend({
 
 const episodeKey = entryKey.extend({ seasonNumber: positiveInteger, tmdbEpisodeId: positiveInteger });
 const seasonKey = entryKey.extend({ seasonNumber: positiveInteger, tmdbSeasonId: positiveInteger });
+const untickOperation = z.enum(["untick", "untick-from"]);
+const untickConfirmation = episodeKey.extend({
+  operation: untickOperation,
+  progressRevision,
+  tickIds: z.array(z.string().min(1)),
+});
+export type UntickConfirmation = z.output<typeof untickConfirmation>;
+
 export const showProgressInput = z.discriminatedUnion("operation", [
-  z.object({ operation: z.enum(["tick", "untick", "tick-up-to", "untick-from"]), input: episodeKey }),
+  z.object({ operation: z.enum(["tick", "tick-up-to"]), input: episodeKey }),
+  z.object({ operation: untickOperation, input: episodeKey.extend({ confirmation: untickConfirmation.optional() }) }),
   z.object({ operation: z.enum(["mark-season", "tick-up-to-season"]), input: seasonKey }),
   z.object({ operation: z.literal("rate-season"), input: seasonKey.extend({ rating }) }),
+  z.object({ operation: z.literal("rate-episode"), input: episodeKey.extend({ rating }) }),
+  z.object({ operation: z.literal("favourite-episode"), input: episodeKey }),
+  z.object({ operation: z.literal("favourite-season"), input: seasonKey.extend({ progressRevision: progressRevision.optional() }) }),
 ]);
 export type ShowProgressInput = z.output<typeof showProgressInput>;
 

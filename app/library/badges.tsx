@@ -1,5 +1,5 @@
 // The library's parts: the library screen uses them live, and the landing's sample uses them as read-only pictures.
-import { Circle, CircleCheck, Contrast } from "lucide-react";
+import { Circle, CircleCheck, Contrast, Star } from "lucide-react";
 import { formatRating, parseRatingInput } from "@/lib/rating-input";
 import { cn } from "@/lib/utils";
 import type { CatalogTitle } from "@/lib/tmdb";
@@ -96,10 +96,38 @@ export function QuoteMark({ className }: { className?: string }) {
   );
 }
 
-/** An entry's words beside its poster: title, year · medium, a show's progress and its label (Caught Up, New Episode,
- *  New Season), status chip, score ring and the take bubble. */
+type ShowExtra = NonNullable<LibraryItem["showExtras"]>[number];
+
+/** A show card's favourite or top-rated episode or season line (F6 AC11, in the order listLibrary gives them). */
+function ShowExtraLine({ extra }: { extra: ShowExtra }) {
+  if (extra.kind === "top-rated-episode") {
+    return (
+      <span className="lib-extra">
+        <span className="sr-only">Top-rated episode </span>S{extra.seasonNumber}E{extra.episodeNumber} · <b className="lib-extra-figure">{formatRating(extra.rating)}</b>
+      </span>
+    );
+  }
+  if (extra.kind === "top-rated-season") {
+    return (
+      <span className="lib-extra">
+        <span className="sr-only">Top-rated season </span>Season {extra.seasonNumber} · <b className="lib-extra-figure">{formatRating(extra.rating)}</b>
+      </span>
+    );
+  }
+  return (
+    <span className="lib-extra">
+      <Star aria-hidden="true" className="lib-extra-star" />
+      {extra.kind === "favourite-episode"
+        ? <><span className="sr-only">Favourite episode </span>{extra.label}</>
+        : <><span className="sr-only">Favourite season </span>Season {extra.seasonNumber}</>}
+    </span>
+  );
+}
+
+/** An entry's words beside its poster: title, year · medium, a show's progress, its favourite or top season lines and
+ *  its label (Caught Up, New Episode, New Season), status chip, score ring and the take bubble. */
 export function EntryBody({ item }: {
-  item: Pick<LibraryItem, "status" | "rating" | "take" | "title" | "progress" | "progressLabel">;
+  item: Pick<LibraryItem, "status" | "rating" | "take" | "title" | "progress" | "progressLabel" | "showExtras">;
 }) {
   const { title } = item;
   return (
@@ -110,6 +138,7 @@ export function EntryBody({ item }: {
         {item.status === "watching" && item.progress && (
           <span className="lib-progress">Watched Up to {item.progress}</span>
         )}
+        {item.showExtras?.map((extra) => <ShowExtraLine key={extra.kind} extra={extra} />)}
         <CardLabel label={item.progressLabel ?? null} />
         <span className="lib-badges">
           <StatusChip status={item.status} />

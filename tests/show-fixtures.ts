@@ -18,6 +18,7 @@ export function episode(seasonNumber: number, episodeNumber: number, name: strin
     overview: null,
     aired: airDate !== null && airDate <= "2026-12-12",
     ticked,
+    rating: null,
   };
 }
 
@@ -61,6 +62,10 @@ export const watching: ShowView = {
   tickedCount: 5,
   progressLabel: null,
   unavailable: false,
+  ratingsGrid: {
+    source: "catalogue", columns: [],
+    favouriteEpisode: null, favouriteSeason: null,
+  },
 };
 
 /** Watched with a new season: every tick in S1, S2 aired since. */

@@ -1,0 +1,114 @@
+"use client";
+
+import { useRef, useState, useTransition } from "react";
+import type { setFavouriteSeasonAction } from "@/app/actions/entries";
+import { FOCUS_RING, keepTabInside, useConfirmArmed } from "@/app/library/status-confirm";
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import type { FavouriteEntry } from "./ratings";
+
+/** What an untick's "confirm-needed" reply asks (AC4): its words and the repeat that carries the server's
+ *  confirmation. */
+export type UntickAsk = { title: string; description: string; confirm: () => void };
+
+/** The untick confirm (AC4), the Watchlist confirm's look: "Untick S2E4?" with "Its rating 9.6 goes too.", or "Untick 6
+ *  episodes?" with "3 ratings go too."; Untick sends the repeat (it ignores clicks for its first 400ms), Cancel changes
+ *  nothing. Focus starts on Cancel and returns to the tick or action that asked. */
+export function UntickConfirm({ ask, onClose }: { ask: UntickAsk | null; onClose: () => void }) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  const armed = useConfirmArmed(ask);
+  const [shown, setShown] = useState(ask);
+  if (ask && ask !== shown) setShown(ask); // keep the words while the dialog fades out
+  return (
+    <AlertDialog open={ask !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <AlertDialogContent initialFocus={cancel} onKeyDown={keepTabInside}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{shown?.title}</AlertDialogTitle>
+          <AlertDialogDescription>{shown?.description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel ref={cancel} className={FOCUS_RING}>Cancel</AlertDialogCancel>
+          <Button
+            variant="destructive"
+            className={cn(FOCUS_RING, "focus:outline-destructive")}
+            onClick={() => {
+              if (!armed || !ask) return;
+              onClose();
+              ask.confirm();
+            }}
+          >
+            Untick
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+export type SeasonTie = { seasons: { seasonNumber: number; tmdbSeasonId: number }[]; progressRevision: number };
+type PickResult = Awaited<ReturnType<typeof setFavouriteSeasonAction>>;
+
+const seasonList = (numbers: number[]) =>
+  numbers.length < 2 ? String(numbers[0]) : `${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`;
+
+/** The tie prompt (AC7): a season rating that ties the top one with no favourite season set asks which is the
+ *  favourite, a button per season and "Not Now" (which saves nothing). The pick carries the tie's progress revision;
+ *  if something changed in another tab meanwhile, it says so under the question and stays open. */
+export function TiePrompt({ tie, pick, onSaved, onClose }: {
+  tie: SeasonTie | null;
+  pick: (season: SeasonTie["seasons"][number], progressRevision: number) => Promise<PickResult | null>;
+  onSaved: (entry: FavouriteEntry) => void;
+  onClose: () => void;
+}) {
+  const notNow = useRef<HTMLButtonElement>(null);
+  const [shown, setShown] = useState(tie);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, startPick] = useTransition();
+  if (tie && tie !== shown) {
+    setShown(tie);
+    setError(null);
+  }
+  const numbers = shown?.seasons.map(({ seasonNumber }) => seasonNumber) ?? [];
+
+  function choose(season: SeasonTie["seasons"][number]) {
+    if (!shown || busy) return;
+    startPick(async () => {
+      const result = await pick(season, shown.progressRevision).catch(() => null);
+      startPick(() => {
+        if (result?.ok) {
+          onSaved(result.entry);
+          onClose();
+        } else {
+          setError(result?.error === "stale-progress"
+            ? "Something changed in another tab. Try again."
+            : "Couldn't save. Check your connection and try again.");
+        }
+      });
+    });
+  }
+
+  return (
+    <AlertDialog open={tie !== null} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+      <AlertDialogContent initialFocus={notNow} onKeyDown={keepTabInside}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Seasons {seasonList(numbers)} share your top rating.</AlertDialogTitle>
+          <AlertDialogDescription>Which is your favourite?</AlertDialogDescription>
+          {error && <p role="alert" className="lib-confirm-stale">{error}</p>}
+        </AlertDialogHeader>
+        <AlertDialogFooter className="show-tie-actions">
+          {shown?.seasons.map((season) => (
+            <Button key={season.tmdbSeasonId} variant="outline" className={FOCUS_RING} disabled={busy}
+              aria-busy={busy || undefined} onClick={() => choose(season)}>
+              Season {season.seasonNumber}
+            </Button>
+          ))}
+          <AlertDialogCancel ref={notNow} disabled={busy} className={FOCUS_RING}>Not Now</AlertDialogCancel>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}

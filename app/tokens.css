@@ -24,6 +24,18 @@
   --mt-destructive: #ff6b6b; /* Delete, its confirm, and error text */
   --mt-on-destructive: #1f0606;
   --mt-scrim: rgb(0 0 0 / 0.6);
+  /* The show page's rating bands (F6 contract): a faint tint behind each episode's figure, the band's colour on it.
+     Every figure is 4.5:1 or more on its tint over the surface (5.5 to 13.2:1); the number always shows (WCAG 1.4.1). */
+  --mt-band-1-bg: rgb(255 107 107 / 0.13); /* under 5: the destructive red, softened */
+  --mt-band-1-fg: #ff9b9b;
+  --mt-band-2-bg: rgb(227 194 107 / 0.12); /* 5–6.9: amber */
+  --mt-band-2-fg: #e6c675;
+  --mt-band-3-bg: #262626; /* 7–7.9: neutral */
+  --mt-band-3-fg: var(--mt-text);
+  --mt-band-4-bg: rgb(46 196 182 / 0.13); /* 8–8.9: the take's teal */
+  --mt-band-4-fg: #5fd8cb;
+  --mt-band-5-bg: rgb(255 138 61 / 0.17); /* 9–10: MyTake's orange */
+  --mt-band-5-fg: var(--mt-accent);
   --mt-shadow: 0 16px 30px -18px rgb(0 0 0 / 0.95);
 
   /* Fonts (next/font sets the family variables in app/layout.tsx) */

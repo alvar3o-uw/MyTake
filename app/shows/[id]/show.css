@@ -374,6 +374,11 @@ button.show-take-empty {
   transition: opacity var(--mt-hover) var(--mt-ease);
 }
 
+/* It leaves after 3 s, fading out (AC12); under reduced motion it goes at once. */
+.show-refusal[data-leaving] {
+  opacity: 0;
+}
+
 /* "Next: S2E6 Attila": the orange tint, like the library's picks. */
 .show-progress .show-next {
   border-color: var(--mt-accent-line);
@@ -418,6 +423,384 @@ button.show-take-empty {
   font-size: var(--mt-size-body);
   font-weight: 700;
   line-height: 1.4;
+}
+
+
+/* ---------- Seasons | Ratings (F6): an ARIA tablist at the top of the column, above "Watched Up to" ---------- */
+.show-tabs {
+  align-self: flex-start;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--mt-space-1);
+  width: 320px;
+  height: auto;
+  padding: var(--mt-space-1);
+  border-radius: var(--mt-radius-pill);
+  background: var(--mt-surface);
+  box-shadow: inset 0 0 0 1px var(--mt-line);
+}
+
+.show-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mt-space-2);
+  height: var(--mt-target);
+  padding: 0 var(--mt-space-4);
+  border: 0;
+  border-radius: var(--mt-radius-pill);
+  background: transparent;
+  color: var(--mt-text-2);
+  font: 800 var(--mt-size-body) / 1 var(--mt-body);
+  cursor: pointer;
+  transition: color var(--mt-hover) var(--mt-ease), background-color var(--mt-hover) var(--mt-ease),
+    box-shadow var(--mt-hover) var(--mt-ease);
+}
+
+.show-tab svg {
+  width: 16px;
+  height: 16px;
+}
+
+.show-tab[aria-selected="true"] {
+  background: var(--mt-surface-2);
+  color: var(--mt-text);
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.14);
+}
+
+.show-tab[aria-selected="true"] svg {
+  color: var(--mt-accent);
+}
+
+.show-tab:focus-visible {
+  outline: var(--mt-focus);
+  outline-offset: var(--mt-focus-offset);
+}
+
+.show-tab:active:not(:focus-visible) {
+  transform: scale(0.98);
+}
+
+/* Each view's cards, 24px apart like the column's. */
+.show-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mt-space-6);
+  font-size: inherit;
+}
+
+.show-tabpanel:focus-visible {
+  outline: var(--mt-focus);
+  outline-offset: var(--mt-focus-offset);
+}
+
+/* ---------- The Ratings tab: a surface card with the table and its legend ---------- */
+.show-ratings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mt-space-5);
+  min-width: 0;
+  padding: var(--mt-space-6);
+  border-radius: var(--mt-radius-card);
+  background: var(--mt-surface);
+}
+
+.show-ratings-title {
+  margin: 0;
+  color: var(--mt-text);
+  font: 600 var(--mt-size-title) / 1.2 var(--mt-display);
+}
+
+.show-ratings-line,
+.show-ratings-note,
+.show-ratings-empty {
+  margin: 2px 0 0;
+  color: var(--mt-text-2);
+  font-size: var(--mt-size-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.show-ratings-note,
+.show-ratings-empty {
+  margin: 0;
+}
+
+/* Scrolls sideways when the seasons outgrow the card (the page never does); the episode column stays pinned. */
+.show-rt-scroll {
+  overflow-x: auto;
+  margin: 0 calc(-1 * var(--mt-space-1));
+  border-radius: var(--mt-radius-field);
+}
+
+.show-rt-scroll:focus-visible {
+  outline: var(--mt-focus);
+  outline-offset: var(--mt-focus-offset);
+}
+
+.show-rt {
+  border-collapse: separate;
+  border-spacing: var(--mt-space-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.show-rt th,
+.show-rt td {
+  padding: 0;
+}
+
+/* Pinned where it starts: the table's 4px border spacing puts it 4px in from the scroller's edge (the scroller's -4px
+   margin lines the cells up with the title), so it sticks at 4px, and its shadow covers that strip as cells pass under. */
+.show-rt-corner,
+.show-rt-ep {
+  position: sticky;
+  left: var(--mt-space-1);
+  z-index: 1;
+  width: 52px;
+  min-width: 52px;
+  background: var(--mt-surface);
+  box-shadow: calc(-1 * var(--mt-space-1)) 0 0 var(--mt-surface);
+  color: var(--mt-text-2);
+  font: 700 var(--mt-size-meta) / 1 var(--mt-body);
+  text-align: left;
+}
+
+.show-rt-corner {
+  vertical-align: bottom;
+  padding-bottom: 6px;
+}
+
+.show-rt-season {
+  width: 120px;
+  min-width: 120px;
+  padding: 0 0 var(--mt-space-2);
+  text-align: center;
+  vertical-align: bottom;
+  font-weight: inherit;
+}
+
+.show-rt-season-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--mt-text);
+  font: 600 18px / 1.2 var(--mt-display);
+  white-space: nowrap;
+}
+
+.show-rt-star {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  fill: var(--mt-accent);
+  stroke: none;
+}
+
+.show-rt-season-rating {
+  display: block;
+  margin-top: 2px;
+  color: var(--mt-text-2);
+  font: 700 var(--mt-size-chip) / 1.2 var(--mt-body);
+}
+
+.show-rt-season-rating b {
+  color: var(--mt-accent);
+  font: 600 15px / 1 var(--mt-display);
+}
+
+.show-rt-none {
+  color: var(--mt-text-3);
+}
+
+/* Cells: rated wears its band with the figure; aired unrated a 1px edge and a dash; no episode or unaired a dim slot. */
+.show-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: var(--mt-target);
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--mt-surface);
+  color: var(--mt-text);
+  font: 600 var(--mt-size-body) / 1 var(--mt-display);
+  font-variant-numeric: tabular-nums;
+}
+
+button.show-cell {
+  cursor: pointer;
+  transition: box-shadow 150ms var(--mt-ease), transform 100ms var(--mt-ease);
+}
+
+.show-cell:focus-visible {
+  outline: var(--mt-focus);
+  outline-offset: 2px;
+}
+
+.show-cell:active:not(:focus-visible) {
+  transform: scale(0.98);
+  transition: transform 100ms var(--mt-ease);
+}
+
+.show-cell[data-band="1"], .show-rt-swatch[data-band="1"], .show-ep-rating[data-band="1"] { --band-bg: var(--mt-band-1-bg); --band-fg: var(--mt-band-1-fg); }
+.show-cell[data-band="2"], .show-rt-swatch[data-band="2"], .show-ep-rating[data-band="2"] { --band-bg: var(--mt-band-2-bg); --band-fg: var(--mt-band-2-fg); }
+.show-cell[data-band="3"], .show-rt-swatch[data-band="3"], .show-ep-rating[data-band="3"] { --band-bg: var(--mt-band-3-bg); --band-fg: var(--mt-band-3-fg); }
+.show-cell[data-band="4"], .show-rt-swatch[data-band="4"], .show-ep-rating[data-band="4"] { --band-bg: var(--mt-band-4-bg); --band-fg: var(--mt-band-4-fg); }
+.show-cell[data-band="5"], .show-rt-swatch[data-band="5"], .show-ep-rating[data-band="5"] { --band-bg: var(--mt-band-5-bg); --band-fg: var(--mt-band-5-fg); }
+
+.show-cell[data-band] {
+  background: var(--band-bg);
+  color: var(--band-fg);
+}
+
+.show-cell-unrated {
+  box-shadow: inset 0 0 0 1px var(--mt-line-strong);
+  color: var(--mt-text-3);
+  font: 700 var(--mt-size-body) / 1 var(--mt-body);
+}
+
+/* Surface-2 at 50%, so the empty slot reads as a dim tile on the card's surface (the approved sketch). */
+.show-cell-none {
+  background: var(--mt-surface-2);
+  opacity: 0.5;
+}
+
+.show-cell-star {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  width: 10px;
+  height: 10px;
+  fill: var(--mt-accent);
+  stroke: none;
+}
+
+/* The legend: a swatch and label per band, then the favourite star; 13px, wrapping. */
+.show-rt-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mt-space-2) var(--mt-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--mt-text-2);
+  font: 700 var(--mt-size-chip) / 1.2 var(--mt-body);
+}
+
+.show-rt-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.show-rt-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--band-bg);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--band-fg) 50%, transparent);
+}
+
+/* ---------- The rating input: a popover over its cell or row, the Sort list's surface; no motion ---------- */
+.show-rate-pop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mt-space-3);
+  width: min(296px, calc(100vw - 2 * var(--mt-gutter)));
+  padding: var(--mt-space-4);
+  border: 1.5px solid var(--mt-line-strong);
+  border-radius: var(--mt-space-6);
+  background: var(--mt-surface);
+  color: var(--mt-text);
+  font-size: var(--mt-size-body);
+  box-shadow: 0 24px 48px -24px rgb(0 0 0 / 0.9);
+  animation: none;
+  transition: none;
+}
+
+.show-rate-pop-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--mt-space-1) var(--mt-space-3);
+}
+
+.show-rate-pop-title {
+  margin: 0;
+  color: var(--mt-text);
+  font: 800 var(--mt-size-meta) / 1.35 var(--mt-body);
+}
+
+.show-rate-pop-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mt-space-2);
+}
+
+.show-rate-pop-row .show-rate-input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.show-rate-pop-error {
+  font-size: var(--mt-size-meta);
+}
+
+/* "Favourite Episode" and the season head's star: pressed wears the orange star and edge. */
+.show-fav-star {
+  width: 16px;
+  height: 16px;
+  fill: none;
+}
+
+.show-fav[aria-pressed="true"],
+.show-season-fav[aria-pressed="true"] {
+  border-color: var(--mt-accent-line);
+}
+
+.show-fav[aria-pressed="true"] .show-fav-star,
+.show-season-fav[aria-pressed="true"] .show-fav-star {
+  color: var(--mt-accent);
+  fill: var(--mt-accent);
+}
+
+.show-season-tools .show-season-fav {
+  flex: none;
+  width: var(--mt-target);
+  padding: 0;
+}
+
+/* A rated row's figure beside its date, in its band colour; it opens the rating input. */
+.show-ep-rating {
+  position: relative;
+  min-height: 24px;
+  padding: 0 var(--mt-space-2);
+  border: 0;
+  border-radius: var(--mt-radius-pill);
+  background: var(--band-bg);
+  color: var(--band-fg);
+  font: 600 var(--mt-size-meta) / 1 var(--mt-display);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.show-ep-rating::before {
+  content: "";
+  position: absolute;
+  inset: -10px -4px;
+}
+
+.show-ep-rating:focus-visible {
+  outline: var(--mt-focus);
+  outline-offset: 2px;
+}
+
+/* The tie prompt: a button per season and "Not Now", wrapping. */
+.show-tie-actions {
+  flex-wrap: wrap;
 }
 
 /* ---------- Season cards ---------- */
@@ -1136,6 +1519,18 @@ button.show-take-empty {
     border-color: var(--mt-accent);
   }
 
+  .show-tab[aria-selected="false"]:hover {
+    color: var(--mt-text);
+  }
+
+  button.show-cell:hover {
+    box-shadow: inset 0 0 0 1.5px var(--mt-line-strong);
+  }
+
+  button.show-cell.show-cell-unrated:hover {
+    box-shadow: inset 0 0 0 1.5px var(--mt-line-hover);
+  }
+
   .show-ring:hover {
     box-shadow: 0 0 0 4px var(--mt-accent-hover);
   }
@@ -1270,9 +1665,26 @@ button.show-take-empty {
     display: none;
   }
 
-  .show-progress {
+  .show-progress,
+  .show-ratings {
     padding: var(--mt-space-5);
     border-radius: var(--mt-space-6);
+  }
+
+  .show-tabs {
+    align-self: stretch;
+    width: auto;
+  }
+
+  .show-rt-corner,
+  .show-rt-ep {
+    width: 44px;
+    min-width: 44px;
+  }
+
+  .show-rt-season {
+    width: 104px;
+    min-width: 104px;
   }
 
   .show-progress-title {
@@ -1375,7 +1787,9 @@ button.show-take-empty {
     transition: none;
   }
 
-  .show-upto:active:not(:focus-visible) {
+  .show-upto:active:not(:focus-visible),
+  .show-cell:active:not(:focus-visible),
+  .show-tab:active:not(:focus-visible) {
     transform: none;
   }
 

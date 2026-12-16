@@ -16,7 +16,8 @@ function toItem(entry: LibraryEntry | LibraryListItem): LibraryItem {
   const { id, mediaType, tmdbId, status, rating, take, title } = entry;
   const progress = "progress" in entry ? entry.progress : null;
   const progressLabel = "progressLabel" in entry ? entry.progressLabel : null;
-  return { id, mediaType, tmdbId, status, rating, take, title, progress, progressLabel };
+  const showExtras = "showExtras" in entry ? entry.showExtras : undefined;
+  return { id, mediaType, tmdbId, status, rating, take, title, progress, progressLabel, showExtras };
 }
 
 // The list streams after the top bar so search and add work while missing titles load.

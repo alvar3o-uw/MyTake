@@ -70,10 +70,10 @@ const addAndWait = (name) => [
 ];
 
 // F5 slice 5's helpers: the show page, reached the way a person does: a show's card, its panel, then the "Open Show"
-// handle (the page slides in). Run through tools/ui-session.mjs started with --seed shows (six real TMDB shows with
+// handle (the page slides in). Run through tools/ui-session.mjs started with --seed shows (seven real TMDB shows with
 // ticks: Severance Watching up to S2E5 with S1 rated, Arcane Watching with only S1 ticked (the nightly job moved it
 // back from Watched when S2 aired: New Season), Mushi-Shi on the Watchlist,
-// Breaking Bad fully watched, Chernobyl Watching up to E3, Stranger Things Watching up to S1E8). The page's writes post
+// Breaking Bad fully watched, Chernobyl Watching up to E3, Stranger Things Watching up to S1E8, Hunter x Hunter Watching up to S1E40 with a 62-episode first season). The page's writes post
 // to /shows/<entry id> (no query), its route loads with a query (?_rsc=…), so a pattern on the bare path catches only
 // the writes.
 const showCard = (name) => `main li > [data-slot="entry-card"]:has-text("${name}")`;
@@ -94,6 +94,22 @@ const actionReply = (body) => ['0:{"a":"$@1","q":"","i":true,"b":"development"}'
 const fieldSaved = actionReply({ ok: true, entry: { id: "00000000-0000-4000-8000-000000000000", mediaType: "tv", status: "watching", rating: null, take: null } });
 const caughtUp = actionReply({ ok: false, error: "caught-up" });
 const ring = "main button.show-ring";
+// F6 slice 4's helpers: the Ratings tab, Severance's first rated cell (S1E1, 8.2 in the seed), S2E4's tick (rated 9.6),
+// and the server's replies the prompts need, mocked so the seeded shows stay as they are: an untick of a rated
+// episode answered "confirm-needed", and a season rating that ties the top one.
+const ratingsTab = 'main [role="tablist"] [role="tab"]:has-text("Ratings")';
+const openRatings = (name) => [...openShow(name), { click: ratingsTab }, { wait: 300 }];
+const firstRatedCell = "main .show-rt tbody tr:first-child td:nth-child(2) button.show-cell[data-band]";
+const ratedTick = 'main .show-eps li:has(.show-ep-code:text-is("S2E4")) input.show-tick';
+const untickConfirm = actionReply({
+  ok: false, error: "confirm-needed", episodeLabel: "S2E4", rating: 96,
+  confirmation: { id: "00000000-0000-4000-8000-000000000000", seasonNumber: 2, tmdbEpisodeId: 1, operation: "untick", progressRevision: 1, tickIds: ["t"] },
+});
+const seasonTie = actionReply({
+  ok: true,
+  entry: { id: "00000000-0000-4000-8000-000000000000", mediaType: "tv", status: "watching", rating: 91, take: null, progressRevision: 1 },
+  seasonTie: { progressRevision: 1, seasons: [{ seasonNumber: 1, tmdbSeasonId: 1 }, { seasonNumber: 2, tmdbSeasonId: 2 }] },
+});
 
 const states = [
   {
@@ -565,6 +581,64 @@ const states = [
       { click: "main li.show-ep-next button.show-ep-more, main li.show-ep-next:not(:has(.show-ep-more)) .show-ep-date" },
       { wait: 300 }],
     ready: { selector: '[role="menu"], main li.show-ep-next:hover .show-upto' },
+  },
+  // ---- F6 slice 4, the same session (--seed shows): Seasons | Ratings, the ratings table, the rating input, the untick
+  // confirm, the tie prompt and the cards' favourite lines. show-ratings-tmdb-down runs with show-tmdb-down's wrong key. ----
+  {
+    name: "show-ratings",
+    route: "/library",
+    steps: openRatings("Severance"),
+    ready: { selector: firstRatedCell },
+    probe: { selector: firstRatedCell, hover: [100, 200], press: [80, 150], state: [150, 300] },
+  },
+  {
+    name: "show-ratings-popover",
+    route: "/library",
+    // Its season is read for the episode's name as the input opens.
+    steps: [...openRatings("Severance"), { click: firstRatedCell }, { wait: 1500 }],
+    ready: { selector: ".show-rate-pop input.show-rate-input:focus" },
+  },
+  {
+    name: "show-ratings-watchlist",
+    route: "/library",
+    steps: openRatings("Mushi-Shi"),
+    ready: { text: "Start Watching to rate episodes." },
+  },
+  {
+    name: "show-ratings-tmdb-down",
+    route: "/library",
+    steps: openRatings("Severance"),
+    ready: { text: "Ratings are read-only while the episode list is unavailable." },
+  },
+  {
+    // Hunter x Hunter's 62-episode first season wraps into columns of 25.
+    name: "show-ratings-wrap",
+    route: "/library",
+    steps: openRatings("Hunter x Hunter"),
+    ready: { selector: 'main .show-rt-season:has-text("26–50")' },
+  },
+  {
+    name: "show-untick-confirm",
+    route: "/library",
+    mock: [{ url: showWrites, status: 200, body: untickConfirm, contentType: "text/x-component" }],
+    steps: [...openShow("Severance"), { click: ratedTick }, { wait: 600 }],
+    ready: { selector: '[role="alertdialog"]:has-text("Its rating 9.6 goes too.") [data-slot="alert-dialog-cancel"]:focus' },
+  },
+  {
+    name: "show-tie-prompt",
+    route: "/library",
+    mock: [{ url: showWrites, status: 200, body: seasonTie, contentType: "text/x-component" }],
+    steps: [...openShow("Severance"), { click: 'role=button[name="Rate Season 2"]' },
+      { fill: ['role=textbox[name="Season 2 Rating"]', "8.8"] }, { press: "Enter" }, { wait: 600 }],
+    ready: { selector: '[role="alertdialog"]:has-text("share your top rating")' },
+  },
+  {
+    // Severance (with a take): only its favourite episode; Hunter x Hunter (no take, no favourites): its top-rated
+    // episode, then its top-rated season.
+    name: "library-show-extras",
+    route: "/library",
+    steps: [settle],
+    ready: { selector: `${showCard("Hunter x Hunter")} .lib-extra:has-text("Season 1 · 9.1")` },
   },
   { name: "library-show-progress", route: "/library", steps: [settle], ready: { text: "Watched Up to S2E5" } },
   { name: "library-show-one-season", route: "/library", steps: [settle], ready: { text: "Watched Up to Ep 3" } },

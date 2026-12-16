@@ -732,6 +732,32 @@ a.lib-entry:active:not(:focus-visible) {
   font-variant-numeric: tabular-nums;
 }
 
+/* A show's favourite episode or season, or its top-rated season (F6 AC11): 14px text-2 lines under the progress, the
+   star and the top season's figure orange. */
+.lib-extra {
+  margin-top: var(--mt-space-1);
+  color: var(--mt-text-2);
+  font-size: var(--mt-size-meta);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.lib-extra-star {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: -1px;
+  width: 13px;
+  height: 13px;
+  fill: var(--mt-accent);
+  stroke: none;
+}
+
+.lib-extra-figure {
+  color: var(--mt-accent);
+  font: 600 var(--mt-size-meta) / 1 var(--mt-display);
+}
+
 /* A show's P4 label under the meta and progress (F5b AC11i, the show page's look): Caught Up wears the calm "All
    Watched" look (surface-2, text-2, the orange check dot); New Episode and New Season the orange tint. A label that
    comes or goes with a state change fades (200ms); on load it's simply there. */
@@ -1208,6 +1234,13 @@ a.lib-entry:active:not(:focus-visible) {
   color: var(--mt-text);
   font-size: var(--mt-size-body);
   line-height: 1.4;
+}
+
+/* "Untick an episode to move back to Watching" fades out after 3 s (AC12, 200ms); under reduced motion it goes at
+   once (useExpiring never sets data-leaving). */
+.lib-alert[data-leaving] {
+  opacity: 0;
+  transition: opacity var(--mt-fade) var(--mt-ease);
 }
 
 .lib-delete-row {

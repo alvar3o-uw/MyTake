@@ -409,7 +409,7 @@ test.each([
 // Watchlist confirm still moves the entry to Watchlist (it sent the refreshed status with a cleared rating).
 test("an unsaved status pick, and an open Watchlist confirm, survive a status change from elsewhere", async () => {
   const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
-  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, progressRevision: 3 });
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 3 });
   update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watchlist", rating: null, take: null } });
   const user = userEvent.setup();
   let view!: ReturnType<typeof render>;
@@ -534,7 +534,7 @@ test("editing a movie to Watched saves directly", async () => {
 
 test("an open Watchlist confirm sends Watchlist after two status changes from elsewhere", async () => {
   const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
-  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, progressRevision: 3 });
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 3 });
   update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watchlist", rating: null, take: null } });
   const { user, dialog, refresh } = await openShow(show);
 

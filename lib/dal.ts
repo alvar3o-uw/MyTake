@@ -14,12 +14,16 @@ import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
 import { entries, episodeTicks, seasonRatings, titles } from "./db/schema";
 import { inTransaction } from "./db/transaction";
-import { addEntryInput, entryKey, saveEntryFieldInput, saveShowEditsInput, searchQuery, showProgressInput, showStatusInput, updateEntryInput, type ShowProgressInput } from "./entry-input";
+import {
+  addEntryInput, entryKey, saveEntryFieldInput, saveShowEditsInput, searchQuery, showProgressInput, showStatusInput,
+  updateEntryInput, type ShowProgressInput, type UntickConfirmation,
+} from "./entry-input";
 import type { LibraryQuery } from "./library-query";
 import { countAccountOperation } from "./rate-limit";
 import { readSession } from "./session";
-import { correctShowCopies } from "./show-copies";
+import { correctShowCopies, eligibleSeasonRatings } from "./show-copies";
 import { airedTicks, allAiredEpisodesTicked, hasAired, insertTicks, tickedEpisodeIds, type TickCopy } from "./show-progress";
+import { catalogueRatingColumns, copiedRatingColumns, type CopiedEpisodeRating } from "./show-ratings";
 import {
   checkTitle, getSeasonEpisodes, getShowCatalog, getShowEpisodeLists, getShowEpisodeRange, getShowSeasonSummary,
   getTitleDetails, posterUrl, searchTitles, TmdbError, type CatalogTitle,
@@ -81,10 +85,14 @@ async function requireUserId() {
 }
 
 type StoredEntry = typeof entries.$inferSelect;
-export type Entry = Omit<StoredEntry, "sweepNewSeason">;
+export type Entry = Omit<StoredEntry, "sweepNewSeason" | keyof FavouriteFields>;
 export type LibraryEntry = Entry & { title: CatalogTitle | null };
 type ProgressLabel = "Caught up" | "New episode" | "New season" | null;
-export type LibraryListItem = LibraryEntry & { progress: string | null; progressLabel: ProgressLabel };
+type ShowCardExtra = { kind: "favourite-episode"; label: string }
+  | { kind: "favourite-season"; seasonNumber: number }
+  | { kind: "top-rated-episode"; seasonNumber: number; episodeNumber: number; rating: number }
+  | { kind: "top-rated-season"; seasonNumber: number; rating: number };
+export type LibraryListItem = LibraryEntry & { progress: string | null; progressLabel: ProgressLabel; showExtras?: ShowCardExtra[] };
 export type LibraryListing<Item = LibraryListItem> = { items: Item[]; total: number; page: number; pageCount: number };
 type StoredTitle = typeof titles.$inferSelect;
 type SampleEntry = Pick<Entry, "mediaType" | "tmdbId" | "status" | "rating" | "take">;
@@ -92,12 +100,24 @@ export type SearchResult = CatalogTitle & { logged: boolean; entryId: string | n
 export type EntryResult =
   | { ok: true; entry: Entry }
   | { ok: false; error: "invalid-input" | "entry-not-found" | "title-not-found" | "title-unavailable" };
+type FavouriteResult =
+  | { ok: true; entry: Entry & FavouriteFields }
+  | Extract<EntryResult, { ok: false }>
+  | { ok: false; error: "stale-progress" };
+type SeasonTie = { seasons: { seasonNumber: number; tmdbSeasonId: number }[]; progressRevision: number };
+type RateSeasonResult = Extract<EntryResult, { ok: false }> | { ok: true; entry: Entry; seasonTie?: SeasonTie };
+type UntickConfirmationNeeded = { ok: false; error: "confirm-needed"; confirmation: UntickConfirmation };
+type UntickResult = EntryResult | (UntickConfirmationNeeded & { episodeLabel: string; rating: number });
 export type UntickFromHereResult =
   | { ok: true; entry: Entry; deletedTmdbEpisodeIds: number[] }
-  | Extract<EntryResult, { ok: false }>;
+  | Extract<EntryResult, { ok: false }>
+  | (UntickConfirmationNeeded & { episodeRatingCount: number });
 export type UpdateEntryResult = EntryResult
   | { ok: false; error: "caught-up" | "on-watchlist" }
-  | { ok: false; error: "confirm-needed"; tickCount: number; seasonRatingCount: number; progressRevision: number };
+  | {
+    ok: false; error: "confirm-needed"; tickCount: number; seasonRatingCount: number;
+    episodeRatingCount: number; progressRevision: number; clearsFavourites?: true;
+  };
 type SaveEntryFieldResult =
   | { ok: true; entry: Entry }
   | { ok: false; error: "invalid-input" | "entry-not-found" | "on-watchlist" };
@@ -150,11 +170,29 @@ const titleJoin = and(eq(entries.mediaType, titles.mediaType), eq(entries.tmdbId
 const pageSize = 24;
 const storedMedium = { film: "Film", tv: "TV", anime: "Anime" } as const;
 
-function libraryEntry({ entry, title }: { entry: Entry; title: StoredTitle | null }, cutoff: Date): LibraryEntry {
-  return { ...entry, title: readTitle(title, cutoff) };
+function libraryEntry({ entry, title }: { entry: StoredEntry; title: StoredTitle | null }, cutoff: Date): LibraryEntry & FavouriteFields {
+  const { favouriteEpisodeVerifiedAt, favouriteSeasonVerifiedAt } = entry;
+  return {
+    ...entry,
+    ...(favouriteEpisodeVerifiedAt && favouriteEpisodeVerifiedAt < cutoff ? emptyFavouriteEpisodeCopy : {}),
+    ...(favouriteSeasonVerifiedAt && favouriteSeasonVerifiedAt < cutoff ? emptyFavouriteSeasonCopy : {}),
+    title: readTitle(title, cutoff),
+  };
 }
 
-type ShowEpisode = SeasonEpisodes["episodes"][number] & { aired: boolean; ticked: boolean };
+function readFavourites(entry: FavouriteFields) {
+  return {
+    favouriteEpisode: entry.favouriteEpisodeTmdbId === null ? null : {
+      tmdbEpisodeId: entry.favouriteEpisodeTmdbId, seasonNumber: entry.favouriteEpisodeSeason,
+      episodeNumber: entry.favouriteEpisodeNumber, name: entry.favouriteEpisodeName,
+    },
+    favouriteSeason: entry.favouriteSeasonTmdbId === null ? null : {
+      tmdbSeasonId: entry.favouriteSeasonTmdbId, seasonNumber: entry.favouriteSeasonNumber,
+    },
+  };
+}
+
+type ShowEpisode = SeasonEpisodes["episodes"][number] & { aired: boolean; ticked: boolean; rating: number | null };
 type RatedShowSeason = ShowSeason & { aired: boolean; rating: number | null };
 type VisibleTick = { tmdbEpisodeId: number; seasonNumber: number; episodeNumber: number };
 
@@ -172,6 +210,10 @@ export type ShowRead = {
   tickedCount: number;
   progressLabel: ProgressLabel;
   unavailable: boolean;
+  ratingsGrid: ReturnType<typeof readFavourites> & {
+    source: "catalogue" | "copies";
+    columns: ReturnType<typeof catalogueRatingColumns>;
+  };
 };
 
 function ownedShow(userId: string, id: string) {
@@ -197,11 +239,12 @@ async function availableFromTmdb<T>(load: Promise<T>) {
   }
 }
 
-function visibleTickFilter(
-  entry: Pick<Entry, "id" | "userId"> | Pick<typeof entries, "id" | "userId">, cutoff: Date, includeUnaired = false,
-) {
+function tickOwner(entry: Pick<Entry, "id" | "userId"> | Pick<typeof entries, "id" | "userId">) {
+  return and(eq(episodeTicks.entryId, entry.id), eq(episodeTicks.userId, entry.userId));
+}
+
+function usableTickCopy(cutoff: Date, includeUnaired = false) {
   return and(
-    eq(episodeTicks.entryId, entry.id), eq(episodeTicks.userId, entry.userId),
     gte(episodeTicks.verifiedAt, cutoff), includeUnaired
       ? or(isNull(episodeTicks.missingAt), eq(episodeTicks.missingAt, episodeTicks.verifiedAt))
       : isNull(episodeTicks.missingAt),
@@ -209,15 +252,25 @@ function visibleTickFilter(
   );
 }
 
-async function visibleTicks(db: Pick<ReturnType<typeof getDb>, "select">, entry: Entry, cutoff: Date) {
-  const ticks = await db.select({
+async function readShowTicks(db: Pick<ReturnType<typeof getDb>, "select">, entry: Entry, cutoff: Date) {
+  const visible = usableTickCopy(cutoff, true);
+  const rows = await db.select({
     tmdbEpisodeId: episodeTicks.tmdbEpisodeId, seasonNumber: episodeTicks.seasonNumber,
     episodeNumber: episodeTicks.episodeNumber, aired: sql<boolean>`${episodeTicks.missingAt} IS NULL`,
-  }).from(episodeTicks).where(visibleTickFilter(entry, cutoff, true))
+    rating: episodeTicks.rating, visible: sql<boolean>`${visible}`,
+  }).from(episodeTicks).where(and(tickOwner(entry), or(visible, isNotNull(episodeTicks.rating))))
     .orderBy(episodeTicks.seasonNumber, episodeTicks.episodeNumber, episodeTicks.tmdbEpisodeId);
-  return ticks.flatMap(({ aired, ...tick }) =>
-    tick.seasonNumber === null || tick.episodeNumber === null
-      ? [] : [{ ...tick, seasonNumber: tick.seasonNumber, episodeNumber: tick.episodeNumber, aired }]);
+  const ticks: (VisibleTick & { aired: boolean })[] = [];
+  const ratings = new Map<number, number>();
+  const copiedRatings: CopiedEpisodeRating[] = [];
+  for (const { visible, aired, tmdbEpisodeId, seasonNumber, episodeNumber, rating } of rows) {
+    if (rating !== null) ratings.set(tmdbEpisodeId, rating);
+    if (!visible || seasonNumber === null || episodeNumber === null) continue;
+    const tick = { tmdbEpisodeId, seasonNumber, episodeNumber };
+    ticks.push({ ...tick, aired });
+    if (aired && rating !== null) copiedRatings.push({ ...tick, rating });
+  }
+  return { ticks, ratings, copiedRatings };
 }
 
 function readProgressLabel(entry: StoredEntry, airingStatus: string | null): ProgressLabel {
@@ -237,13 +290,16 @@ function showProgress(
   return seasonCount === 1 ? `Ep ${episodeNumber}` : `S${seasonNumber}E${episodeNumber}`;
 }
 
-function episodeStates(list: SeasonEpisodes, ticks: Map<number, VisibleTick>, today: string): ShowEpisode[] {
+function episodeStates(
+  list: SeasonEpisodes, ticks: Map<number, VisibleTick>, ratings: Map<number, number>, today: string,
+): ShowEpisode[] {
   return list.episodes.map((episode) => {
     const tick = ticks.get(episode.id);
     return {
       ...episode,
       aired: hasAired(episode.airDate, today),
       ticked: tick?.seasonNumber === episode.seasonNumber && tick.episodeNumber === episode.episodeNumber,
+      rating: ratings.get(episode.id) ?? null,
     };
   });
 }
@@ -285,14 +341,18 @@ export async function getShow(id: string): Promise<ShowRead | null> {
     const lists = catalogue?.lists ?? [];
     const regular = lists.filter(({ seasonNumber }) => seasonNumber >= 1);
     const complete = catalogue && regular.length === catalogue.seasons.filter(({ seasonNumber }) => seasonNumber >= 1).length;
-    if (catalogue) await correctShowCopies(tx, match, regular, complete ? catalogue.fetchedAt : undefined);
-    const savedTicks = await visibleTicks(tx, row.entry, cutoff);
+    let entry = row.entry;
+    if (catalogue) {
+      await correctShowCopies(tx, match, regular, complete ? catalogue.fetchedAt : undefined);
+      if (entry.favouriteEpisodeTmdbId !== null || entry.favouriteSeasonTmdbId !== null) {
+        [entry] = await tx.select().from(entries).where(match);
+      }
+    }
+    const { ticks: savedTicks, ratings: episodeRatings, copiedRatings } = await readShowTicks(tx, entry, cutoff);
     const ticks = savedTicks.flatMap(({ aired, ...tick }) => aired ? [tick] : []);
-    const ratings = catalogue ? await tx.select().from(seasonRatings).where(and(
-      eq(seasonRatings.entryId, id), eq(seasonRatings.userId, userId), gte(seasonRatings.verifiedAt, cutoff),
-    )) : [];
+    const ratings = catalogue ? await tx.select().from(seasonRatings).where(eligibleSeasonRatings(id, userId, cutoff)) : [];
 
-    const header = libraryEntry(row, cutoff);
+    const header = libraryEntry({ ...row, entry }, cutoff);
     const today = new Date().toISOString().slice(0, 10);
     const ratingById = new Map(ratings.map((rating) => [rating.tmdbSeasonId, rating]));
     const listsByNumber = new Map(lists.map((list) => [list.seasonNumber, list]));
@@ -328,15 +388,22 @@ export async function getShow(id: string): Promise<ShowRead | null> {
     const list = listsByNumber.get(next?.seasonNumber ?? seasons.findLast(({ aired }) => aired)?.seasonNumber ?? -1);
     const openSeason = list
       ? {
-        seasonNumber: list.seasonNumber, episodes: episodeStates(list, tickById, today),
+        seasonNumber: list.seasonNumber, episodes: episodeStates(list, tickById, episodeRatings, today),
         unavailable: false, fetchedAt: list.fetchedAt,
       }
       : null;
+    const unavailable = !catalogue || (!complete && !lists.length);
     return {
       header, seasons, specials, openSeason, ticks, progress, nextEpisode,
       airedCount: complete ? aired.length : null, tickedCount: ticks.length,
-      progressLabel: readProgressLabel(row.entry, header.title ? row.title?.airingStatus ?? null : null),
-      unavailable: !catalogue || (!complete && !catalogue.lists.length),
+      progressLabel: readProgressLabel(entry, header.title ? row.title?.airingStatus ?? null : null),
+      unavailable,
+      ratingsGrid: {
+        ...readFavourites(header),
+        source: unavailable ? "copies" : "catalogue",
+        columns: unavailable ? copiedRatingColumns(copiedRatings)
+          : catalogueRatingColumns(seasons, listsByNumber, today, episodeRatings),
+      },
     };
   });
 }
@@ -367,10 +434,10 @@ export async function getShowSeason(id: string, seasonNumber: number): Promise<S
     const revision = { seasonNumber, progressRevision: entry.progressRevision };
     if (!list) return { ...revision, episodes: [], unavailable: true, fetchedAt: null };
     await correctShowCopies(tx, match, [list]);
-    const ticks = await visibleTicks(tx, entry, titleExpiryCutoff());
+    const { ticks, ratings } = await readShowTicks(tx, entry, titleExpiryCutoff());
     const tickById = new Map(ticks.map((tick) => [tick.tmdbEpisodeId, tick]));
     return {
-      ...revision, episodes: episodeStates(list, tickById, new Date().toISOString().slice(0, 10)),
+      ...revision, episodes: episodeStates(list, tickById, ratings, new Date().toISOString().slice(0, 10)),
       unavailable: false, fetchedAt: list.fetchedAt,
     };
   });
@@ -401,6 +468,34 @@ function libraryOrder(sort: LibraryQuery["sort"], cutoff: Date) {
   return sort === "recent" ? recent : [sql`${entries.rating} desc nulls last`, ...recent];
 }
 
+function showCardExtras(
+  item: LibraryEntry & FavouriteFields, progress: string | null,
+  topEpisode: { seasonNumber: number | null; episodeNumber: number | null; rating: number | null } | null,
+  topSeason: { seasonNumber: number | null; rating: number } | null,
+): ShowCardExtra[] {
+  if (item.status === "watchlist" || (item.status === "watching" && progress === null)) return [];
+  const { favouriteEpisode: episode, favouriteSeason: season } = readFavourites(item);
+  let favouriteEpisode: ShowCardExtra | null = null;
+  if (episode?.seasonNumber != null && episode.episodeNumber != null) {
+    const position = `S${episode.seasonNumber}E${episode.episodeNumber}`;
+    favouriteEpisode = { kind: "favourite-episode", label: episode.name ? `${position} · ${episode.name}` : position };
+  }
+  const favouriteSeason: ShowCardExtra | null = season?.seasonNumber != null
+    ? { kind: "favourite-season", seasonNumber: season.seasonNumber } : null;
+  const ratedEpisode: ShowCardExtra | null = topEpisode?.seasonNumber != null
+    && topEpisode.episodeNumber != null && topEpisode.rating != null
+    ? { kind: "top-rated-episode", seasonNumber: topEpisode.seasonNumber,
+      episodeNumber: topEpisode.episodeNumber, rating: topEpisode.rating } : null;
+  const ratedSeason: ShowCardExtra | null = topSeason?.seasonNumber != null
+    ? { kind: "top-rated-season", seasonNumber: topSeason.seasonNumber, rating: topSeason.rating } : null;
+  if (item.take) {
+    const extra = favouriteEpisode ?? favouriteSeason ?? ratedEpisode ?? ratedSeason;
+    return extra ? [extra] : [];
+  }
+  return [favouriteEpisode ?? ratedEpisode, favouriteSeason ?? (favouriteEpisode ? null : ratedSeason)]
+    .filter((extra) => extra !== null);
+}
+
 export async function listLibrary(query: LibraryQuery, schedule: Scheduler = after): Promise<LibraryListing> {
   const userId = await requireUserId();
   const db = getDb();
@@ -408,8 +503,63 @@ export async function listLibrary(query: LibraryQuery, schedule: Scheduler = aft
   const missing = (reader: Pick<typeof db, "select">) =>
     reader.select({ mediaType: entries.mediaType, tmdbId: entries.tmdbId })
     .from(entries).leftJoin(titles, titleJoin).where(and(owner, isNull(titles.tmdbId)));
+
+  const read = () => inTransaction(db, async (tx) => {
+    const cutoff = titleExpiryCutoff();
+    const where = and(owner, libraryFilters(query, cutoff));
+    const order = libraryOrder(query.sort, cutoff);
+    const ranked = tx.$with("ranked").as(tx.select({
+      id: entries.id, rank: sql`row_number() over (order by ${sql.join(order, sql`, `)})`.as("rank"),
+    }).from(entries).leftJoin(titles, titleJoin).where(where));
+    const summary = tx.$with("summary").as(tx.select({
+      total: count().as("total"), hasMissing: sql<boolean>`exists (${missing(tx)})`.as("has_missing"),
+    }).from(ranked));
+    const lastPage = sql`greatest(1, ceil(${summary.total}::numeric / ${pageSize}))`;
+    const beforePage = sql`(least(${query.page}::numeric, ${lastPage}) - 1) * ${pageSize}`;
+    const paged = tx.select({ id: ranked.id, rank: ranked.rank }).from(ranked)
+      .where(sql`${ranked.rank} > ${beforePage} and ${ranked.rank} <= ${beforePage} + ${pageSize}`).as("paged");
+    const usableEntryTick = and(eq(entries.mediaType, "tv"), tickOwner(entries), usableTickCopy(cutoff));
+    const latest = tx.select({ seasonNumber: episodeTicks.seasonNumber, episodeNumber: episodeTicks.episodeNumber })
+      .from(episodeTicks).where(usableEntryTick)
+      .orderBy(desc(episodeTicks.seasonNumber), desc(episodeTicks.episodeNumber)).limit(1).as("latest_tick");
+    const topEpisode = tx.select({
+      seasonNumber: episodeTicks.seasonNumber, episodeNumber: episodeTicks.episodeNumber, rating: episodeTicks.rating,
+    }).from(episodeTicks).where(and(usableEntryTick, isNotNull(episodeTicks.rating)))
+      .orderBy(desc(episodeTicks.rating), asc(episodeTicks.seasonNumber), asc(episodeTicks.episodeNumber))
+      .limit(1).as("top_rated_episode");
+    const topSeason = tx.select({ seasonNumber: seasonRatings.seasonNumber, rating: seasonRatings.rating })
+      .from(seasonRatings).where(and(eq(entries.mediaType, "tv"),
+        eligibleSeasonRatings(entries.id, entries.userId, cutoff)))
+      .orderBy(desc(seasonRatings.rating), asc(seasonRatings.seasonNumber)).limit(1).as("top_rated_season");
+    const rows = await tx.with(ranked, summary).select({
+      ...libraryColumns, latest: { seasonNumber: latest.seasonNumber, episodeNumber: latest.episodeNumber },
+      topEpisode: { seasonNumber: topEpisode.seasonNumber, episodeNumber: topEpisode.episodeNumber, rating: topEpisode.rating },
+      topSeason: { seasonNumber: topSeason.seasonNumber, rating: topSeason.rating },
+      total: summary.total, hasMissing: summary.hasMissing,
+    }).from(summary).leftJoinLateral(paged, sql`true`).leftJoin(entries, eq(entries.id, paged.id))
+      .leftJoin(titles, titleJoin).leftJoinLateral(latest, sql`true`)
+      .leftJoinLateral(topEpisode, sql`true`).leftJoinLateral(topSeason, sql`true`).orderBy(paged.rank);
+    const { total, hasMissing } = rows[0];
+    const pageCount = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(query.page, pageCount);
+    const items = rows.flatMap((row) => {
+      if (!row.entry) return [];
+      const item = libraryEntry({ entry: row.entry, title: row.title }, cutoff);
+      const seasonCount = item.title ? row.title?.seasonCount ?? null : null;
+      const progress = item.status === "watching" ? showProgress(row.latest, seasonCount) : null;
+      return [{
+        ...item, progress,
+        progressLabel: readProgressLabel(row.entry, item.title ? row.title?.airingStatus ?? null : null),
+        ...(item.mediaType === "tv" ? { showExtras: showCardExtras(item, progress, row.topEpisode, row.topSeason) } : {}),
+      }];
+    });
+    return { hasMissing, listing: { items, total, page, pageCount } };
+  }, { readOnlySnapshot: true });
+
+  const first = await read();
+  let listing = first.listing;
   let deferMissing = false;
-  if ((await missing(db)).length) {
+  if (first.hasMissing) {
     let waitingForLock = false;
     try {
       await inTransaction(db, async (tx) => {
@@ -424,31 +574,8 @@ export async function listLibrary(query: LibraryQuery, schedule: Scheduler = aft
       if (!waitingForLock || databaseErrorCode(error) !== "55P03") throw error;
       deferMissing = true;
     }
+    ({ listing } = await read());
   }
-
-  const cutoff = titleExpiryCutoff();
-  const where = and(owner, libraryFilters(query, cutoff));
-  const listing = await inTransaction(db, async (tx) => {
-    const [{ total }] = await tx.select({ total: count() }).from(entries).leftJoin(titles, titleJoin).where(where);
-    const pageCount = Math.max(1, Math.ceil(total / pageSize));
-    const page = Math.min(query.page, pageCount);
-    const latest = tx.select({ seasonNumber: episodeTicks.seasonNumber, episodeNumber: episodeTicks.episodeNumber })
-      .from(episodeTicks).where(and(eq(entries.mediaType, "tv"), visibleTickFilter(entries, cutoff)))
-      .orderBy(desc(episodeTicks.seasonNumber), desc(episodeTicks.episodeNumber)).limit(1).as("latest_tick");
-    const rows = await tx.select({
-      ...libraryColumns, latest: { seasonNumber: latest.seasonNumber, episodeNumber: latest.episodeNumber },
-    }).from(entries).leftJoin(titles, titleJoin).leftJoinLateral(latest, sql`true`).where(where)
-      .orderBy(...libraryOrder(query.sort, cutoff)).limit(pageSize).offset((page - 1) * pageSize);
-    const items = rows.map((row) => {
-      const item = libraryEntry(row, cutoff);
-      const seasonCount = item.title ? row.title?.seasonCount ?? null : null;
-      return {
-        ...item, progress: item.status === "watching" ? showProgress(row.latest, seasonCount) : null,
-        progressLabel: readProgressLabel(row.entry, item.title ? row.title?.airingStatus ?? null : null),
-      };
-    });
-    return { items, total, page, pageCount };
-  }, { readOnlySnapshot: true });
   refreshTitles(userId, schedule, deferMissing);
   return listing;
 }
@@ -484,18 +611,29 @@ export async function listSampleEntries() {
 }
 
 type EditableFields = Pick<Entry, "status" | "rating" | "take">;
+const emptyFavouriteEpisodeCopy = {
+  favouriteEpisodeSeason: null, favouriteEpisodeNumber: null, favouriteEpisodeName: null, favouriteEpisodeVerifiedAt: null,
+};
+const emptyFavouriteSeasonCopy = { favouriteSeasonNumber: null, favouriteSeasonVerifiedAt: null };
+const emptyFavouriteEpisode = {
+  ...emptyFavouriteEpisodeCopy, favouriteEpisodeTmdbId: null, favouriteEpisodeObservedAt: null, favouriteEpisodeMissing: null,
+};
+const emptyFavouriteSeason = {
+  ...emptyFavouriteSeasonCopy, favouriteSeasonTmdbId: null, favouriteSeasonObservedAt: null, favouriteSeasonMissing: null,
+};
+type FavouriteFields = Pick<StoredEntry, keyof typeof emptyFavouriteEpisode | keyof typeof emptyFavouriteSeason>;
 
 async function saveEntryFields(
   db: Pick<ReturnType<typeof getDb>, "update">,
-  entry: Entry,
-  { status, rating, take }: Partial<EditableFields>,
+  entry: StoredEntry,
+  { status, rating, take, ...favourites }: Partial<EditableFields & FavouriteFields>,
   progressChanged: boolean,
   ticksChanged = progressChanged,
 ) {
   if (!progressChanged && (status === undefined || status === entry.status)
     && (rating === undefined || rating === entry.rating) && (take === undefined || take === entry.take)) return entry;
   const [saved] = await db.update(entries).set({
-    status, rating, take,
+    status, rating, take, ...favourites,
     progressRevision: progressChanged ? sql`${entries.progressRevision} + 1` : undefined,
     sweepNewSeason: ticksChanged || (status !== undefined && status !== "watching") ? null : undefined,
     // Field-only edits leave the entry timestamp alone (AC16).
@@ -607,7 +745,7 @@ async function saveEntryChanges(
   const match = showOnly ? ownedShow(userId, id) : ownedEntry(userId, id)!;
   const needsWatchedEpisodes = (entry: Entry) =>
     entry.mediaType === "tv" && status === "watched" && entry.status !== "watched";
-  let candidate: Entry | undefined;
+  let candidate: StoredEntry | undefined;
   if (status === "watched") {
     [candidate] = await db.select().from(entries).where(match);
     if (!candidate) return { ok: false, error: "entry-not-found" };
@@ -616,7 +754,7 @@ async function saveEntryChanges(
 
   for (;;) {
     const lists = candidate && await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId));
-    const result = await inTransaction<UpdateEntryResult | { retry: Entry }>(db, async (tx) => {
+    const result = await inTransaction<UpdateEntryResult | { retry: StoredEntry }>(db, async (tx) => {
       const [entry] = await tx.select().from(entries).where(match).for("update");
       if (!entry) return { ok: false, error: "entry-not-found" };
       if (status === undefined && entry.status === "watchlist") return { ok: false, error: "on-watchlist" };
@@ -639,18 +777,25 @@ async function saveEntryChanges(
         const [counts] = await tx.select({
           tickCount: tx.$count(episodeTicks, tickMatch),
           seasonRatingCount: tx.$count(seasonRatings, ratingMatch),
+          episodeRatingCount: tx.$count(episodeTicks, and(tickMatch, isNotNull(episodeTicks.rating))),
         }).from(entries).where(match);
-        changed = counts.tickCount > 0 || counts.seasonRatingCount > 0;
+        const clearsFavourites = entry.favouriteEpisodeTmdbId !== null || entry.favouriteSeasonTmdbId !== null;
+        changed = counts.tickCount > 0 || counts.seasonRatingCount > 0 || clearsFavourites;
         const stale = progressRevision !== undefined && entry.progressRevision !== progressRevision;
         if ((changed && entry.progressRevision !== progressRevision) || (stale && entry.status !== "watchlist")) {
-          return { ok: false, error: "confirm-needed", ...counts, progressRevision: entry.progressRevision };
+          return {
+            ok: false, error: "confirm-needed", ...counts,
+            ...(clearsFavourites ? { clearsFavourites: true } : {}), progressRevision: entry.progressRevision,
+          };
         }
         if (changed) {
           await tx.delete(episodeTicks).where(tickMatch);
           await tx.delete(seasonRatings).where(ratingMatch);
         }
       }
-      const fields = status === "watchlist" ? { status, rating: null, take: null } : { status, rating, take };
+      const fields = status === "watchlist"
+        ? { status, rating: null, take: null, ...emptyFavouriteEpisode, ...emptyFavouriteSeason }
+        : { status, rating, take };
       return { ok: true, entry: await saveEntryFields(tx, entry, fields, changed) };
     });
 
@@ -664,9 +809,17 @@ type TickSnapshot =
   | { fresh: Awaited<ReturnType<typeof getShowSeasonSummary>>["fresh"] };
 
 type ProgressChange =
-  | { kind: "tick"; copies: TickCopy[]; observed: SeasonEpisodes[]; snapshot: TickSnapshot }
-  | { kind: "untick"; tmdbEpisodeIds: number[] }
-  | { kind: "rate"; season: SeasonEpisodes; rating: number | null };
+  | {
+    kind: "tick"; copies: TickCopy[]; observed: SeasonEpisodes[]; snapshot: TickSnapshot;
+    episodeRating?: { tmdbEpisodeId: number; value: number | null };
+  }
+  | {
+    kind: "untick"; tmdbEpisodeIds: number[]; episodeLabel?: string;
+    anchor: Omit<UntickConfirmation, "progressRevision" | "tickIds">; confirmation?: UntickConfirmation;
+  }
+  | { kind: "rate-season"; season: SeasonEpisodes; rating: number | null }
+  | { kind: "favourite-episode"; episode: SeasonEpisodes["episodes"][number]; fetchedAt: Date }
+  | { kind: "favourite-season"; season: SeasonEpisodes; progressRevision?: number };
 
 async function resolveProgressChange(tmdbId: number, { operation, input }: ShowProgressInput): Promise<ProgressChange | null> {
   const { seasonNumber } = input;
@@ -675,7 +828,11 @@ async function resolveProgressChange(tmdbId: number, { operation, input }: ShowP
     const episodes = seasons.flatMap((season) => season.episodes);
     const index = episodes.findIndex((episode) =>
       episode.seasonNumber === seasonNumber && episode.id === input.tmdbEpisodeId);
-    return index < 0 ? null : { kind: "untick", tmdbEpisodeIds: episodes.slice(index).map(({ id }) => id) };
+    const { confirmation, ...anchor } = input;
+    return index < 0 ? null : {
+      kind: "untick", tmdbEpisodeIds: episodes.slice(index).map(({ id }) => id),
+      anchor: { operation, ...anchor }, confirmation,
+    };
   }
 
   const membership = await getShowSeasonSummary(tmdbId);
@@ -690,27 +847,48 @@ async function resolveProgressChange(tmdbId: number, { operation, input }: ShowP
 
   if (operation === "untick") {
     const episode = season.episodes.find(({ id }) => id === input.tmdbEpisodeId);
-    return episode ? { kind: "untick", tmdbEpisodeIds: [episode.id] } : null;
+    const { confirmation, ...anchor } = input;
+    return episode ? {
+      kind: "untick", tmdbEpisodeIds: [episode.id], episodeLabel: `S${seasonNumber}E${episode.episodeNumber}`,
+      anchor: { operation, ...anchor }, confirmation,
+    } : null;
   }
 
   const copies = airedTicks(seasons);
   if ("tmdbSeasonId" in input) {
     if (season.id !== input.tmdbSeasonId) return null;
-    if (operation !== "rate-season") return { kind: "tick", copies, observed: seasons, snapshot };
-    return copies.length ? { kind: "rate", season, rating: input.rating } : null;
+    if (operation === "rate-season") return copies.length ? { kind: "rate-season", season, rating: input.rating } : null;
+    if (operation === "favourite-season") {
+      return copies.length ? { kind: "favourite-season", season, progressRevision: input.progressRevision } : null;
+    }
+    return { kind: "tick", copies, observed: seasons, snapshot };
   }
 
   const index = copies.findIndex((episode) =>
     episode.seasonNumber === seasonNumber && episode.tmdbEpisodeId === input.tmdbEpisodeId);
   if (index < 0) return null;
+  if (operation === "favourite-episode") {
+    const episode = season.episodes.find(({ id }) => id === input.tmdbEpisodeId);
+    return episode ? { kind: "favourite-episode", episode, fetchedAt: season.fetchedAt } : null;
+  }
+  if (operation === "rate-episode") {
+    return {
+      kind: "tick", copies: input.rating === null ? [] : [copies[index]], observed: seasons, snapshot,
+      episodeRating: { tmdbEpisodeId: input.tmdbEpisodeId, value: input.rating },
+    };
+  }
   return operation === "tick-up-to"
     ? { kind: "tick", copies: copies.slice(0, index + 1), observed: seasons, snapshot }
     : { kind: "tick", copies: [copies[index]], observed: seasons, snapshot };
 }
 
+type ProgressResult = UntickResult | UntickFromHereResult | RateSeasonResult | FavouriteResult;
 function changeShowProgress(operation: "untick-from", input: unknown): Promise<UntickFromHereResult>;
-function changeShowProgress(operation: Exclude<ShowProgressInput["operation"], "untick-from">, input: unknown): Promise<EntryResult>;
-async function changeShowProgress(operation: ShowProgressInput["operation"], input: unknown): Promise<EntryResult | UntickFromHereResult> {
+function changeShowProgress(operation: "untick", input: unknown): Promise<UntickResult>;
+function changeShowProgress(operation: "rate-season", input: unknown): Promise<RateSeasonResult>;
+function changeShowProgress(operation: "favourite-episode" | "favourite-season", input: unknown): Promise<FavouriteResult>;
+function changeShowProgress(operation: "tick" | "tick-up-to" | "tick-up-to-season" | "mark-season" | "rate-episode", input: unknown): Promise<EntryResult>;
+async function changeShowProgress(operation: ShowProgressInput["operation"], input: unknown): Promise<ProgressResult> {
   const userId = await requireUserId();
   const parsed = showProgressInput.safeParse({ operation, input });
   if (!parsed.success) return { ok: false, error: "invalid-input" };
@@ -720,6 +898,10 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
   const match = ownedShow(userId, id);
   const [candidate] = await db.select().from(entries).where(match);
   if (!candidate) return { ok: false, error: "entry-not-found" };
+  if (candidate.status === "watchlist"
+    && (operation === "rate-episode" || operation === "favourite-episode" || operation === "favourite-season")) {
+    return { ok: false, error: "invalid-input" };
+  }
 
   let change;
   try {
@@ -765,14 +947,41 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
     }
   }
 
-  const save = () => inTransaction<EntryResult | UntickFromHereResult | null>(db, async (tx) => {
+  const save = () => inTransaction<ProgressResult | null>(db, async (tx) => {
     const [entry] = await tx.select().from(entries).where(match).for("update");
     if (!entry || entry.tmdbId !== candidate.tmdbId) return { ok: false, error: "entry-not-found" };
 
-    let changed;
+    if (change.kind === "favourite-episode" || change.kind === "favourite-season") {
+      if (entry.status === "watchlist") return { ok: false, error: "invalid-input" };
+      let fields: Partial<FavouriteFields>;
+      if (change.kind === "favourite-episode") {
+        const { episode, fetchedAt } = change;
+        fields = entry.favouriteEpisodeTmdbId === episode.id ? emptyFavouriteEpisode : {
+          ...emptyFavouriteEpisode, favouriteEpisodeTmdbId: episode.id, favouriteEpisodeSeason: episode.seasonNumber,
+          favouriteEpisodeNumber: episode.episodeNumber, favouriteEpisodeName: episode.name || null,
+          favouriteEpisodeVerifiedAt: fetchedAt, favouriteEpisodeObservedAt: fetchedAt,
+        };
+      } else {
+        const { season, progressRevision } = change;
+        if (progressRevision !== undefined && progressRevision !== entry.progressRevision) {
+          return { ok: false, error: "stale-progress" };
+        }
+        fields = entry.favouriteSeasonTmdbId === season.id ? emptyFavouriteSeason : {
+          ...emptyFavouriteSeason, favouriteSeasonTmdbId: season.id, favouriteSeasonNumber: season.seasonNumber,
+          favouriteSeasonVerifiedAt: season.fetchedAt, favouriteSeasonObservedAt: season.fetchedAt,
+        };
+      }
+      return { ok: true, entry: await saveEntryFields(tx, entry, fields, true, false) };
+    }
+
+    let ticksChanged = false;
+    let ratingChanged = false;
+    let tiedSeasons: SeasonTie["seasons"] | undefined;
     let status = entry.status;
     let deletedTmdbEpisodeIds: number[] | undefined;
     if (change.kind === "tick") {
+      const { episodeRating } = change;
+      if (episodeRating && status === "watchlist") return { ok: false, error: "invalid-input" };
       let complete = allAired;
       if (complete) {
         const [title] = await tx.select().from(titles).where(and(eq(titles.mediaType, "tv"), eq(titles.tmdbId, entry.tmdbId)));
@@ -782,22 +991,53 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
           complete = undefined;
         }
       }
-      if (operation !== "tick") await correctShowCopies(tx, match, change.observed);
-      changed = await insertTicks(tx, entry, change.copies);
-      if (changed) {
+      if (episodeRating && episodeRating.value !== null) {
+        await correctShowCopies(tx, match, change.observed, undefined, {
+          tmdbEpisodeId: episodeRating.tmdbEpisodeId, cutoff: titleExpiryCutoff(),
+        });
+      } else if (operation !== "tick" && !episodeRating) {
+        await correctShowCopies(tx, match, change.observed);
+      }
+      ticksChanged = await insertTicks(tx, entry, change.copies);
+      if (ticksChanged) {
         if (complete) status = allAiredEpisodesTicked(complete, await tickedEpisodeIds(tx, id)) ? "watched" : "watching";
         else if (status === "watchlist") status = "watching";
       }
+      if (episodeRating) {
+        const { tmdbEpisodeId, value } = episodeRating;
+        const rated = await tx.update(episodeTicks).set({ rating: value }).where(and(
+          eq(episodeTicks.entryId, id), eq(episodeTicks.tmdbEpisodeId, tmdbEpisodeId),
+          sql`${episodeTicks.rating} IS DISTINCT FROM ${value}`,
+        )).returning({ id: episodeTicks.id });
+        ratingChanged = rated.length > 0;
+      }
     } else if (change.kind === "untick") {
-      const removed = await tx.delete(episodeTicks).where(and(
+      const tickMatch = and(
         eq(episodeTicks.entryId, id),
         sql`${episodeTicks.tmdbEpisodeId} IN (
           SELECT value::integer FROM jsonb_array_elements_text(${JSON.stringify(change.tmdbEpisodeIds)}::jsonb)
         )`,
-      )).returning({ id: episodeTicks.tmdbEpisodeId });
+      );
+      const targeted = await tx.select({ id: episodeTicks.id, rating: episodeTicks.rating }).from(episodeTicks).where(tickMatch);
+      const rated = targeted.flatMap(({ rating }) => rating === null ? [] : [rating]);
+      if (rated.length) {
+        const { anchor, confirmation } = change;
+        const { progressRevision } = entry;
+        const tickIds = targeted.map(({ id }) => id).sort();
+        if (!confirmation || confirmation.id !== id || confirmation.operation !== anchor.operation
+          || confirmation.seasonNumber !== anchor.seasonNumber || confirmation.tmdbEpisodeId !== anchor.tmdbEpisodeId
+          || confirmation.progressRevision !== progressRevision || confirmation.tickIds.length !== tickIds.length
+          || ![...confirmation.tickIds].sort().every((tickId, index) => tickId === tickIds[index])) {
+          const prompt = { ok: false, error: "confirm-needed", confirmation: { ...anchor, progressRevision, tickIds } } as const;
+          return change.episodeLabel
+            ? { ...prompt, episodeLabel: change.episodeLabel, rating: rated[0] }
+            : { ...prompt, episodeRatingCount: rated.length };
+        }
+      }
+      const removed = await tx.delete(episodeTicks).where(tickMatch).returning({ id: episodeTicks.tmdbEpisodeId });
       if (operation === "untick-from") deletedTmdbEpisodeIds = removed.map(({ id }) => id);
-      changed = removed.length > 0;
-      if (changed && status === "watched") status = "watching";
+      ticksChanged = removed.length > 0;
+      if (ticksChanged && status === "watched") status = "watching";
     } else {
       if (status === "watchlist") return { ok: false, error: "invalid-input" };
       const { season, rating } = change;
@@ -806,7 +1046,7 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
         const removed = await tx.delete(seasonRatings).where(and(
           eq(seasonRatings.entryId, id), eq(seasonRatings.tmdbSeasonId, season.id),
         )).returning({ id: seasonRatings.id });
-        changed = removed.length > 0;
+        ratingChanged = removed.length > 0;
       } else {
         const values = { seasonNumber: season.seasonNumber, verifiedAt: season.fetchedAt, rating };
         const rated = await tx.insert(seasonRatings).values({ entryId: id, userId, tmdbSeasonId: season.id, ...values })
@@ -815,11 +1055,24 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
             set: { rating },
             setWhere: ne(seasonRatings.rating, rating),
           }).returning({ id: seasonRatings.id });
-        changed = rated.length > 0;
+        ratingChanged = rated.length > 0;
+        if (ratingChanged && entry.favouriteSeasonTmdbId === null) {
+          const top = await tx.select({
+            seasonNumber: sql<number>`${seasonRatings.seasonNumber}`,
+            tmdbSeasonId: seasonRatings.tmdbSeasonId, rating: seasonRatings.rating,
+          }).from(seasonRatings).where(eligibleSeasonRatings(id, userId, titleExpiryCutoff()))
+            .orderBy(desc(seasonRatings.rating), asc(seasonRatings.seasonNumber), asc(seasonRatings.tmdbSeasonId));
+          const tied = top.filter((row) => row.rating === rating);
+          if (top[0]?.rating === rating && tied.length > 1 && tied.some(({ tmdbSeasonId }) => tmdbSeasonId === season.id)) {
+            tiedSeasons = tied.map(({ seasonNumber, tmdbSeasonId }) => ({ seasonNumber, tmdbSeasonId }));
+          }
+        }
       }
     }
-    const saved = await saveEntryFields(tx, entry, { status }, changed, changed && change.kind !== "rate");
-    return deletedTmdbEpisodeIds ? { ok: true, entry: saved, deletedTmdbEpisodeIds } : { ok: true, entry: saved };
+    const saved = await saveEntryFields(tx, entry, { status }, ticksChanged || ratingChanged, ticksChanged);
+    if (deletedTmdbEpisodeIds) return { ok: true, entry: saved, deletedTmdbEpisodeIds };
+    if (tiedSeasons) return { ok: true, entry: saved, seasonTie: { seasons: tiedSeasons, progressRevision: saved.progressRevision } };
+    return { ok: true, entry: saved };
   });
 
   for (;;) {
@@ -857,6 +1110,18 @@ export function tickUpToSeason(input: unknown) {
 
 export function rateSeason(input: unknown) {
   return changeShowProgress("rate-season", input);
+}
+
+export function rateEpisode(input: unknown) {
+  return changeShowProgress("rate-episode", input);
+}
+
+export function setFavouriteEpisode(input: unknown) {
+  return changeShowProgress("favourite-episode", input);
+}
+
+export function setFavouriteSeason(input: unknown) {
+  return changeShowProgress("favourite-season", input);
 }
 
 export async function deleteEntry(input: unknown): Promise<EntryResult> {

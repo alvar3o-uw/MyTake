@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Ellipsis } from "lucide-react";
+import { Check, ChevronDown, Ellipsis, Star } from "lucide-react";
 import {
   useEffect, useId, useLayoutEffect, useRef, useState, useTransition,
   type CSSProperties, type FormEvent, type MouseEvent, type ReactNode, type Ref,
@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { formatRating, normalizeRatingDecimal, parseRatingInput } from "@/lib/rating-input";
 import { cn } from "@/lib/utils";
+import type { SeasonTie } from "./prompts";
+import { RatingInput, RowFigure, useRatings } from "./ratings";
 import { SeasonRowsSkeleton } from "./show-skeleton";
 import type { ShowView } from "./types";
 
@@ -57,7 +59,7 @@ function SeasonBody({ list, onRetry, children }: {
 export function SeasonCard({
   season, ticked, list, expanded, isTicked, nextId, outlinedId, popDelay, rating, error, rowError, marking, upToSeason, tickingUpTo, rowActions,
   touch, turning, onToggle, onRetry, onTick, onTickUpTo, onUntickFrom, onTickUpToSeason, onMark, onRated, blocked,
-  showId,
+  showId, favourite, favouriteBusy, onFavourite,
 }: {
   season: Season;
   ticked: number;
@@ -93,10 +95,15 @@ export function SeasonCard({
   onUntickFrom: (episode: Episode) => void;
   onTickUpToSeason: () => void;
   onMark: () => void;
-  onRated: (rating: number | null) => void;
+  onRated: (rating: number | null, tie: SeasonTie | undefined) => void;
   /** A pointer click to ignore: the page just moved under it. */
   blocked: (event: Click) => boolean;
   showId: string;
+  /** Whether it's the show's favourite season; undefined where it can't be starred (Watchlist). */
+  favourite: boolean | undefined;
+  /** The star's save is out. */
+  favouriteBusy: boolean;
+  onFavourite: () => void;
 }) {
   const headingId = useId();
   const listId = useId();
@@ -174,6 +181,18 @@ export function SeasonCard({
                 controls={rateId}
                 onClick={() => setRatingEditing((open) => !open)}
               />
+            )}
+            {canRate && favourite !== undefined && (
+              <Button
+                variant="outline"
+                className="show-season-fav"
+                aria-pressed={favourite}
+                aria-busy={favouriteBusy || undefined}
+                onClick={() => { if (!favouriteBusy) onFavourite(); }}
+              >
+                <Star aria-hidden="true" className="show-fav-star" />
+                <span className="sr-only">Favourite Season {seasonNumber}</span>
+              </Button>
             )}
             {complete ? (
               <span className="show-all-watched">
@@ -273,6 +292,25 @@ function EpisodeRow({
   const inputId = `show-ep-${episode.id}`;
   const label = code(episode);
   const row = useRef<HTMLLIElement>(null);
+  // The rating (F6): a rated row shows its figure beside the date, an unrated aired one "Rate" among its actions; both
+  // open the shared rating input. After a save the trigger that opened it may have left, so focus goes to the one there.
+  const ratings = useRatings();
+  const rating = ratings.ratingOf(episode.id);
+  const rateable = ratings.writable && episode.aired;
+  const rate = rateable && rating === null;
+  const ratingTrigger = () => row.current?.querySelector<HTMLElement>(".show-ep-rating, .show-ep-rate, .show-ep-more") ?? null;
+  // A save or Clear swaps the figure and "Rate", and the trigger that left takes its popover (and focus) with it: once
+  // the change is on the page, focus goes to the row's rating control that's there now, if focus fell to the page.
+  const ratingSaved = useRef(false);
+  useEffect(() => {
+    if (!ratingSaved.current) return;
+    ratingSaved.current = false;
+    if (!document.activeElement || document.activeElement === document.body) ratingTrigger()?.focus();
+  });
+  const onRatingSaved = () => { ratingSaved.current = true; };
+  const more = useRef<HTMLButtonElement>(null);
+  const [rateOpen, setRateOpen] = useState(false);
+  const rateFromMenu = useRef(false);
   const [quiet, setQuiet] = useState(false);
   // An action pressed from the keyboard that goes away with its own change hands focus to the row's tick.
   const refocus = useRef(false);
@@ -333,14 +371,20 @@ function EpisodeRow({
               : episode.aired ? formatDate(episode.airDate) : `Airs ${formatDate(episode.airDate)}`}
           </span>
           {next && <span className="show-tag">Next</span>}
+          {rateable && rating !== null && <RowFigure episode={episode} rating={rating} finalFocus={ratingTrigger} onSaved={onRatingSaved} />}
         </span>
       </span>
       {episode.overview && <Description key={episode.overview} text={episode.overview} label={label} />}
       <span className="show-ep-actions" data-touch={touch || undefined}>
         {touch ? (
-          (actions.tickUpTo || actions.untickFrom) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger className="show-ep-more" aria-label={`${label} Actions`}>
+          (actions.tickUpTo || actions.untickFrom || rate) && (
+            <DropdownMenu onOpenChangeComplete={(open) => {
+              // "Rate" opens the rating input once the menu has closed, over the "⋯" it came from.
+              if (open || !rateFromMenu.current) return;
+              rateFromMenu.current = false;
+              setRateOpen(true);
+            }}>
+              <DropdownMenuTrigger ref={more} className="show-ep-more" aria-label={`${label} Actions`}>
                 <Ellipsis aria-hidden="true" strokeWidth={2.6} />
               </DropdownMenuTrigger>
               {/* Over its own "⋯" (bottom right on bottom right), so the item picked leaves only "⋯" under the finger. */}
@@ -353,6 +397,11 @@ function EpisodeRow({
                 {actions.untickFrom && (
                   <DropdownMenuItem className="show-ep-menu-item" onClick={(event) => { if (!blocked(event)) onUntickFrom(); }}>
                     Untick from Here
+                  </DropdownMenuItem>
+                )}
+                {rate && (
+                  <DropdownMenuItem className="show-ep-menu-item" onClick={() => { rateFromMenu.current = true; }}>
+                    Rate
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>
@@ -370,9 +419,21 @@ function EpisodeRow({
                 Untick from Here
               </button>
             )}
+            {rate && (
+              <RatingInput
+                episode={episode}
+                finalFocus={ratingTrigger}
+                onSaved={onRatingSaved}
+                trigger={<button type="button" className="show-upto show-ep-rate" aria-label={`Rate ${label}`}>Rate</button>}
+              />
+            )}
           </>
         )}
       </span>
+      {touch && rateable && (
+        <RatingInput episode={episode} open={rateOpen} onOpenChange={setRateOpen} anchor={more} finalFocus={ratingTrigger}
+          onSaved={onRatingSaved} />
+      )}
       {error && <p role="alert" className="show-error show-ep-error">{error}</p>}
     </li>
   );
@@ -464,7 +525,7 @@ function SeasonRating({ id, season, rating, showId, onRated, onClose }: {
   season: Season;
   rating: number | null;
   showId: string;
-  onRated: (rating: number | null) => void;
+  onRated: (rating: number | null, tie: SeasonTie | undefined) => void;
   onClose: () => void;
 }) {
   const [text, setText] = useState(() => (rating === null ? "" : formatRating(rating)));
@@ -492,7 +553,7 @@ function SeasonRating({ id, season, rating, showId, onRated, onClose }: {
       const result = await rateSeasonAction(form).catch(() => null);
       startSave(() => {
         if (!result?.ok) return setError("Couldn't save the rating. Check your connection and try again.");
-        onRated(parsed.kind === "valid" ? parsed.tenths : null);
+        onRated(parsed.kind === "valid" ? parsed.tenths : null, "seasonTie" in result ? result.seasonTie : undefined);
         onClose();
       });
     });
