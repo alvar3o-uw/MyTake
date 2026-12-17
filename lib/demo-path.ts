@@ -6,3 +6,13 @@ export const demoMethod = "POST";
 export function isDemoEnabled() {
   return process.env.DEMO_ENABLED === "true";
 }
+
+/** Adds a demo may make in all (deleting one doesn't give it back): enforced by the DAL, shown by the banner and terms. */
+export const DEMO_ADD_LIMIT = 30;
+
+/** What the screens call a demo account instead of its made-up address. */
+export const DEMO_ACCOUNT_LABEL = "Demo account";
+
+export function isDemoEmail(email: string) {
+  return email.trim().toLowerCase().endsWith("@demo.invalid");
+}

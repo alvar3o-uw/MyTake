@@ -853,11 +853,16 @@
   color: var(--mt-text);
 }
 
+/* The pressed one keeps its orange edge while its start runs (disabled, it loses :hover; the edge doesn't snap back). */
+.demo-start[aria-busy="true"] {
+  border-color: var(--mt-accent-line);
+}
+
 .demo-terms {
   margin: var(--mt-space-2) 0 0;
   max-width: 24em;
   color: var(--mt-text-3);
-  font: 600 var(--mt-size-meta) / 1.45 var(--mt-body);
+  font: 600 var(--mt-size-body) / 1.5 var(--mt-body);
   text-align: center;
   text-wrap: balance;
 }
@@ -888,9 +893,14 @@
 
 .demo-bar-text {
   margin: 0;
-  padding: 6px 0;
+  padding: 10px 0;
   color: var(--mt-text-2);
-  font: 700 var(--mt-size-meta) / 1.4 var(--mt-body);
+  font: 700 var(--mt-size-body) / 1.5 var(--mt-body);
+}
+
+/* "ends in 23 h" and "30 of 30 adds left" never split across lines. */
+.demo-keep {
+  white-space: nowrap;
 }
 
 .demo-bar-text strong {
@@ -898,17 +908,29 @@
   font-weight: 800;
 }
 
-/* Sign Up: an action (it signs out first), drawn as the site's link. */
-.demo-bar-signup {
+/* Sign Up and (once the demo has ended) Try Again: actions drawn as the site's link, 44px tall. While one runs it's
+   disabled with a still cue beside its kept label; the other is disabled. */
+.demo-bar-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mt-space-2);
+  min-height: var(--mt-target);
   border: 0;
   background: none;
   cursor: pointer;
-  padding: 11px 2px;
-  font: 800 var(--mt-size-meta) / 1.6 var(--mt-body);
+  padding: 0 2px;
+  font: 800 var(--mt-size-body) / 1.5 var(--mt-body);
 }
 
-.demo-bar-signup[aria-busy="true"] {
+.demo-bar-action:disabled {
   cursor: default;
+  color: var(--mt-text-2);
+  text-decoration-color: var(--mt-line-strong);
+}
+
+/* Ended: the page beside the banner is inert, and looks it. */
+.demo-bar[data-ended] ~ * {
+  opacity: 0.5;
 }
 
 .demo-bar-error {
@@ -971,8 +993,8 @@
     padding: 8px 0 0;
   }
 
-  .demo-bar-signup {
-    padding: 4px 2px 8px;
+  .demo-bar-action {
+    margin-bottom: var(--mt-space-1);
   }
 
   .site-foot-inner {

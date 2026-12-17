@@ -4,6 +4,7 @@ import type { DemoStatus } from "@/app/_site/demo";
 import { SignedInTop } from "@/app/library/signed-in-top";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { AccountStats } from "@/lib/dal";
+import { DEMO_ACCOUNT_LABEL } from "@/lib/demo-path";
 import { AccountStatsView, StatsBoundary, StatsSkeleton, type EpisodeName } from "./account-stats";
 import { ChangePasswordForm } from "./change-password-form";
 import { DeleteAccountForm } from "./delete-account-form";
@@ -14,7 +15,7 @@ type Demo = Promise<DemoStatus | null>;
 /** A demo's address is a made-up one, so it reads "Demo account" (AC13). */
 function Email({ email, demo }: { email: Promise<string>; demo?: Demo }) {
   const isDemo = demo ? use(demo) !== null : false;
-  return <dd className="acct-value">{isDemo ? "Demo account" : use(email)}</dd>;
+  return <dd className="acct-value">{isDemo ? DEMO_ACCOUNT_LABEL : use(email)}</dd>;
 }
 
 function EmailSkeleton() {

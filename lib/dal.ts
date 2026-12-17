@@ -14,6 +14,7 @@ import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
 import { demoAddCount, entries, episodeTicks, seasonRatings, titles } from "./db/schema";
 import { inTransaction } from "./db/transaction";
+import { DEMO_ADD_LIMIT } from "./demo-path";
 import { demoCanAct, reserveDemoLookup, reserveDemoSearch } from "./demo";
 import {
   addEntryInput, entryKey, saveEntryFieldInput, saveShowEditsInput, searchQuery, showProgressInput, showStatusInput,
@@ -795,7 +796,7 @@ async function saveEntryFields(
   return saved;
 }
 
-export const DEMO_ADD_LIMIT = 30;
+export { DEMO_ADD_LIMIT };
 const demoAddLimitReached = {
   ok: false,
   error: "demo-add-limit",

@@ -1,27 +1,39 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { createContext, Suspense, use, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  createContext, Suspense, use, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
-import { useDelayedFlag } from "@/app/library/hooks";
+import { SPINNER_DELAY_MS, spinnerGone, useDelayedFlag } from "@/app/library/hooks";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { signOut } from "@/lib/auth-client";
-import { demoMethod, demoPath } from "@/lib/demo-path";
+import { DEMO_ADD_LIMIT, demoMethod, demoPath } from "@/lib/demo-path";
 
 // The demo account's screens (demo-account plan, slice 4): Try the Demo with its terms (landing and sign-in), and the
 // banner on every signed-in page.
 
-const TERMS = "A private demo for 24 hours. Add up to 30 titles; deleting one doesn't give it back.";
+const TERMS = `A private demo for 24 hours. Add up to ${DEMO_ADD_LIMIT} titles; deleting one doesn't give it back.`;
 const UNREACHABLE = "Couldn't start the demo. Check your connection and try again.";
 const SWITCHED_OFF = "The demo is off right now. Try again later."; // a 404: DEMO_ENABLED went off after the page loaded
-const DEMO_ADDS = 30;
+const CUE_MIN_MS = 400; // once shown, the busy cue stays at least this long (craft.md: 300–500 ms)
+const CLOCK_MS = 15_000;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
-// ---------- Try the Demo ----------
+/** The busy cue beside a kept label: it spins, or stands still after a keyboard press (no motion on keyboard-started
+ *  actions); under reduced motion the Spinner stands still on its own. */
+function BusyCue({ still }: { still: boolean }) {
+  return (
+    <Spinner aria-hidden="true" role="presentation" aria-label={undefined} style={still ? { animation: "none" } : undefined} />
+  );
+}
 
-/** Shared with the form beside the button (sign-in): one thing starts at a time, so each locks while the other runs. */
+// ---------- Starting a demo ----------
+
+/** One start at a time: shared by the buttons on a page (the landing's two) and the form beside one (sign-in); each
+ *  locks while another runs. */
 const DemoLock = createContext<{ locked: boolean; onBusy: (busy: boolean) => void }>({
   locked: false,
   onBusy: () => {},
@@ -35,34 +47,28 @@ export function DemoLockProvider({ locked, onBusy, children }: {
   return <DemoLock value={{ locked, onBusy }}>{children}</DemoLock>;
 }
 
-/** Try the Demo and its terms line, once `enabled` (the server's switch, read per request) says the demo is on. */
-export function DemoTry({ enabled }: { enabled?: Promise<boolean> }) {
-  if (!enabled) return null;
-  return (
-    <Suspense fallback={null}>
-      <DemoGate enabled={enabled} />
-    </Suspense>
-  );
-}
-
-function DemoGate({ enabled }: { enabled: Promise<boolean> }) {
-  return use(enabled) ? <DemoStart /> : null;
+/** The landing's lock: its two Try the Demo buttons share one pending start. */
+export function DemoGroup({ children }: { children: ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  return <DemoLockProvider locked={busy} onBusy={setBusy}>{children}</DemoLockProvider>;
 }
 
 /** Posts to the demo endpoint (BotID's client marks the request), then opens the redirectTo it answers; busy with the
- *  label kept until the library opens, never optimistic. A refusal shows the endpoint's own message under the
- *  button (a 404 says the demo is off), and the button works again. */
-function DemoStart() {
+ *  label kept until the library opens, never optimistic. A refusal gives the endpoint's own message (a 404 says the
+ *  demo is off) beside the control that was pressed, once the busy cue has had its minimum time. */
+function useDemoStart() {
   const router = useRouter();
   const { locked, onBusy } = useContext(DemoLock);
-  const termsId = useId();
   const [busy, setBusy] = useState(false);
+  const [still, setStill] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
-  const showSpinner = useDelayedFlag(busy);
+  const showCue = useDelayedFlag(busy, SPINNER_DELAY_MS, CUE_MIN_MS);
 
-  async function start() {
+  async function start(event: MouseEvent) {
     if (busy || locked) return;
+    const since = Date.now();
+    setStill(event.detail === 0); // a key press clicks with detail 0
     setFailure(null);
     setBusy(true);
     onBusy(true);
@@ -81,6 +87,7 @@ function DemoStart() {
     } catch {
       // No answer from the server.
     }
+    await spinnerGone(since, CUE_MIN_MS);
     flushSync(() => {
       setBusy(false);
       onBusy(false);
@@ -89,6 +96,26 @@ function DemoStart() {
     alertRef.current?.focus();
   }
 
+  return { start, busy, locked, failure, alertRef, cue: showCue && <BusyCue still={still} /> };
+}
+
+/** Try the Demo and its terms line, once `enabled` (the server's switch, read per request) says the demo is on. */
+export function DemoTry({ enabled }: { enabled?: Promise<boolean> }) {
+  if (!enabled) return null;
+  return (
+    <Suspense fallback={null}>
+      <DemoGate enabled={enabled} />
+    </Suspense>
+  );
+}
+
+function DemoGate({ enabled }: { enabled: Promise<boolean> }) {
+  return use(enabled) ? <DemoStart /> : null;
+}
+
+function DemoStart() {
+  const termsId = useId();
+  const { start, busy, locked, failure, alertRef, cue } = useDemoStart();
   return (
     <div className="demo-try">
       <Button
@@ -99,7 +126,7 @@ function DemoStart() {
         aria-busy={busy || undefined}
         aria-describedby={termsId}
       >
-        {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
+        {cue}
         Try the Demo
       </Button>
       <p id={termsId} className="demo-terms">{TERMS}</p>
@@ -130,17 +157,23 @@ export function DemoBar({ inert }: { inert?: boolean }) {
   );
 }
 
-/** "23 h" while an hour or more is left, else "45 min" (at least 1). */
-function timeLeft(endsAt: number, now: number) {
-  const left = Math.max(0, endsAt - now);
+/** "23 h" while an hour or more is left, else "45 min" ("1 min" in the last minute; at zero the demo has ended). */
+function timeLeft(left: number) {
   return left >= HOUR_MS ? `${Math.floor(left / HOUR_MS)} h` : `${Math.max(1, Math.floor(left / MINUTE_MS))} min`;
 }
 
+/** The clock, read every 15 s and at once when a hidden tab comes back (its timers may not have run meanwhile). */
 function useNow() {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
+    const tick = () => setNow(Date.now());
+    const back = () => { if (!document.hidden) tick(); };
+    const timer = setInterval(tick, CLOCK_MS);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", back);
+    };
   }, []);
   return now;
 }
@@ -148,43 +181,97 @@ function useNow() {
 function DemoBanner({ status, inert }: { status: Promise<DemoStatus | null>; inert?: boolean }) {
   const demo = use(status);
   const now = useNow();
+  const ended = demo !== null && demo.endsAt <= now;
+  const barRef = useRef<HTMLDivElement>(null);
+
+  // Once it has ended, the page beside the banner stops offering its controls (the server refuses them anyway): the
+  // banner's siblings go inert, as the show slide covers the library.
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!ended || !bar?.parentElement) return;
+    const page = [...bar.parentElement.children].filter((element) => element !== bar && !element.hasAttribute("inert"));
+    for (const element of page) element.setAttribute("inert", "");
+    return () => { for (const element of page) element.removeAttribute("inert"); };
+  }, [ended]);
+
   if (!demo) return null;
-  const line = `Private to you, ends in ${timeLeft(demo.endsAt, now)}. ${demo.addsLeft} of ${DEMO_ADDS} adds left.`;
   return (
-    <div className="demo-bar" role="region" aria-label="Demo account" inert={inert}>
+    <div ref={barRef} className="demo-bar" role="region" aria-label="Demo account" inert={inert}
+      data-ended={ended || undefined}>
       <div className="demo-bar-inner">
-        <p className="demo-bar-text">
-          <strong>Demo account.</strong> <span suppressHydrationWarning>{line}</span>
-        </p>
-        <DemoSignUp />
+        {ended ? <DemoEnded /> : (
+          <>
+            <p className="demo-bar-text">
+              <strong>Demo account.</strong> Private to you,{" "}
+              <span className="demo-keep" suppressHydrationWarning>ends in {timeLeft(demo.endsAt - now)}</span>.{" "}
+              <span className="demo-keep">{demo.addsLeft} of {DEMO_ADD_LIMIT} adds left</span>.
+            </p>
+            <DemoSignUp />
+          </>
+        )}
       </div>
     </div>
   );
 }
 
-/** Sign Up from the demo: signs out of it first (nothing carries over, AC14), then the sign-up page. */
-function DemoSignUp() {
+/** At the deadline: the demo has ended (its session reads as signed out from now on); Sign Up, or Try Again for a
+ *  fresh demo, started as the landing's button starts one. Each locks while the other runs. */
+function DemoEnded() {
+  const [starting, setStarting] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  return (
+    <DemoLockProvider locked={leaving} onBusy={setStarting}>
+      <p className="demo-bar-text">
+        <strong>Demo ended.</strong> Its 24 hours are up.
+      </p>
+      <DemoSignUp locked={starting} onBusy={setLeaving} />
+      <DemoTryAgain />
+    </DemoLockProvider>
+  );
+}
+
+function DemoTryAgain() {
+  const { start, busy, locked, failure, alertRef, cue } = useDemoStart();
+  return (
+    <>
+      <button type="button" className="site-link demo-bar-action" onClick={start} disabled={busy || locked}
+        aria-busy={busy || undefined}>
+        {cue}
+        Try Again
+      </button>
+      {failure && <p ref={alertRef} role="alert" tabIndex={-1} className="demo-bar-error">{failure}</p>}
+    </>
+  );
+}
+
+/** Sign Up from the demo: signs out of it first (nothing carries over, AC14), then the sign-up page. While it signs
+ *  out it's disabled, its label kept beside a still busy cue; a failure says so inline. */
+function DemoSignUp({ locked = false, onBusy }: { locked?: boolean; onBusy?: (busy: boolean) => void }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
   async function leave() {
-    if (busy) return;
+    if (busy || locked) return;
     setFailed(false);
     setBusy(true);
+    onBusy?.(true);
     try {
       const { error } = await signOut();
       if (error) throw error;
       router.replace("/sign-up");
     } catch {
       setBusy(false);
+      onBusy?.(false);
       setFailed(true);
     }
   }
 
   return (
     <>
-      <button type="button" className="site-link demo-bar-signup" onClick={leave} aria-busy={busy || undefined}>
+      <button type="button" className="site-link demo-bar-action" onClick={leave} disabled={busy || locked}
+        aria-busy={busy || undefined}>
+        {busy && <BusyCue still />}
         Sign Up
       </button>
       {failed && <p role="alert" className="demo-bar-error">Couldn&apos;t sign out. Try again.</p>}

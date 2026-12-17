@@ -6,7 +6,7 @@ import fixture from "../fixtures/demo-library.json";
 import { getDb } from "./db";
 import { demoAdmission, demoSearch, entries, episodeTicks, seasonRatings, user, verification } from "./db/schema";
 import { inTransaction } from "./db/transaction";
-import { isDemoEnabled } from "./demo-path";
+import { isDemoEmail, isDemoEnabled } from "./demo-path";
 
 const HOUR_MS = 3_600_000;
 const DEMO_TTL_MS = 24 * HOUR_MS;
@@ -20,11 +20,8 @@ export const DEMO_LOOKUP_LIMIT = 120;
 export const DEMO_SWEEP_BATCH_SIZE = 500;
 type DemoTransaction = Parameters<Parameters<typeof inTransaction>[1]>[0];
 
-export { isDemoEnabled };
+export { isDemoEmail, isDemoEnabled };
 
-export function isDemoEmail(email: string) {
-  return email.trim().toLowerCase().endsWith("@demo.invalid");
-}
 
 export function demoCanAct(expiresAt: Date | null | undefined) {
   return !expiresAt || (isDemoEnabled() && expiresAt.getTime() > Date.now());
