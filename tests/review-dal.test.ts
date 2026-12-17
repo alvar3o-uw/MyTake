@@ -200,7 +200,7 @@ test.each(["/callback/fixture-provider", "/reset-password/fixture-token"])(
   },
 );
 
-test.each(["/change-password", "/change-email", "/update-user", "/verify-email", "/send-verification-email"])(
+test.each(["/revoke-other-sessions", "/change-email", "/update-user", "/verify-email", "/send-verification-email"])(
   "the HTTP handler leaves POST %s disabled for signed-in users",
   async (path) => {
     await signUp();

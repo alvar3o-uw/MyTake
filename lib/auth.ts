@@ -1,18 +1,26 @@
 import "server-only";
 
+import { runWithTransaction } from "@better-auth/core/context";
 import { BASE_ERROR_CODES, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthEndpoint, requestPasswordReset, signUpEmail, verifyEmail } from "better-auth/api";
-import { DrizzleQueryError, eq } from "drizzle-orm";
+import {
+  APIError, changePassword, createAuthEndpoint, createAuthMiddleware, requestPasswordReset,
+  setShouldSkipSessionRefresh, signUpEmail, verifyEmail,
+} from "better-auth/api";
+import { setSessionCookie } from "better-auth/cookies";
+import { parseUserOutput } from "better-auth/db";
+import { DrizzleQueryError, eq, sql } from "drizzle-orm";
 import { after } from "next/server";
 import { z } from "zod";
 import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
 import * as schema from "./db/schema";
+import { inTransaction } from "./db/transaction";
 import { sendAccountExistsEmail, sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail } from "./mail";
 import { countAccountOperation } from "./rate-limit";
 
 const RESET_WINDOW_SECONDS = 3_600;
+const adapterConfig = { provider: "pg", schema } as const;
 const signUp = signUpEmail();
 type Scheduler = (task: () => Promise<void>) => void;
 
@@ -57,7 +65,7 @@ export function createAuth(schedule: Scheduler = after) {
     // Better Call logs uncaught errors directly unless they propagate to our handler.
     onAPIError: { throw: true },
     trustedOrigins: [new URL(baseURL).origin],
-    database: drizzleAdapter(getDb(), { provider: "pg", schema, transaction: true }),
+    database: drizzleAdapter(getDb(), { ...adapterConfig, transaction: true }),
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: true,
@@ -129,6 +137,7 @@ export function createAuth(schedule: Scheduler = after) {
       customRules: {
         "/sign-up/email": { window: 3600, max: 10 },
         "/request-password-reset": { window: 60, max: 10 },
+        "/change-password": { window: 60, max: 5 },
         "/delete-user": { window: 60, max: 5 },
       },
     },
@@ -136,7 +145,6 @@ export function createAuth(schedule: Scheduler = after) {
       "/account-info",
       "/callback/:id",
       "/change-email",
-      "/change-password",
       "/delete-user/callback",
       "/error",
       "/get-access-token",
@@ -214,6 +222,62 @@ export function createAuth(schedule: Scheduler = after) {
             status: true,
             message: "If this email exists in our system, check your email for the reset link",
           });
+        }),
+      },
+    }, {
+      id: "change-password",
+      endpoints: {
+        changePassword: createAuthEndpoint(changePassword.path, {
+          ...changePassword.options,
+          use: [
+            createAuthMiddleware(async () => { await setShouldSkipSessionRefresh(true); }),
+            ...changePassword.options.use,
+          ],
+        }, async (ctx) => {
+          const { context, body: { currentPassword, newPassword } } = ctx;
+          const { user, session } = context.session;
+          const { internalAdapter, password } = context;
+          const { minPasswordLength, maxPasswordLength } = password.config;
+          if (newPassword.length < minPasswordLength) throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.PASSWORD_TOO_SHORT);
+          if (newPassword.length > maxPasswordLength || currentPassword.length > maxPasswordLength) {
+            throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.PASSWORD_TOO_LONG);
+          }
+          const passwordHash = await password.hash(newPassword);
+
+          // Give Better Auth's helpers the same transaction that owns the per-user lock.
+          const adapter: typeof context.adapter = {
+            ...context.adapter,
+            transaction: (work) => inTransaction(getDb(), async (tx) => {
+              await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`change-password:${user.id}`}, 0))`);
+              return work(drizzleAdapter(tx, adapterConfig)(context.options));
+            }),
+          };
+          const replacement = await runWithTransaction(adapter, async () => {
+            const account = await internalAdapter.findCredentialAccount(user.id);
+            if (!account?.password) throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.CREDENTIAL_ACCOUNT_NOT_FOUND);
+            if (!await password.verify({ hash: account.password, password: currentPassword })) {
+              throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.INVALID_PASSWORD);
+            }
+            // A request can lose its session while waiting for the lock.
+            const active = await internalAdapter.findSession(session.token);
+            if (!active || active.session.expiresAt <= new Date()) {
+              throw APIError.from("UNAUTHORIZED", { code: "UNAUTHORIZED", message: "Unauthorized" });
+            }
+
+            await internalAdapter.updateAccount(account.id, { password: passwordHash });
+            await internalAdapter.deleteUserSessions(user.id);
+            const created = await internalAdapter.createSession(user.id, undefined, undefined, undefined, {
+              deferSecondaryStorageWrites: true,
+            });
+            if (!created) throw APIError.from("INTERNAL_SERVER_ERROR", BASE_ERROR_CODES.FAILED_TO_GET_SESSION);
+            return created;
+          });
+
+          await setSessionCookie(ctx, { session: replacement, user });
+          const { email } = user;
+          const changedAt = new Date();
+          schedule(() => sendPasswordChangedEmail(email, changedAt, "change"));
+          return ctx.json({ token: replacement.token, user: parseUserOutput(context.options, user) });
         }),
       },
     }, {

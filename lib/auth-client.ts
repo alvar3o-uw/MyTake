@@ -12,6 +12,7 @@ export const signIn = client.signIn.email;
 export const signOut = client.signOut;
 export const requestPasswordReset = client.requestPasswordReset;
 export const resetPassword = client.resetPassword;
+export const changePassword = client.changePassword;
 export const deleteUser = client.deleteUser;
 
 /** Confirm an email with its link's token (F3b AC5–AC7), our own endpoint, so through the client's fetch: errors come
