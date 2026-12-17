@@ -276,7 +276,11 @@ export function createAuth(schedule: Scheduler = after) {
           await setSessionCookie(ctx, { session: replacement, user });
           const { email } = user;
           const changedAt = new Date();
-          schedule(() => sendPasswordChangedEmail(email, changedAt, "change"));
+          try {
+            schedule(() => sendPasswordChangedEmail(email, changedAt, "change"));
+          } catch {
+            console.error("MyTake password change notice scheduling failed");
+          }
           return ctx.json({ token: replacement.token, user: parseUserOutput(context.options, user) });
         }),
       },
