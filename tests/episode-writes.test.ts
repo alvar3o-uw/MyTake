@@ -96,7 +96,6 @@ beforeAll(async () => {
   vi.stubEnv("BETTER_AUTH_SECRET", randomBytes(32).toString("hex"));
   vi.stubEnv("BETTER_AUTH_TELEMETRY", "false");
   vi.stubEnv("TMDB_READ_ACCESS_TOKEN", randomUUID());
-  vi.stubEnv("__NEXT_EXPERIMENTAL_AUTH_INTERRUPTS", "true");
   vi.stubGlobal("fetch", fetchCatalog);
   await migrate(db, { migrationsFolder: "drizzle" });
   const first = await createSignedInAccount(POST, origin, db);
@@ -1335,9 +1334,7 @@ test("L6 AC16 another account cannot save either field", async () => {
 test("L6 AC16 a signed-out field save requires a session", async () => {
   const { id } = await add();
   requestHeaders = new Headers();
-  await expect(actions.saveEntryFieldAction(id, "rating", "9.5")).rejects.toMatchObject({
-    digest: "NEXT_HTTP_ERROR_FALLBACK;401",
-  });
+  await expect(actions.saveEntryFieldAction(id, "rating", "9.5")).rejects.toThrow("Unauthorized");
   expect(revalidatePath).not.toHaveBeenCalled();
 });
 

@@ -58,7 +58,6 @@ beforeAll(async () => {
   vi.stubEnv("GMAIL_USER", "mailer@example.test");
   vi.stubEnv("GMAIL_APP_PASSWORD", "fixture password");
   vi.stubEnv("TMDB_READ_ACCESS_TOKEN", "fixture token");
-  vi.stubEnv("__NEXT_EXPERIMENTAL_AUTH_INTERRUPTS", "true");
 });
 
 beforeEach(async () => {
@@ -251,9 +250,8 @@ test("AC6 live demo reads perform no session updates and the saved cookie stops 
   await expect(readSession({ headers: requestHeaders })).resolves.toBeNull();
   await expect(verifySession()).rejects.toThrow("Redirect to /sign-in");
   await expect(saveEntryField(entry.id, "take", "Late change")).rejects.toBeInstanceOf(UnauthorizedError);
-  await expect(saveEntryFieldAction(entry.id, "take", "Late change")).rejects.toMatchObject({
-    digest: "NEXT_HTTP_ERROR_FALLBACK;401",
-  });
+  await expect(saveEntryFieldAction(entry.id, "take", "Late change")).rejects.toThrow("Unauthorized");
+  expect(await db.select().from(entries)).toContainEqual(entry);
   expect((await search(new Request(`${origin}/api/search?q=sample`, { headers: requestHeaders }))).status).toBe(401);
 });
 
@@ -336,18 +334,19 @@ test("AC6 the proxy lets a show action answer for an expired demo cookie", async
   expect(action.headers.get("x-middleware-next")).toBe("1");
 });
 
-test("AC6 a server action that crosses the deadline cannot commit its edit", async () => {
+test.each([
+  ["crosses the deadline", () => vi.setSystemTime(deadline)],
+  ["is in flight when the demo is paused", () => vi.stubEnv("DEMO_ENABLED", undefined)],
+] as const)("AC6 a server action that %s cannot commit its edit", async (_description, stopDemo) => {
   const { cookie } = await startedDemo();
   requestHeaders = new Headers({ cookie });
   const [entry] = await db.select().from(entries);
   vi.setSystemTime(deadline.getTime() - 1);
   logQuery.mockImplementation((query) => {
-    if (query.startsWith('update "entries"')) vi.setSystemTime(deadline);
+    if (query.startsWith('update "entries"')) stopDemo();
   });
   try {
-    await expect(saveEntryFieldAction(entry.id, "take", "Late change")).rejects.toMatchObject({
-      digest: "NEXT_HTTP_ERROR_FALLBACK;401",
-    });
+    await expect(saveEntryFieldAction(entry.id, "take", "Late change")).rejects.toThrow("Unauthorized");
     expect((await db.select().from(entries)).find(({ id }) => id === entry.id)?.take).toBe(entry.take);
   } finally {
     logQuery.mockImplementation(() => {});

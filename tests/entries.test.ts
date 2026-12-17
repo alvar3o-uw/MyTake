@@ -73,7 +73,6 @@ beforeAll(async () => {
   vi.stubEnv("BETTER_AUTH_SECRET", randomBytes(32).toString("hex"));
   vi.stubEnv("BETTER_AUTH_TELEMETRY", "false");
   vi.stubEnv("TMDB_READ_ACCESS_TOKEN", token);
-  vi.stubEnv("__NEXT_EXPERIMENTAL_AUTH_INTERRUPTS", "true");
   vi.stubGlobal("fetch", fetchCatalog);
   await migrate(db, { migrationsFolder: "drizzle" });
 });
@@ -287,15 +286,12 @@ test("12 refuses signed-out DAL and action calls before catalog access", async (
   const { addEntryAction, updateEntryAction, deleteEntryAction } = await import("../app/actions/entries");
   const id = randomUUID();
   const update = { id, status: "watchlist" };
-  const dalCalls = [
+  const calls = [
     () => listed(), () => dal.getEntry(id), () => dal.searchEntries("kite"), () => dal.addEntry(copper),
     () => dal.updateEntry(update), () => dal.deleteEntry({ id }),
-  ];
-  for (const call of dalCalls) await expect(call()).rejects.toBeInstanceOf(dal.UnauthorizedError);
-  const actionCalls = [
     () => addEntryAction(form(copper)), () => updateEntryAction(form(update)), () => deleteEntryAction(form({ id })),
   ];
-  for (const call of actionCalls) await expect(call()).rejects.toMatchObject({ digest: "NEXT_HTTP_ERROR_FALLBACK;401" });
+  for (const call of calls) await expect(call()).rejects.toThrow("Unauthorized");
   expect(fetchCatalog).not.toHaveBeenCalled();
 });
 
