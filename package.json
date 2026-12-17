@@ -11,6 +11,7 @@
     "start": "next start --hostname 127.0.0.1",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --env-file-if-exists=.env node_modules/drizzle-kit/bin.cjs migrate",
+    "demo:build-fixture": "node --conditions=react-server --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env tools/build-demo-fixture.ts",
     "lint": "eslint",
     "test": "vitest run"
   },
