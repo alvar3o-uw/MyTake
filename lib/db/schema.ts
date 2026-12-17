@@ -7,12 +7,13 @@ export const user = pgTable("user", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").default(false).notNull(),
   image: text("image"),
+  demoExpiresAt: timestamp("demo_expires_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at")
     .defaultNow()
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull(),
-});
+}, (table) => [index("user_demo_expires_at_idx").on(table.demoExpiresAt)]);
 
 export const session = pgTable(
   "session",
@@ -98,6 +99,16 @@ export const mailSend = pgTable(
     sentAt: bigint("sent_at", { mode: "number" }).notNull(),
   },
   (table) => [index("mail_send_sent_at_idx").on(table.sentAt)],
+);
+
+export const demoAdmission = pgTable(
+  "demo_admission",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    ipDigest: text("ip_digest").notNull(),
+    startedAt: timestamp("started_at").notNull(),
+  },
+  (table) => [index("demo_admission_started_at_idx").on(table.startedAt)],
 );
 
 export const entries = pgTable(

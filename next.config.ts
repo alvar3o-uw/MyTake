@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
+  experimental: { authInterrupts: true },
   async headers() {
     return ["/reset-password", "/confirm-email"].map((source) => ({
       source,

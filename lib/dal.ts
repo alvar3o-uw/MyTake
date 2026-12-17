@@ -14,6 +14,7 @@ import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
 import { entries, episodeTicks, seasonRatings, titles } from "./db/schema";
 import { inTransaction } from "./db/transaction";
+import { demoCanAct } from "./demo";
 import {
   addEntryInput, entryKey, saveEntryFieldInput, saveShowEditsInput, searchQuery, showProgressInput, showStatusInput,
   updateEntryInput, type ShowProgressInput, type UntickConfirmation,
@@ -78,10 +79,27 @@ export class RateLimitUnavailableError extends Error {
   }
 }
 
-async function requireUserId() {
+async function requireUser() {
   const session = await getSession();
   if (!session) throw new UnauthorizedError();
-  return session.user.id;
+  return session.user;
+}
+
+async function requireUserId() {
+  return (await requireUser()).id;
+}
+
+type EntryOwner = Awaited<ReturnType<typeof requireUser>>;
+
+function inEntryTransaction<T>(
+  db: ReturnType<typeof getDb>, owner: EntryOwner, work: Parameters<typeof inTransaction<T>>[1],
+) {
+  return inTransaction(db, async (tx) => {
+    if (!demoCanAct(owner.demoExpiresAt)) throw new UnauthorizedError();
+    const result = await work(tx);
+    if (!demoCanAct(owner.demoExpiresAt)) throw new UnauthorizedError();
+    return result;
+  });
 }
 
 type StoredEntry = typeof entries.$inferSelect;
@@ -316,7 +334,8 @@ function catalogueLagsTitle(aired: TickCopy[], title: StoredTitle) {
 }
 
 export async function getShow(id: string): Promise<ShowRead | null> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
+  const userId = owner.id;
   if (!entryKey.safeParse({ id }).success) return null;
   const db = getDb();
   const match = ownedShow(userId, id);
@@ -334,7 +353,7 @@ export async function getShow(id: string): Promise<ShowRead | null> {
     ? await availableFromTmdb(getShowCatalog(tmdbId, true, title.checkedAt.toISOString())) ?? cached
     : cached;
 
-  return inTransaction(db, async (tx) => {
+  return inEntryTransaction(db, owner, async (tx) => {
     const [row] = await readShowEntry(tx, match).for("update", { of: entries });
     if (!row || row.entry.tmdbId !== tmdbId) return null;
     const cutoff = titleExpiryCutoff();
@@ -409,12 +428,12 @@ export async function getShow(id: string): Promise<ShowRead | null> {
 }
 
 export async function getShowSeason(id: string, seasonNumber: number): Promise<ShowSeasonRead | null> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
   if (!entryKey.safeParse({ id }).success
     || !Number.isInteger(seasonNumber) || seasonNumber < 0 || seasonNumber > 2_147_483_647) return null;
 
   const db = getDb();
-  const match = ownedShow(userId, id);
+  const match = ownedShow(owner.id, id);
   const [candidate] = await db.select().from(entries).where(match);
   if (!candidate) return null;
   const { tmdbId } = candidate;
@@ -428,7 +447,7 @@ export async function getShowSeason(id: string, seasonNumber: number): Promise<S
       : getShowCatalog(tmdbId, false).then(({ lists }) => lists.find((season) => season.seasonNumber === seasonNumber)));
   }
 
-  return inTransaction(db, async (tx) => {
+  return inEntryTransaction(db, owner, async (tx) => {
     const [entry] = await tx.select().from(entries).where(match).for("update");
     if (!entry || entry.tmdbId !== tmdbId) return null;
     const revision = { seasonNumber, progressRevision: entry.progressRevision };
@@ -777,7 +796,8 @@ async function saveEntryFields(
 }
 
 export async function addEntry(input: unknown): Promise<EntryResult> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
+  const userId = owner.id;
   const parsed = addEntryInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: "invalid-input" };
 
@@ -806,7 +826,7 @@ export async function addEntry(input: unknown): Promise<EntryResult> {
     }
   }
 
-  return inTransaction(db, async (tx) => {
+  return inEntryTransaction(db, owner, async (tx) => {
     const copy = titleCopy(checkedTitle);
     await tx.insert(titles).values({ mediaType, tmdbId, ...copy })
       .onConflictDoUpdate({
@@ -833,21 +853,21 @@ export async function addEntry(input: unknown): Promise<EntryResult> {
 }
 
 export async function updateEntry(input: unknown): Promise<UpdateEntryResult> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
   const parsed = updateEntryInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: "invalid-input" };
 
-  return saveEntryChanges(userId, parsed.data, false);
+  return saveEntryChanges(owner, parsed.data, false);
 }
 
 export async function saveEntryField(id: unknown, field: unknown, value: unknown): Promise<SaveEntryFieldResult> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
   const parsed = saveEntryFieldInput.safeParse({ id, field, value });
   if (!parsed.success) return { ok: false, error: "invalid-input" };
 
   const change = parsed.data;
-  const match = ownedEntry(userId, change.id);
-  return inTransaction(getDb(), async (tx) => {
+  const match = ownedEntry(owner.id, change.id);
+  return inEntryTransaction(getDb(), owner, async (tx) => {
     const [entry] = await tx.select().from(entries).where(match).for("update");
     if (!entry) return { ok: false, error: "entry-not-found" };
     if (entry.status === "watchlist") return { ok: false, error: "on-watchlist" };
@@ -857,25 +877,26 @@ export async function saveEntryField(id: unknown, field: unknown, value: unknown
 }
 
 export async function setShowStatus(id: string, status: Entry["status"], progressRevision?: number): Promise<UpdateEntryResult> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
   const parsed = showStatusInput.safeParse({ id, status, progressRevision });
   if (!parsed.success) return { ok: false, error: "invalid-input" };
-  return saveEntryChanges(userId, parsed.data);
+  return saveEntryChanges(owner, parsed.data);
 }
 
 export async function saveShowEdits(input: unknown): Promise<UpdateEntryResult> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
   const parsed = saveShowEditsInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: "invalid-input" };
-  return saveEntryChanges(userId, parsed.data);
+  return saveEntryChanges(owner, parsed.data);
 }
 
 async function saveEntryChanges(
-  userId: string,
+  owner: EntryOwner,
   { id, status, progressRevision, rating, take }: Partial<EditableFields> & { id: string; progressRevision?: number },
   showOnly = true,
 ): Promise<UpdateEntryResult> {
   const db = getDb();
+  const userId = owner.id;
   const match = showOnly ? ownedShow(userId, id) : ownedEntry(userId, id)!;
   const needsWatchedEpisodes = (entry: Entry) =>
     entry.mediaType === "tv" && status === "watched" && entry.status !== "watched";
@@ -888,7 +909,7 @@ async function saveEntryChanges(
 
   for (;;) {
     const lists = candidate && await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId));
-    const result = await inTransaction<UpdateEntryResult | { retry: StoredEntry }>(db, async (tx) => {
+    const result = await inEntryTransaction<UpdateEntryResult | { retry: StoredEntry }>(db, owner, async (tx) => {
       const [entry] = await tx.select().from(entries).where(match).for("update");
       if (!entry) return { ok: false, error: "entry-not-found" };
       if (status === undefined && entry.status === "watchlist") return { ok: false, error: "on-watchlist" };
@@ -1023,7 +1044,8 @@ function changeShowProgress(operation: "rate-season", input: unknown): Promise<R
 function changeShowProgress(operation: "favourite-episode" | "favourite-season", input: unknown): Promise<FavouriteResult>;
 function changeShowProgress(operation: "tick" | "tick-up-to" | "tick-up-to-season" | "mark-season" | "rate-episode", input: unknown): Promise<EntryResult>;
 async function changeShowProgress(operation: ShowProgressInput["operation"], input: unknown): Promise<ProgressResult> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
+  const userId = owner.id;
   const parsed = showProgressInput.safeParse({ operation, input });
   if (!parsed.success) return { ok: false, error: "invalid-input" };
 
@@ -1081,7 +1103,7 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
     }
   }
 
-  const save = () => inTransaction<ProgressResult | null>(db, async (tx) => {
+  const save = () => inEntryTransaction<ProgressResult | null>(db, owner, async (tx) => {
     const [entry] = await tx.select().from(entries).where(match).for("update");
     if (!entry || entry.tmdbId !== candidate.tmdbId) return { ok: false, error: "entry-not-found" };
 
@@ -1259,11 +1281,13 @@ export function setFavouriteSeason(input: unknown) {
 }
 
 export async function deleteEntry(input: unknown): Promise<EntryResult> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
   const parsed = entryKey.safeParse(input);
   if (!parsed.success) return { ok: false, error: "invalid-input" };
 
-  const [entry] = await getDb().delete(entries).where(ownedEntry(userId, parsed.data.id)).returning();
+  const db = getDb();
+  const remove = (tx: Pick<typeof db, "delete">) => tx.delete(entries).where(ownedEntry(owner.id, parsed.data.id)).returning();
+  const [entry] = await (owner.demoExpiresAt ? inEntryTransaction(db, owner, remove) : remove(db));
   return entry ? { ok: true, entry } : { ok: false, error: "entry-not-found" };
 }
 

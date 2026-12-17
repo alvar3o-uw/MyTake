@@ -1,16 +1,25 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { unauthorized } from "next/navigation";
 import {
   addEntry, deleteEntry, entryPage, getShowSeason, markSeasonWatched, rateEpisode, rateSeason, saveEntryField, saveShowEdits, setShowStatus,
   setFavouriteEpisode, setFavouriteSeason, tickEpisode, tickUpToHere, tickUpToSeason, untickEpisode, untickFromHere,
-  updateEntry, type Entry,
+  UnauthorizedError, updateEntry, type Entry,
 } from "../../lib/dal";
 import { databaseErrorCode } from "../../lib/db/errors";
 import type { UntickConfirmation } from "../../lib/entry-input";
 import { parseLibraryQuery, type LibrarySearchParams } from "../../lib/library-query";
 
-function refreshLibrary<Result extends { ok: true; entry: Entry } | { ok: false }>(result: Result, refreshShow = false) {
+function respondToUnauthorized(error: unknown): never {
+  if (error instanceof UnauthorizedError) unauthorized();
+  throw error;
+}
+
+async function refreshLibrary<Result extends { ok: true; entry: Entry } | { ok: false }>(
+  pending: Promise<Result>, refreshShow = false,
+) {
+  const result = await pending.catch(respondToUnauthorized);
   if (result.ok) {
     revalidatePath("/library");
     if (refreshShow && result.entry.mediaType === "tv") revalidatePath(`/shows/${result.entry.id}`);
@@ -19,7 +28,7 @@ function refreshLibrary<Result extends { ok: true; entry: Entry } | { ok: false 
 }
 
 export async function addEntryAction(form: FormData, search?: LibrarySearchParams) {
-  const result = await addEntry(Object.fromEntries(form));
+  const result = await addEntry(Object.fromEntries(form)).catch(respondToUnauthorized);
   if (!result.ok) return result;
   revalidatePath("/library");
   const placement = await entryPage(parseLibraryQuery(search), result.entry.id).catch((error: unknown) => {
@@ -30,66 +39,66 @@ export async function addEntryAction(form: FormData, search?: LibrarySearchParam
 }
 
 export async function updateEntryAction(form: FormData) {
-  return refreshLibrary(await updateEntry(Object.fromEntries(form)), true);
+  return refreshLibrary(updateEntry(Object.fromEntries(form)), true);
 }
 
 export async function saveShowEditsAction(form: FormData) {
-  return refreshLibrary(await saveShowEdits(Object.fromEntries(form)), true);
+  return refreshLibrary(saveShowEdits(Object.fromEntries(form)), true);
 }
 
 export async function saveEntryFieldAction(id: string, field: "rating" | "take", value: string | null) {
-  return refreshLibrary(await saveEntryField(id, field, value), true);
+  return refreshLibrary(saveEntryField(id, field, value), true);
 }
 
 export async function setShowStatusAction(id: string, status: Entry["status"], progressRevision?: number) {
-  return refreshLibrary(await setShowStatus(id, status, progressRevision), true);
+  return refreshLibrary(setShowStatus(id, status, progressRevision), true);
 }
 
 export async function deleteEntryAction(form: FormData) {
-  return refreshLibrary(await deleteEntry(Object.fromEntries(form)));
+  return refreshLibrary(deleteEntry(Object.fromEntries(form)));
 }
 
 export async function tickEpisodeAction(form: FormData) {
-  return refreshLibrary(await tickEpisode(Object.fromEntries(form)), true);
+  return refreshLibrary(tickEpisode(Object.fromEntries(form)), true);
 }
 
 export async function untickEpisodeAction(form: FormData, confirmation?: UntickConfirmation) {
-  return refreshLibrary(await untickEpisode({ ...Object.fromEntries(form), confirmation }), true);
+  return refreshLibrary(untickEpisode({ ...Object.fromEntries(form), confirmation }), true);
 }
 
 export async function markSeasonWatchedAction(form: FormData) {
-  return refreshLibrary(await markSeasonWatched(Object.fromEntries(form)), true);
+  return refreshLibrary(markSeasonWatched(Object.fromEntries(form)), true);
 }
 
 export async function tickUpToHereAction(form: FormData) {
-  return refreshLibrary(await tickUpToHere(Object.fromEntries(form)), true);
+  return refreshLibrary(tickUpToHere(Object.fromEntries(form)), true);
 }
 
 export async function untickFromHereAction(form: FormData, confirmation?: UntickConfirmation) {
-  return refreshLibrary(await untickFromHere({ ...Object.fromEntries(form), confirmation }), true);
+  return refreshLibrary(untickFromHere({ ...Object.fromEntries(form), confirmation }), true);
 }
 
 export async function tickUpToSeasonAction(form: FormData) {
-  return refreshLibrary(await tickUpToSeason(Object.fromEntries(form)), true);
+  return refreshLibrary(tickUpToSeason(Object.fromEntries(form)), true);
 }
 
 export async function rateSeasonAction(form: FormData) {
-  return refreshLibrary(await rateSeason(Object.fromEntries(form)), true);
+  return refreshLibrary(rateSeason(Object.fromEntries(form)), true);
 }
 
 export async function rateEpisodeAction(form: FormData) {
-  return refreshLibrary(await rateEpisode(Object.fromEntries(form)), true);
+  return refreshLibrary(rateEpisode(Object.fromEntries(form)), true);
 }
 
 export async function setFavouriteEpisodeAction(form: FormData) {
-  return refreshLibrary(await setFavouriteEpisode(Object.fromEntries(form)), true);
+  return refreshLibrary(setFavouriteEpisode(Object.fromEntries(form)), true);
 }
 
 export async function setFavouriteSeasonAction(form: FormData) {
-  return refreshLibrary(await setFavouriteSeason(Object.fromEntries(form)), true);
+  return refreshLibrary(setFavouriteSeason(Object.fromEntries(form)), true);
 }
 
 /** A season the show page opens: getShowSeason checks the session, ownership and input itself. */
 export async function loadShowSeasonAction(id: string, seasonNumber: number) {
-  return getShowSeason(id, seasonNumber);
+  return getShowSeason(id, seasonNumber).catch(respondToUnauthorized);
 }

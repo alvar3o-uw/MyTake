@@ -1,6 +1,7 @@
 import "server-only";
 
-import { runWithTransaction } from "@better-auth/core/context";
+import { createHmac } from "node:crypto";
+import { runWithAdapter, runWithTransaction } from "@better-auth/core/context";
 import { BASE_ERROR_CODES, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import {
@@ -16,6 +17,8 @@ import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
 import * as schema from "./db/schema";
 import { inTransaction } from "./db/transaction";
+import { admitDemo, demoCanAct, demoClientIp, readDemoDeadline } from "./demo";
+import { demoEndpoint, demoMethod } from "./demo-path";
 import { sendAccountExistsEmail, sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail } from "./mail";
 import { countAccountOperation } from "./rate-limit";
 
@@ -23,6 +26,14 @@ const RESET_WINDOW_SECONDS = 3_600;
 const adapterConfig = { provider: "pg", schema } as const;
 const signUp = signUpEmail();
 type Scheduler = (task: () => Promise<void>) => void;
+
+export function authOrigin(baseURL = process.env.BETTER_AUTH_URL) {
+  return baseURL && new URL(baseURL).origin;
+}
+
+function demoDeadline(user: Record<string, unknown> | null | undefined) {
+  return user?.demoExpiresAt instanceof Date ? user.demoExpiresAt : null;
+}
 
 function errorCode(error: unknown) {
   if (error && typeof error === "object" && "code" in error && typeof error.code === "string") return error.code;
@@ -64,7 +75,7 @@ export function createAuth(schedule: Scheduler = after) {
     logger: { log: logAuth },
     // Better Call logs uncaught errors directly unless they propagate to our handler.
     onAPIError: { throw: true },
-    trustedOrigins: [new URL(baseURL).origin],
+    trustedOrigins: [authOrigin(baseURL)!],
     database: drizzleAdapter(getDb(), { ...adapterConfig, transaction: true }),
     emailAndPassword: {
       enabled: true,
@@ -112,6 +123,9 @@ export function createAuth(schedule: Scheduler = after) {
       },
     },
     user: {
+      additionalFields: {
+        demoExpiresAt: { type: "date", required: false, input: false },
+      },
       deleteUser: {
         enabled: true,
         async beforeDelete(user) {
@@ -121,6 +135,29 @@ export function createAuth(schedule: Scheduler = after) {
     },
     verification: { storeIdentifier: "hashed" },
     databaseHooks: {
+      session: {
+        create: {
+          async before(session, ctx) {
+            const deadline = ctx
+              ? demoDeadline(await ctx.context.internalAdapter.findUserById(session.userId))
+              : await readDemoDeadline(getDb(), session.userId);
+            if (!deadline) return;
+            if (!demoCanAct(deadline)) return false;
+            return { data: { expiresAt: session.expiresAt < deadline ? session.expiresAt : deadline, ipAddress: "" } };
+          },
+        },
+        update: {
+          async before(session, ctx) {
+            if (demoDeadline(ctx?.context.session?.user)) return false;
+            if (session.userId) {
+              const deadline = ctx
+                ? demoDeadline(await ctx.context.internalAdapter.findUserById(session.userId))
+                : await readDemoDeadline(getDb(), session.userId);
+              if (deadline) return false;
+            }
+          },
+        },
+      },
       verification: {
         create: {
           async before(verification, context) {
@@ -135,6 +172,7 @@ export function createAuth(schedule: Scheduler = after) {
     rateLimit: {
       storage: "database",
       customRules: {
+        [demoEndpoint]: false,
         "/sign-up/email": { window: 3600, max: 10 },
         "/request-password-reset": { window: 60, max: 10 },
         "/change-password": { window: 60, max: 5 },
@@ -174,6 +212,73 @@ export function createAuth(schedule: Scheduler = after) {
         if (path.startsWith(`${basePath}/callback/`) || path.startsWith(`${basePath}/reset-password/`)) {
           return { response: new Response("Not Found", { status: 404 }) };
         }
+      },
+    }, {
+      id: "demo",
+      hooks: {
+        before: [{
+          matcher: () => true,
+          handler: createAuthMiddleware(async ({ context }) => {
+            const { findSession } = context.internalAdapter;
+            return { context: { context: { internalAdapter: {
+              async findSession(token: string) {
+                const active = await findSession(token);
+                const deadline = demoDeadline(active?.user);
+                if (!deadline || !active) return active;
+                if (!demoCanAct(deadline) || active.session.expiresAt <= new Date()) return null;
+                // Better Auth treats a cancelled refresh as a failed session lookup.
+                await setShouldSkipSessionRefresh(true);
+                return active;
+              },
+            } } } };
+          }),
+        }],
+      },
+      endpoints: {
+        startDemo: createAuthEndpoint(demoEndpoint, {
+          method: demoMethod,
+          requireHeaders: true,
+          disableBody: true,
+        }, async (ctx) => {
+          const { context, headers } = ctx;
+          const redirect = { redirectTo: "/library" };
+          const ip = demoClientIp(headers);
+          if (!ip) {
+            ctx.setStatus(403);
+            return ctx.json({ message: "Access denied" });
+          }
+          try {
+            const token = await ctx.getSignedCookie(context.authCookies.sessionToken.name, secret);
+            const active = token && await context.internalAdapter.findSession(token);
+            if (active && active.session.expiresAt > new Date()) return ctx.json(redirect);
+
+            const ipDigest = createHmac("sha256", secret).update(ip).digest("hex");
+            const result = await inTransaction(getDb(), async (tx) => {
+              const admission = await admitDemo(tx, ipDigest);
+              if (admission.status !== 200) return admission;
+              const { demo } = admission;
+              const session = await runWithAdapter(drizzleAdapter(tx, adapterConfig)(context.options),
+                () => context.internalAdapter.createSession(demo.id));
+              if (!session) throw new Error("Demo session creation failed");
+              return { ...admission, session };
+            });
+
+            if (result.status === 429) ctx.setHeader("Retry-After", String(result.retryAfter));
+            if (result.status !== 200) {
+              ctx.setStatus(result.status);
+              return ctx.json({ message: result.message });
+            }
+
+            await setSessionCookie(ctx, { session: result.session, user: result.demo }, false, {
+              maxAge: Math.max(0, Math.floor((result.session.expiresAt.getTime() - Date.now()) / 1000)),
+            });
+            return ctx.json(redirect);
+          } catch (error) {
+            context.logger.error("MyTake demo start failed", error);
+            ctx.setStatus(500);
+            return ctx.json({ message: "Couldn't start the demo, try again" });
+          }
+        }),
       },
     }, {
       id: "defer-email-sign-up",

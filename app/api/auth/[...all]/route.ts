@@ -1,4 +1,7 @@
-import { getAuth } from "../../../../lib/auth";
+import { checkBotId } from "botid/server";
+import { authOrigin, getAuth } from "../../../../lib/auth";
+import { demoClientIp, isDemoEnabled } from "../../../../lib/demo";
+import { demoMethod, demoPath } from "../../../../lib/demo-path";
 import { isMailConfigured } from "../../../../lib/mail";
 
 const requestResetPath = "/api/auth/request-password-reset";
@@ -14,12 +17,23 @@ const allowed = new Set([
   "POST /api/auth/change-password",
   `POST ${deleteUserPath}`,
   "POST /api/auth/confirm-email",
+  `${demoMethod} ${demoPath}`,
 ]);
 
 async function handleAuth(request: Request) {
   const path = new URL(request.url).pathname;
   if (!allowed.has(`${request.method} ${path}`)) {
     return new Response("Not Found", { status: 404 });
+  }
+  if (path === demoPath) {
+    if (!isDemoEnabled()) return Response.json({ message: "Not Found" }, { status: 404 });
+    const denied = () => Response.json({ message: "Access denied" }, { status: 403 });
+    if (request.headers.get("origin") !== authOrigin() || !demoClientIp(request.headers)) return denied();
+    try {
+      if ((await checkBotId()).isBot) return denied();
+    } catch {
+      return denied();
+    }
   }
   if ((path === requestResetPath || path === signUpPath) && process.env.NODE_ENV === "production" && !isMailConfigured()) {
     return new Response("Service Unavailable", { status: 503 });

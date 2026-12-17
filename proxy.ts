@@ -4,8 +4,12 @@ import { hasOwnedShow } from "./lib/dal";
 import { readSession } from "./lib/session";
 
 export async function proxy(request: NextRequest) {
-  const sessionCookie = getSessionCookie(request);
   const { pathname } = request.nextUrl;
+  const isShow = pathname.startsWith("/shows/");
+  // Server Actions check the session in the action and return their own status.
+  if (request.method === "POST" && (pathname === "/library" || isShow)) return NextResponse.next();
+
+  const sessionCookie = getSessionCookie(request);
 
   if (pathname === "/library" || pathname === "/account") {
     return sessionCookie ? NextResponse.next() : NextResponse.redirect(new URL("/sign-in", request.url));
@@ -15,7 +19,7 @@ export async function proxy(request: NextRequest) {
     headers: request.headers,
     query: { disableCookieCache: true, disableRefresh: true },
   });
-  if (pathname.startsWith("/shows/")) {
+  if (isShow) {
     if (!session) return NextResponse.redirect(new URL("/sign-in", request.url));
 
     // Cache Components can commit the status before a page's notFound() reaches the response.

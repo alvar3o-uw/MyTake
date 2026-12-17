@@ -21,6 +21,7 @@
     "@neondatabase/serverless": "1.2.2",
     "@vercel/functions": "4.0.0",
     "better-auth": "1.7.29",
+    "botid": "^1.5.16",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "drizzle-orm": "0.45.4",
