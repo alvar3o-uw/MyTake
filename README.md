@@ -8,22 +8,31 @@ A public web tracker for films, TV shows, and anime with **0.0–10.0 (0.1 step)
 
 ![MyTake landing page](docs/screenshots/landing.png)
 
-![A MyTake library sorted by rating, with filters for medium, status and unrated titles](docs/screenshots/library.png)
+![A MyTake library sorted by rating, with filters for medium, status, unrated titles, and episode progress](docs/screenshots/library.png)
+
+![A MyTake show page with episode tracking, stills, descriptions, and season ratings](docs/screenshots/show.png)
+
+![Colour-coded episode ratings grid on a MyTake show page](docs/screenshots/show-ratings.png)
+
+![Account stats with status counts, per-medium averages, and an 11-bar rating chart](docs/screenshots/account-stats.png)
 
 ## Features
 
 - **Live TMDB search:** Search films, TV shows, and anime (classified from TMDB animation + Japan metadata) from a debounced dropdown.
 - **Personal library:** Log titles with a status, an optional 0.0–10.0 rating, and an optional short take (up to 500 characters); edit or delete entries anytime.
-- **Filter, sort and page:** Filter by medium (film, TV, anime), status and unrated; sort by your rating, title A–Z or recently added; 24 titles per page with numbered pages, with every choice kept in the URL so a view survives reloads and the Back button.
-- **Full account lifecycle:** Email + password sign-up with email verification, password reset by email, and password-confirmed account deletion.
+- **Filter, sort, and page:** Filter by medium (Film, TV, Anime), status, and unrated; sort by your rating, title A–Z, or recently added; 24 titles per page with numbered pages, with every choice kept in the URL so views survive reloads and the Back button.
+- **Show pages & episode tracking:** Track individual episodes with TMDB stills and expandable descriptions, bulk-tick with "Mark Season Watched" or "Tick / Untick Up to Here", rate individual seasons, and spot "New Season" hints automatically when new episodes air.
+- **Episode ratings & favourites:** Rate ticked episodes on the 0.0–10.0 scale in a colour-coded season-by-episode ratings table, and highlight a favourite episode and favourite season right on your library cards.
+- **Account stats:** View live status totals, per-medium counts and averages, an 11-bar rating chart, Top 5 Titles, and Top 5 Episodes behind an All / Film / TV / Anime switch.
+- **Full account lifecycle:** Email + password sign-up with email verification, signed-in password change (revokes other sessions and sends a notice email), password reset by email, and password-confirmed account deletion.
 
 ## Engineering highlights
 
 - **Defense-in-depth data access:** Every read and write checks the session in a server-side data access layer (`lib/dal`) backed by a least-privilege Neon Postgres runtime role, separate from the direct migration role.
-- **Hardened email auth:** Better Auth runs inside the app behind an explicit route allow-list. Verification and reset links carry one-time tokens in the URL fragment (`#token=…`) so tokens stay out of server logs and `Referer` headers; email confirmation requires an explicit button submit (`POST`) to defeat mail-scanner prefetching, and deferred `after()` mail sends keep replies uniform to prevent account enumeration. Failed session lookups are redacted before logging, and a production-mode check in `./check` proves a session token never reaches server output.
-- **Postgres-backed abuse controls:** Auth rate limits and per-user `/api/search` limits (30/min, `429` + `Retry-After`, fail-closed `503`) persist in Postgres, alongside a rolling 24-hour global SMTP cap serialized with a Postgres advisory lock.
-- **Shared title metadata in Postgres:** The library filters, sorts and pages in SQL over a shared display copy of each TMDB title (one row per title, not per user). Adding a title saves its copy in the same transaction; missing copies fill on read within a 2.5 s budget and the rest after the response (`after()`), with `FOR UPDATE SKIP LOCKED` claims and expiring leases so concurrent background refreshes never claim the same title. A daily Vercel cron refreshes copies and deletes any not refreshed for 150 days, inside TMDB's caching limits. Posters are served by TMDB.
-- **Exact ratings & DB invariants:** Ratings are stored as integer tenths (`0`–`100`) to avoid floating-point drift, with Postgres constraints enforcing rating bounds, take length, no rating on Watchlist, and one entry per title per user.
+- **Hardened email auth & atomic password changes:** Better Auth runs inside the app behind an explicit route allow-list. Verification and reset links carry one-time tokens in the URL fragment (`#token=…`) so tokens stay out of server logs and `Referer` headers; email confirmation requires an explicit button submit (`POST`) to defeat mail-scanner prefetching, and deferred `after()` mail sends keep replies uniform to prevent account enumeration. Signed-in password changes verify the current password, update the hash, revoke all other sessions, and issue a fresh session cookie inside one per-user Postgres advisory-locked transaction. Failed session lookups are redacted before logging, and a production-mode check in `./check` proves a session token never reaches server output.
+- **Postgres-backed abuse controls:** Auth rate limits (including 5/min on password changes) and per-user `/api/search` limits (30/min, `429` + `Retry-After`, fail-closed `503`) persist in Postgres, alongside a rolling 24-hour global SMTP cap serialized with a Postgres advisory lock.
+- **Shared title metadata & episode progress in Postgres:** The library filters, sorts, and pages in SQL over a shared display copy of each TMDB title (one row per title, not per user), and library cards read episode progress and favourites via lateral joins with zero TMDB calls. Missing title copies fill on read within a 2.5 s budget and the rest after the response (`after()`), with `FOR UPDATE SKIP LOCKED` claims and expiring leases. Account stats aggregate live in Postgres while Top 5 Episode names and stills stream in a separate `Suspense` boundary under a 2.5 s display budget. Daily Vercel crons refresh copies, update airing progress, and prune titles not refreshed for 150 days, inside TMDB's caching limits.
+- **Exact ratings & DB invariants:** Title, season, and episode ratings are stored as integer tenths (`0`–`100`) to avoid floating-point drift, with Postgres constraints enforcing rating bounds, take length, no rating or take on Watchlist, and one entry per title per user, plus `progress_revision` checks for stale-confirm protection on bulk resets.
 
 ## Tech stack
 
@@ -48,7 +57,7 @@ deploy        Migration-gated staged production deploy script for Vercel
 tools/        Maintenance and local verification scripts
 ```
 
-Use `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --conditions=react-server tools/reconcile-progress.ts --host <database-host> --preview <new-file-outside-repo>` with `DATABASE_URL` and `TMDB_READ_ACCESS_TOKEN` in the environment. After Alvaro approves the preview, replace `--preview <file>` with `--apply <file> --only <comma-separated-entry-ids>`.
+Use `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --conditions=react-server tools/reconcile-progress.ts --host <database-host> --preview <new-file-outside-repo>` with `DATABASE_URL` and `TMDB_READ_ACCESS_TOKEN` in the environment. After reviewing the preview, replace `--preview <file>` with `--apply <file> --only <comma-separated-entry-ids>`.
 
 ## Run locally
 
@@ -70,7 +79,7 @@ Fill in `.env`:
 | `BETTER_AUTH_URL` | App origin (e.g., `http://127.0.0.1:3000`) |
 | `GMAIL_USER` | Gmail address for verification and password-reset emails |
 | `GMAIL_APP_PASSWORD` | Google App Password for SMTP delivery |
-| `CRON_SECRET` | Random secret Vercel Cron sends to `/api/cron/titles` (production) |
+| `CRON_SECRET` | Random secret Vercel Cron sends to `/api/cron/titles` and `/api/cron/progress` (production) |
 
 Apply migrations and start the dev server:
 
@@ -107,7 +116,7 @@ I led MyTake's product, technical and design decisions and directed AI coding ag
 
 ## Next
 
-Web v1 is complete. Next is planning v2's scope: candidates include season and arc ratings, episode tracking, manga and books, and a mobile app.
+Web v2 is live. Next up: a guarded public demo account so visitors can try MyTake without signing up, followed by v3 (hours watched, genres, and yearly stats) and a mobile app.
 
 ## Attribution & license
 
