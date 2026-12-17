@@ -721,7 +721,8 @@
   transition-delay: 60ms;
 }
 
-.mt-motion .land-hero-copy > .land-cta {
+.mt-motion .land-hero-copy > .land-cta,
+.mt-motion .land-hero-copy > .demo-try {
   transition-delay: 120ms;
 }
 

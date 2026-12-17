@@ -6,6 +6,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { spinnerGone } from "@/app/library/hooks";
 import { signIn, signUp } from "@/lib/auth-client";
+import { DemoLockProvider, DemoTry } from "./demo";
 import { emailProblem, Field, MIN_PASSWORD, NOT_AN_EMAIL, Submit, TOO_MANY } from "./form-parts";
 
 type Refusal = { status: number; code?: string };
@@ -57,8 +58,9 @@ const forms = {
 
 /** Sign-up or sign-in through Better Auth's client (its rate limit applies): checks before sending, busy with the
  *  label kept and the fields locked, the input kept on an error with focus on the fix, then "Check Your Email"
- *  (sign-up) or the library (sign-in). */
-export function AuthForm({ kind }: { kind: keyof typeof forms }) {
+ *  (sign-up) or the library (sign-in). With `demo` (sign-in, the server's switch), Try the Demo sits under the switch
+ *  line; each locks while the other runs. */
+export function AuthForm({ kind, demo }: { kind: keyof typeof forms; demo?: Promise<boolean> }) {
   const form = forms[kind];
   const id = useId();
   const router = useRouter();
@@ -66,6 +68,7 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
   const [sentTo, setSentTo] = useState<string | null>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -83,7 +86,7 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || demoBusy) return;
     const address = email.trim();
     const problems: Errors = { email: problemIn("email", email), password: problemIn("password", password) };
     if (problems.email || problems.password) {
@@ -147,7 +150,7 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
             autoComplete="email"
             spellCheck={false}
             value={email}
-            readOnly={busy}
+            readOnly={busy || demoBusy}
             onChange={(event) => edit("email", event.target.value)}
           />
           <Field
@@ -161,17 +164,20 @@ export function AuthForm({ kind }: { kind: keyof typeof forms }) {
             type="password"
             autoComplete={form.autoComplete}
             value={password}
-            readOnly={busy}
+            readOnly={busy || demoBusy}
             onChange={(event) => edit("password", event.target.value)}
           />
 
           {errors.form && <p ref={alertRef} role="alert" tabIndex={-1} className="auth-alert">{errors.form}</p>}
-          <Submit busy={busy}>{form.submit}</Submit>
+          <Submit busy={busy} locked={demoBusy}>{form.submit}</Submit>
         </form>
       )}
       <p className="site-switch">
         {form.switchTo.question} <Link className="site-link" href={form.switchTo.href}>{form.switchTo.label}</Link>
       </p>
+      <DemoLockProvider locked={busy} onBusy={setDemoBusy}>
+        <DemoTry enabled={demo} />
+      </DemoLockProvider>
     </>
   );
 }

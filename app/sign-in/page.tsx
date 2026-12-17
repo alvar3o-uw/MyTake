@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense, use } from "react";
 import { AuthForm } from "@/app/_site/auth-form";
 import { Notice, SiteFooter, SiteHeader, SitePage } from "@/app/_site/chrome";
+import { demoSwitch } from "@/app/_site/demo-switch";
 
 export const metadata: Metadata = {
   title: "Sign In · MyTake",
@@ -30,7 +31,7 @@ export default function SignInPage({ searchParams }: { searchParams?: Search }) 
             <Arrived searchParams={searchParams} />
           </Suspense>
         )}
-        <AuthForm kind="sign-in" />
+        <AuthForm kind="sign-in" demo={searchParams && demoSwitch(searchParams)} />
       </main>
       <SiteFooter />
     </SitePage>

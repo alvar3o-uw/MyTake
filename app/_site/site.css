@@ -835,6 +835,115 @@
   border-top: 1px solid var(--mt-line);
 }
 
+/* ---------- The demo (demo-account slice 4, round 1 sketch): Try the Demo with its terms under the Sign Up rows
+   and sign-in's switch line; the banner above the signed-in top bar; Account's forms off in the demo. ---------- */
+.demo-try {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: var(--mt-space-4);
+}
+
+.auth .demo-try {
+  margin-top: var(--mt-space-2);
+}
+
+/* The outline pill in the text colour, at rest and on hover (only its edge turns orange), as the top bar's Sign In. */
+.demo-start {
+  color: var(--mt-text);
+}
+
+.demo-terms {
+  margin: var(--mt-space-2) 0 0;
+  max-width: 24em;
+  color: var(--mt-text-3);
+  font: 600 var(--mt-size-meta) / 1.45 var(--mt-body);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.demo-alert {
+  margin-top: var(--mt-space-3);
+  max-width: 24em;
+  text-align: center;
+}
+
+/* Above the sticky top bar, in the page's flow: it scrolls away, the bar stays. No motion. */
+.demo-bar {
+  background: var(--mt-surface);
+  border-bottom: 1px solid var(--mt-line);
+}
+
+.demo-bar-inner {
+  max-width: var(--mt-content);
+  margin: 0 auto;
+  padding: 0 var(--mt-gutter);
+  min-height: var(--mt-target);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  column-gap: var(--mt-space-4);
+}
+
+.demo-bar-text {
+  margin: 0;
+  padding: 6px 0;
+  color: var(--mt-text-2);
+  font: 700 var(--mt-size-meta) / 1.4 var(--mt-body);
+}
+
+.demo-bar-text strong {
+  color: var(--mt-text);
+  font-weight: 800;
+}
+
+/* Sign Up: an action (it signs out first), drawn as the site's link. */
+.demo-bar-signup {
+  border: 0;
+  background: none;
+  cursor: pointer;
+  padding: 11px 2px;
+  font: 800 var(--mt-size-meta) / 1.6 var(--mt-body);
+}
+
+.demo-bar-signup[aria-busy="true"] {
+  cursor: default;
+}
+
+.demo-bar-error {
+  flex-basis: 100%;
+  margin: 0 0 var(--mt-space-2);
+  color: var(--mt-destructive);
+  font: 700 var(--mt-size-meta) / 1.25 var(--mt-body);
+  text-align: center;
+}
+
+/* Account in the demo: why the forms are off, then the forms greyed (their fields and buttons dim themselves). */
+.acct-unavailable {
+  margin: var(--mt-space-2) 0 0;
+  color: var(--mt-text);
+  font: 700 var(--mt-size-body) / 1.5 var(--mt-body);
+}
+
+.acct-unavailable + .acct-line {
+  margin-top: 0;
+  color: var(--mt-text-3);
+}
+
+.acct-off,
+.acct-locked {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.acct-off .auth-label,
+.acct-off .auth-hint {
+  opacity: 0.5;
+}
+
 /* ---------- Narrow windows ---------- */
 @media (max-width: 860px) {
   .auth-title,
@@ -847,6 +956,23 @@
 @media (max-width: 767px) {
   .site-top-inner {
     height: 64px;
+  }
+
+  .demo-try {
+    margin-top: var(--mt-space-3);
+  }
+
+  .demo-bar-inner {
+    justify-content: flex-start;
+    column-gap: var(--mt-space-3);
+  }
+
+  .demo-bar-text {
+    padding: 8px 0 0;
+  }
+
+  .demo-bar-signup {
+    padding: 4px 2px 8px;
   }
 
   .site-foot-inner {

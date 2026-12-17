@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getAccount, getAccountStats, getEpisodeNames, verifySession, type AccountStats } from "@/lib/dal";
+import { getAccount, getAccountStats, getDemoStatus, getEpisodeNames, verifySession, type AccountStats } from "@/lib/dal";
 import { AccountScreen } from "./account-screen";
 
 export const metadata: Metadata = {
@@ -24,5 +24,9 @@ export default function AccountPage() {
     .map(({ entryId, tmdbEpisodeId, name, stillUrl }) => ({ entryId, tmdbEpisodeId, name, stillUrl })))
     // A failed lookup means rows without names, never a stats error (a failed stats read fails this too, unseen).
     .catch(() => []);
-  return <AccountScreen email={getAccount().then(({ email }) => email)} stats={stats} names={names} />;
+  // The demo's status is the layout's read (cached per request): a demo's forms are off and its email reads
+  // "Demo account" (AC13).
+  return (
+    <AccountScreen email={getAccount().then(({ email }) => email)} demo={getDemoStatus()} stats={stats} names={names} />
+  );
 }

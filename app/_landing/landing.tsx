@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import Link from "next/link";
 import { Suspense, use, type ReactNode } from "react";
 import { Notice, SiteFooter, SiteHeader, SitePage } from "@/app/_site/chrome";
+import { DemoTry } from "@/app/_site/demo";
 import { EntryBody, Poster, ResultContent, statuses, UNAVAILABLE } from "@/app/library/badges";
 import type { LibraryItem } from "@/app/library/types";
 import { buttonVariants } from "@/components/ui/button";
@@ -238,8 +239,9 @@ function DeletedNotice({ searchParams }: { searchParams: Search }) {
 }
 
 /** The landing (/, signed out): the hero copy and Sign up render at once; the stage, the feature pieces and the
- *  wall stream in from `sample` (TMDB titles), each behind its own Suspense (AC1). */
-export function Landing({ sample, searchParams }: { sample: Sample; searchParams?: Search }) {
+ *  wall stream in from `sample` (TMDB titles), each behind its own Suspense (AC1). Try the Demo and its terms sit
+ *  under both Sign Up rows once `demo` (the server's switch) says it's on (demo-account AC17, AC18). */
+export function Landing({ sample, demo, searchParams }: { sample: Sample; demo?: Promise<boolean>; searchParams?: Search }) {
   return (
     <SitePage className="land">
       <SiteHeader />
@@ -257,6 +259,7 @@ export function Landing({ sample, searchParams }: { sample: Sample; searchParams
                 One place to log films, TV and anime, each with a 0.0–10.0 rating and a short take of your own.
               </p>
               <SignUpCall />
+              <DemoTry enabled={demo} />
             </div>
             <figure className="land-stage" aria-label="A sample entry over stills from the sample library">
               <Suspense fallback={<StageTiles />}>
@@ -311,6 +314,7 @@ export function Landing({ sample, searchParams }: { sample: Sample; searchParams
           <div className="land-closing">
             <h2 id="closing-head">Start your own library.</h2>
             <SignUpCall />
+            <DemoTry enabled={demo} />
           </div>
         </section>
       </main>

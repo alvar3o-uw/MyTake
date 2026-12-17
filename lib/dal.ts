@@ -807,6 +807,14 @@ async function readDemoAdds(db: Pick<ReturnType<typeof getDb>, "select">, userId
   return usage?.count ?? 0;
 }
 
+/** The signed-in demo's deadline (ms) and adds left, for its banner; null for a real account. Read-only. */
+export const getDemoStatus = cache(async () => {
+  const user = (await getSession())?.user;
+  if (!user?.demoExpiresAt) return null;
+  const used = await readDemoAdds(getDb(), user.id);
+  return { endsAt: new Date(user.demoExpiresAt).getTime(), addsLeft: Math.max(0, DEMO_ADD_LIMIT - used) };
+});
+
 export async function addEntry(input: unknown, demoAddLimit = DEMO_ADD_LIMIT): Promise<EntryResult | typeof demoAddLimitReached> {
   const owner = await requireUser();
   const userId = owner.id;

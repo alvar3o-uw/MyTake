@@ -121,6 +121,14 @@ const seasonTie = actionReply({
   seasonTie: { progressRevision: 1, seasons: [{ seasonNumber: 1, tmdbSeasonId: 1 }, { seasonNumber: 2, tmdbSeasonId: 2 }] },
 });
 
+// Demo account (slice 4) helpers: the hero's Try the Demo, sign-in's, and the demo start's POST.
+const heroDemo = "main .land-hero-copy .demo-start";
+const signInDemo = "main .demo-start";
+const demoPost = "**/api/auth/demo";
+// BotID's client loads its challenge script before it lets the protected POST go; only Vercel serves it, so locally
+// a stand-in answers with a made-up challenge (the POST itself is mocked or held, so no server check runs).
+const botIdChallenge = { url: "**/a-4-a/c.js*", status: 200, body: "window.V_C.push({ b: 1 });", contentType: "text/javascript" };
+
 const states = [
   {
     name: "library",
@@ -748,6 +756,34 @@ const states = [
     steps: [settle, { click: "main .lib-sort-trigger" }],
     ready: { selector: '[data-slot="select-content"]' }, // no probe: the open list is modal (the library recipe's probes)
   },
+
+  // ---- Demo account (demo-account slice 4): the app on DEMO_ENABLED=true. landing-demo, demo-busy and demo-error run
+  // signed out; demo-library and demo-account need a signed-in demo session (a demo minted once, its cookie added by a
+  // local proxy, as ui-session's). The demo POST is always mocked or held here: a real start never runs. ----
+  {
+    name: "landing-demo",
+    route: "/",
+    steps: scrollThrough, // the rows and wall play their entrance, then back to the hero for the probe
+    ready: { selector: heroDemo },
+    probe: { selector: heroDemo, hover: [150, 250], press: [80, 160] },
+  },
+  {
+    // On sign-in, so the held start shows the form locked beside it.
+    name: "demo-busy",
+    route: "/sign-in",
+    mock: [botIdChallenge, { url: demoPost, hold: true }],
+    steps: [settle, { click: signInDemo }, spinner],
+    ready: { selector: `${signInDemo}[aria-busy="true"]` },
+  },
+  {
+    name: "demo-error",
+    route: "/sign-in",
+    mock: [botIdChallenge, { url: demoPost, status: 503, body: JSON.stringify({ message: "Demo is busy, try again later" }), contentType: "application/json" }],
+    steps: [settle, { click: signInDemo }, { wait: 300 }],
+    ready: { selector: 'main .demo-alert:has-text("Demo is busy, try again later")' },
+  },
+  { name: "demo-library", route: "/library", steps: [settle], ready: { selector: '.demo-bar:has-text("adds left")' } },
+  { name: "demo-account", route: "/account", steps: [settle], ready: { selector: "main .acct-delete .acct-unavailable" } },
 ];
 
 export default states;

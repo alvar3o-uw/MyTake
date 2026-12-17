@@ -39,6 +39,11 @@ export function posterUrl(path: string | null) {
   return imageUrl(path, "w500");
 }
 
+/** A backdrop at the landing's still size (w1280), as `stillUrl` on a title. */
+export function stillUrl(path: string | null) {
+  return imageUrl(path, "w1280");
+}
+
 const titleKeys = {
   movie: { name: "title", original: "original_title", date: "release_date", alternatives: "titles" },
   tv: { name: "name", original: "original_name", date: "first_air_date", alternatives: "results" },
@@ -102,7 +107,7 @@ function titleFields(mediaType: MediaType, row: Record<string, unknown>) {
     language,
     year: date ? Number(date.slice(0, 4)) : null,
     posterPath: poster || null,
-    stillUrl: imageUrl(backdrop, "w1280"),
+    stillUrl: stillUrl(backdrop),
   };
 }
 
