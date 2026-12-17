@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { Notice } from "@/app/_site/chrome";
@@ -13,11 +14,14 @@ const blank: Values = { current: "", password: "", confirm: "" };
 const WRONG_CURRENT = "That's not your current password.";
 const TOO_SHORT = "Use at least 8 characters";
 const TOO_LONG = "Use at most 128 characters";
+const MAX_PASSWORD = 128; // Better Auth's maximum
+const EXPIRED = "expired"; // the form's alert for a 401, with its Sign In link
 
-// Checked before sending, as the reset form: the first problem's field gets the focus.
+// Checked before sending, as the reset form: the first problem's field gets the focus. No maxLength on the fields: a
+// long paste would be cut silently, so the length is checked here instead.
 const problems = ({ current, password, confirm }: Values): Errors => ({
   current: current ? undefined : "Enter your current password",
-  password: password.length < MIN_PASSWORD ? TOO_SHORT : undefined,
+  password: password.length < MIN_PASSWORD ? TOO_SHORT : password.length > MAX_PASSWORD ? TOO_LONG : undefined,
   confirm: confirm !== password ? "Passwords don't match" : undefined,
 });
 
@@ -95,7 +99,16 @@ export function ChangePasswordForm() {
     } catch {
       // No answer from the server: status 0.
     }
-    if (status === 400 && code === "INVALID_PASSWORD") show({ current: WRONG_CURRENT }, "current");
+    // The session ended (signed out elsewhere, or expired): retrying here can't work, so say so, point to sign-in
+    // and drop the passwords.
+    if (status === 401) {
+      flushSync(() => {
+        setBusy(false);
+        setValues(blank);
+        setErrors({ form: EXPIRED });
+      });
+      focus("form");
+    } else if (status === 400 && code === "INVALID_PASSWORD") show({ current: WRONG_CURRENT }, "current");
     else if (status === 400 && code === "PASSWORD_TOO_SHORT") show({ password: TOO_SHORT }, "password");
     else if (status === 400 && code === "PASSWORD_TOO_LONG") show({ password: TOO_LONG }, "password");
     else show({
@@ -107,7 +120,6 @@ export function ChangePasswordForm() {
     id: `${id}-${name}`,
     error: errors[name],
     type: "password",
-    maxLength: 128,
     value: values[name],
     readOnly: busy,
     onChange: (event: { target: { value: string } }) => edit(name, event.target.value),
@@ -121,7 +133,13 @@ export function ChangePasswordForm() {
       <Field ref={passwordRef} {...field("password")} label="New Password" hint="At least 8 characters" name="newPassword"
         autoComplete="new-password" />
       <Field ref={confirmRef} {...field("confirm")} label="Confirm New Password" name="confirmPassword" autoComplete="new-password" />
-      {errors.form && <p ref={alertRef} role="alert" tabIndex={-1} className="auth-alert">{errors.form}</p>}
+      {errors.form && (
+        <p ref={alertRef} role="alert" tabIndex={-1} className="auth-alert">
+          {errors.form === EXPIRED
+            ? <>Your session ended. <Link className="site-link" href="/sign-in">Sign In</Link> to change your password.</>
+            : errors.form}
+        </p>
+      )}
       <Submit busy={busy}>Change Password</Submit>
     </form>
   );

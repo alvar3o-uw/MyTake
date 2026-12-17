@@ -1,4 +1,5 @@
-// Browser tests for what jsdom can't judge: reduced motion (F7 AC16) and the Ratings tab's ring (F7 AC17).
+// Browser tests for what jsdom can't judge: reduced motion (F7 AC16), the Ratings tab's ring (F7 AC17) and Account's
+// ranked rows as whole-row link targets (F7 review B5).
 // Runs in Chrome through Playwright (as tools/ui-check.mjs), against tools/ui-session.mjs's signed-in proxy started
 // with --seed shows or --seed stats, with MyTake on `npm run dev`:
 //   node tools/browser-tests.mjs http://127.0.0.1:3100 [--channel chrome]
@@ -93,6 +94,19 @@ try {
   const ring = await ratings.evaluate((element) => getComputedStyle(element).boxShadow);
   report(inside && (await ratings.getAttribute("aria-selected")) === "true" && /rgba\(255, 255, 255, 0\.14\).*inset|inset.*rgba\(255, 255, 255, 0\.14\)/.test(ring),
     "AC17 Ratings tab ring", `focus in panel: ${inside}; box-shadow ${ring}`);
+  // Review B5: each ranked show row on Account is one link target at least 44px tall, corner to corner.
+  await page.goto(new URL("/account", origin).href);
+  await page.locator("main .acct-top li a").first().waitFor();
+  const rows = await page.locator("main .acct-top li:has(a)").evaluateAll((items) => items.map((item) => {
+    item.scrollIntoView({ block: "center", behavior: "instant" }); // elementFromPoint sees only the viewport
+    const box = item.getBoundingClientRect();
+    const link = item.querySelector("a");
+    const hits = [[box.left + 2, box.top + 2], [box.right - 2, box.bottom - 2], [box.left + box.width / 2, box.bottom - 2]]
+      .map(([x, y]) => document.elementFromPoint(x, y)?.closest("a") === link);
+    return { height: Math.round(box.height), covered: hits.every(Boolean) };
+  }));
+  report(rows.length > 0 && rows.every(({ height, covered }) => height >= 44 && covered),
+    "Account ranked rows are 44px link targets", rows.map(({ height, covered }) => `${height}px ${covered ? "covered" : "NOT covered"}`).join(", "));
   await context.close();
 } finally {
   await browser.close();

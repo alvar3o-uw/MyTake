@@ -1,7 +1,11 @@
 "use client";
 
+import { catchError, type ErrorInfo } from "next/error";
 import Link from "next/link";
-import { Suspense, use, useEffect, useRef, useState } from "react";
+import { Suspense, use, useEffect, useRef, useState, useTransition } from "react";
+import { useDelayedFlag } from "@/app/library/hooks";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusChip } from "@/app/library/badges";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -24,7 +28,7 @@ const CHART_HEIGHT = 120; // px for the tallest bar
 function Figure({ rating }: { rating: number | null }) {
   if (rating === null) {
     return (
-      <span className="acct-fig acct-fig-none">
+      <span className="acct-fig">
         <span aria-hidden="true">–</span>
         <span className="sr-only">No average</span>
       </span>
@@ -46,6 +50,25 @@ export function StatsSkeleton() {
   );
 }
 
+/** The stats couldn't be read: one line and Try Again, which reads the page again (busy, its label kept, until the
+ *  stats are in or fail again). The rest of the page stays usable. */
+function StatsFailed(_props: object, { retry }: ErrorInfo) {
+  const [retrying, startRetry] = useTransition();
+  const showSpinner = useDelayedFlag(retrying);
+  return (
+    <div className="acct-card acct-failed">
+      <p role="alert" className="acct-failed-line">Couldn&apos;t load your stats. Check your connection and try again.</p>
+      <Button variant="outline" onClick={() => startRetry(retry)} disabled={retrying} aria-busy={retrying || undefined}>
+        {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
+        Try Again
+      </Button>
+    </div>
+  );
+}
+
+/** Around the stats: a failed read shows StatsFailed in their place (Next's own redirects pass through). */
+export const StatsBoundary = catchError(StatsFailed);
+
 /** The Stats section's body (F7 AC9–AC14): counts by status, the medium and episode rows, then under the
  *  All/Film/TV/Anime switch the chart and the top 5s. Episode names arrive on their own (`names`): until then, or
  *  if TMDB never answers, the rows show without them. */
@@ -54,7 +77,7 @@ export function AccountStatsView({ stats, names }: { stats: Promise<AccountStats
   const [picked, setPicked] = useState<ViewKey>("all");
 
   if (!statusCounts.watchlist && !statusCounts.watching && !statusCounts.watched) {
-    return <p className="acct-line">Add a title to see your stats.</p>;
+    return <p className="acct-line"><Link className="site-link" href="/library">Add a title</Link> to see your stats.</p>;
   }
 
   // A title's medium, for the All view's lists: a title in the overall top 5 is in its medium's top 5 too.

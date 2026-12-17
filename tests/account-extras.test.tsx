@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AccountScreen } from "@/app/account/account-screen";
 import { changePassword } from "@/lib/auth-client";
 import type { AccountStats } from "@/lib/dal";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }));
 
@@ -247,10 +248,48 @@ test("a medium with no ratings says so in the chart and the lists", async () => 
 test("with no entries the stats area shows one line in place of the stats", async () => {
   await openAccount({ stats: empty, names: Promise.resolve([]) });
   const region = statsRegion();
-  expect(within(region).getByText("Add a title to see your stats.")).toBeTruthy();
+  expect(region.querySelector(".acct-line")?.textContent).toBe("Add a title to see your stats.");
+  expect(within(region).getByRole("link", { name: "Add a title" }).getAttribute("href")).toBe("/library");
   expect(within(region).queryByRole("table")).toBeNull();
   expect(within(region).queryByRole("tablist")).toBeNull();
   expect(within(region).queryByRole("list")).toBeNull();
+});
+
+// ---- Review fixes (B4, B5) ----
+
+test("a failed stats read says so with one Try Again in their place, and the rest of Account still works", async () => {
+  const refresh = vi.fn();
+  const failed = Promise.reject(new Error("read failed"));
+  failed.catch(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await act(async () => {
+    render(
+      <AppRouterContext.Provider value={{ refresh } as never}>
+        <AccountScreen email={Promise.resolve("a@example.com")} stats={failed} names={Promise.resolve([])} />
+      </AppRouterContext.Provider>,
+    );
+  });
+  const region = statsRegion();
+  expect(within(region).getByRole("alert").textContent).toBe("Couldn't load your stats. Check your connection and try again.");
+  expect(within(region).getAllByRole("button").map((button) => button.textContent)).toEqual(["Try Again"]);
+  expect(within(region).queryByRole("table")).toBeNull();
+  expect(screen.getByText("a@example.com")).toBeTruthy();
+  expect((screen.getByLabelText("Current Password") as HTMLInputElement).readOnly).toBe(false);
+  expect(screen.getByRole("button", { name: "Delete Account" })).toBeTruthy();
+
+  await act(async () => fireEvent.click(within(region).getByRole("button", { name: "Try Again" })));
+  expect(refresh).toHaveBeenCalledTimes(1);
+});
+
+test("each ranked show row has one link to its show, which covers the row; film rows have none", async () => {
+  await openAccount();
+  for (const item of [...rows("Top 5 Titles"), ...rows("Top 5 Episodes")]) {
+    const links = within(item).queryAllByRole("link");
+    const film = item.textContent!.includes("Mad Max") || item.textContent!.includes("Toy Story");
+    expect(links).toHaveLength(film ? 0 : 1);
+    // The row is the link's positioned box: its ::after spans the row (site.css), measured in the browser tests.
+    if (!film) expect(links[0].closest(".acct-name")?.closest("li")).toBe(item);
+  }
 });
 
 test("with entries but no ratings the counts show, and the chart and top 5s say there are no ratings yet", async () => {
@@ -341,6 +380,38 @@ test("a wrong current password (400 INVALID_PASSWORD) says so on that field and 
   expect(current().getAttribute("aria-invalid")).toBe("true");
   expect(document.activeElement).toBe(current());
   expect(current().value).toBe("not it");
+});
+
+test("a pasted new password over 128 characters is kept whole and refused on its field before sending (A4)", async () => {
+  const user = await openAccount();
+  const long = "x".repeat(129);
+  await user.type(current(), "old password");
+  await user.click(fresh());
+  await user.paste(long);
+  await user.click(confirm());
+  await user.paste(long);
+  expect(fresh().value).toHaveLength(129);
+  expect(fresh().maxLength).toBe(-1);
+
+  await user.click(changeButton());
+  expect(description(fresh())).toBe("Use at most 128 characters");
+  expect(document.activeElement).toBe(fresh());
+  expect(change).not.toHaveBeenCalled();
+});
+
+test("a 401 (the session ended) says so with a link to sign in and clears the fields (B3)", async () => {
+  change.mockResolvedValue(refused(401, "UNAUTHORIZED"));
+  const user = await openAccount();
+  await fill(user, "old password", "a long new password");
+
+  await user.click(changeButton());
+  const alert = await screen.findByText(/Your session ended\./);
+  expect(alert.getAttribute("role")).toBe("alert");
+  expect(alert.textContent).toBe("Your session ended. Sign In to change your password.");
+  expect(within(alert).getByRole("link", { name: "Sign In" }).getAttribute("href")).toBe("/sign-in");
+  expect(document.activeElement).toBe(alert);
+  expect([current(), fresh(), confirm()].map((field) => field.value)).toEqual(["", "", ""]);
+  expect(alert.textContent).not.toContain("connection");
 });
 
 test.each([

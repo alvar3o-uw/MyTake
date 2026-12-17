@@ -3,7 +3,7 @@ import { SiteFooter, SitePage } from "@/app/_site/chrome";
 import { SignedInTop } from "@/app/library/signed-in-top";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { AccountStats } from "@/lib/dal";
-import { AccountStatsView, StatsSkeleton, type EpisodeName } from "./account-stats";
+import { AccountStatsView, StatsBoundary, StatsSkeleton, type EpisodeName } from "./account-stats";
 import { ChangePasswordForm } from "./change-password-form";
 import { DeleteAccountForm } from "./delete-account-form";
 import "@/app/library/library.css";
@@ -36,9 +36,11 @@ export function AccountScreen({ email, stats, names }: {
         <h1 className="acct-title">Account</h1>
         <section className="acct-stats" aria-labelledby="acct-stats-head">
           <h2 id="acct-stats-head" className="acct-head">Stats</h2>
-          <Suspense fallback={<StatsSkeleton />}>
-            <AccountStatsView stats={stats} names={names} />
-          </Suspense>
+          <StatsBoundary>
+            <Suspense fallback={<StatsSkeleton />}>
+              <AccountStatsView stats={stats} names={names} />
+            </Suspense>
+          </StatsBoundary>
         </section>
         <dl className="acct-details">
           <dt className="auth-label">Email</dt>

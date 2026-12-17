@@ -430,6 +430,26 @@
   margin-top: 0;
 }
 
+/* "Add a title" keeps its 44px hit area without making the line taller. */
+.acct-stats > .acct-line .site-link {
+  margin: -11px -2px;
+}
+
+/* The stats couldn't be read: the line in the text colour, then Try Again. */
+.acct-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--mt-space-4);
+}
+
+.acct-failed-line {
+  margin: 0;
+  color: var(--mt-text);
+  font: 600 var(--mt-size-body) / 1.5 var(--mt-body);
+  text-wrap: pretty;
+}
+
 .acct-card {
   padding: var(--mt-space-6);
   border-radius: var(--mt-radius-card);
@@ -678,6 +698,8 @@
 }
 
 .acct-top li {
+  position: relative;
+  min-height: var(--mt-target);
   display: grid;
   grid-template-columns: 20px 1fr auto;
   align-items: center;
@@ -713,6 +735,23 @@
   text-decoration-thickness: 1.5px;
   text-underline-offset: 4px;
   transition: text-decoration-color var(--mt-hover) var(--mt-ease);
+}
+
+/* A ranked show's link covers its whole row (at least 44px tall); films stay plain text. */
+.acct-name a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.acct-top li:has(a:focus-visible) {
+  border-radius: var(--mt-radius-hint);
+  outline: var(--mt-focus);
+  outline-offset: 2px;
+}
+
+.acct-name a:focus-visible {
+  outline: none;
 }
 
 .acct-sub-line {
@@ -772,6 +811,17 @@
   }
 }
 
+/* "Sign In" in the session-ended alert keeps its 44px hit area inside the line. */
+.auth-alert .site-link {
+  margin: -11px -2px;
+}
+
+/* An invalid field keeps a clear focus cue: the destructive outline 2px out (6.2:1 on the panel), beside its error. */
+.auth-field input[aria-invalid="true"]:focus-visible {
+  outline: 2px solid var(--mt-destructive);
+  outline-offset: 2px;
+}
+
 /* ---------- Account: Change Password (the delete form's parts, the primary button) and the rules between ---------- */
 .acct-stats + .acct-details {
   margin-top: var(--mt-space-8);
@@ -821,12 +871,20 @@
   }
 
   .acct-card {
-    padding: var(--mt-space-5);
+    padding: var(--mt-space-5) var(--mt-space-4);
     border-radius: 24px;
   }
 
   .acct-count {
     font-size: var(--mt-size-head-narrow);
+  }
+
+  /* Columns as wide as their chips, 8px apart at least and spread across the card's 16px inset: Watched clears the
+     card's edge. */
+  .acct-status {
+    grid-template-columns: repeat(3, max-content);
+    justify-content: space-between;
+    column-gap: var(--mt-space-2);
   }
 
   .acct-switch {

@@ -21,6 +21,8 @@ function topEpisodes({ views }: AccountStats) {
 export default function AccountPage() {
   const stats = verifySession().then(() => getAccountStats());
   const names = stats.then(async (read) => (await getEpisodeNames(topEpisodes(read)))
-    .map(({ entryId, tmdbEpisodeId, name, stillUrl }) => ({ entryId, tmdbEpisodeId, name, stillUrl })));
+    .map(({ entryId, tmdbEpisodeId, name, stillUrl }) => ({ entryId, tmdbEpisodeId, name, stillUrl })))
+    // A failed lookup means rows without names, never a stats error (a failed stats read fails this too, unseen).
+    .catch(() => []);
   return <AccountScreen email={getAccount().then(({ email }) => email)} stats={stats} names={names} />;
 }

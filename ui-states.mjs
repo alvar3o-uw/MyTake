@@ -422,7 +422,7 @@ const states = [
     name: "account-stats",
     route: "/account",
     steps: [settle],
-    ready: { selector: "main .acct-top-eps li:first-child .acct-name a" },
+    ready: { selector: "main .acct-top-eps li:first-child .acct-name a" }, // a show row: the whole row is its link
     probe: { selector: filmTab, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },
   {
@@ -431,8 +431,10 @@ const states = [
     steps: [settle, { click: filmTab }],
     ready: { selector: `${filmTab}[aria-selected="true"]` },
   },
-  { name: "account-empty", route: "/account", steps: [settle], ready: { text: "Add a title to see your stats." } },
+  { name: "account-empty", route: "/account", steps: [settle], ready: { selector: 'main .acct-stats .acct-line a[href="/library"]' } },
   { name: "account-no-ratings", route: "/account", steps: [settle], ready: { text: "No rated episodes yet." } },
+  // account-stats-error (a failed stats read: "Couldn't load your stats…" and Try Again) has no recipe: the read
+  // happens on the server, and no browser mock reaches it (as library-load-failed); view test only.
   {
     name: "account-names-missing",
     route: "/account",
