@@ -14,7 +14,7 @@ import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
 import { demoAddCount, entries, episodeTicks, seasonRatings, titles } from "./db/schema";
 import { inTransaction } from "./db/transaction";
-import { demoCanAct, reserveDemoSearch } from "./demo";
+import { demoCanAct, reserveDemoLookup, reserveDemoSearch } from "./demo";
 import {
   addEntryInput, entryKey, saveEntryFieldInput, saveShowEditsInput, searchQuery, showProgressInput, showStatusInput,
   updateEntryInput, type ShowProgressInput, type UntickConfirmation,
@@ -795,12 +795,15 @@ async function saveEntryFields(
   return saved;
 }
 
-const DEMO_ADD_LIMIT = 30;
+export const DEMO_ADD_LIMIT = 30;
 const demoAddLimitReached = {
   ok: false,
   error: "demo-add-limit",
-  message: "The demo includes 30 adds, and you've used them all.",
+  message: `The demo includes ${DEMO_ADD_LIMIT} adds, and you've used them all.`,
 } as const;
+type DemoLookupLimited = {
+  ok: false; error: "rate-limited"; status: 429; retryAfter: number; message: string;
+};
 
 async function readDemoAdds(db: Pick<ReturnType<typeof getDb>, "select">, userId: string) {
   const [usage] = await db.select({ count: demoAddCount.count }).from(demoAddCount).where(eq(demoAddCount.userId, userId));
@@ -815,7 +818,7 @@ export const getDemoStatus = cache(async () => {
   return { endsAt: new Date(user.demoExpiresAt).getTime(), addsLeft: Math.max(0, DEMO_ADD_LIMIT - used) };
 });
 
-export async function addEntry(input: unknown, demoAddLimit = DEMO_ADD_LIMIT): Promise<EntryResult | typeof demoAddLimitReached> {
+export async function addEntry(input: unknown): Promise<EntryResult | typeof demoAddLimitReached | DemoLookupLimited> {
   const owner = await requireUser();
   const userId = owner.id;
   const parsed = addEntryInput.safeParse(input);
@@ -826,7 +829,13 @@ export async function addEntry(input: unknown, demoAddLimit = DEMO_ADD_LIMIT): P
   const match = and(eq(entries.userId, userId), titleMatch(mediaType, tmdbId));
   const [existing] = await db.select().from(entries).where(match);
   if (existing) return { ok: true, entry: existing };
-  if (owner.demoExpiresAt && await readDemoAdds(db, userId) >= demoAddLimit) return demoAddLimitReached;
+  if (owner.demoExpiresAt) {
+    if (await readDemoAdds(db, userId) >= DEMO_ADD_LIMIT) return demoAddLimitReached;
+    const retryAfter = await reserveDemoLookup();
+    if (retryAfter > 0) {
+      return { ok: false, error: "rate-limited", status: 429, retryAfter, message: "Too many title lookups, try again later" };
+    }
+  }
 
   let checkedTitle;
   let copies: TickCopy[] = [];
@@ -852,7 +861,7 @@ export async function addEntry(input: unknown, demoAddLimit = DEMO_ADD_LIMIT): P
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`demo-add:${userId}`}, 0))`);
       const [existing] = await tx.select().from(entries).where(match);
       if (existing) return { ok: true, entry: existing };
-      if (await readDemoAdds(tx, userId) >= demoAddLimit) return demoAddLimitReached;
+      if (await readDemoAdds(tx, userId) >= DEMO_ADD_LIMIT) return demoAddLimitReached;
     }
 
     const copy = titleCopy(checkedTitle);

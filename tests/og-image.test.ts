@@ -92,3 +92,52 @@ test("when the font can't be fetched (nor any still), the card renders in next/o
 
   expect(await pngSize(await Image())).toEqual([1200, 630]);
 });
+
+test.each([
+  ["without a font signature", new TextEncoder().encode("not a font")],
+  ["with a truncated TTF", new Uint8Array([0, 1, 0, 0])],
+])("an HTTP 200 font response %s still produces a complete PNG", async (kind, bytes) => {
+  fetchMock.mockImplementation(async (input) => {
+    const url = new URL(urlOf(input));
+    if (url.hostname === "fonts.googleapis.com") {
+      return new Response("@font-face { src: url(https://fonts.gstatic.com/f600.ttf) format('truetype'); }");
+    }
+    return url.hostname === "fonts.gstatic.com" ? new Response(bytes) : new Response(null, { status: 404 });
+  });
+  const { default: Image, loadCard } = await import("../app/opengraph-image");
+
+  if (kind === "without a font signature") expect.soft((await loadCard()).font).toBeNull();
+  expect(await pngSize(await Image())).toEqual([1200, 630]);
+});
+
+test.each(["https://fonts.gstatic.com.example.test/f600.ttf", "http://fonts.gstatic.com/f600.ttf"])(
+  "the font URL %s is refused before fetching it",
+  async (file) => {
+    fetchMock.mockImplementation(async (input) => {
+      if (new URL(urlOf(input)).hostname === "fonts.googleapis.com") {
+        return new Response(`@font-face { src: url(${file}) format('truetype'); }`);
+      }
+      return new Response(null, { status: 404 });
+    });
+    const { loadCard } = await import("../app/opengraph-image");
+
+    expect((await loadCard()).font).toBeNull();
+    expect(fetchMock.mock.calls.map(([input]) => urlOf(input))).not.toContain(file);
+  },
+);
+
+test("the card's asset requests reject redirects", async () => {
+  fetchMock.mockImplementation(async (input) => {
+    if (new URL(urlOf(input)).hostname === "fonts.googleapis.com") {
+      return new Response("@font-face { src: url(https://fonts.gstatic.com/f600.ttf) format('truetype'); }");
+    }
+    return Response.redirect("https://example.test/asset");
+  });
+  const { loadCard } = await import("../app/opengraph-image");
+
+  const card = await loadCard();
+  expect(card.font).toBeNull();
+  expect(Object.values(card.stills)).toEqual([null, null, null]);
+  expect(fetchMock).toHaveBeenCalledTimes(5);
+  expect(fetchMock.mock.calls.every(([, init]) => init?.redirect === "error")).toBe(true);
+});

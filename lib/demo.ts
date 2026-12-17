@@ -1,7 +1,7 @@
 import "server-only";
 
 import { getIP } from "better-auth/api";
-import { desc, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
 import fixture from "../fixtures/demo-library.json";
 import { getDb } from "./db";
 import { demoAdmission, demoSearch, entries, episodeTicks, seasonRatings, user, verification } from "./db/schema";
@@ -11,10 +11,13 @@ import { isDemoEnabled } from "./demo-path";
 const HOUR_MS = 3_600_000;
 const DEMO_TTL_MS = 24 * HOUR_MS;
 const ADMISSION_LOCK = 0x44454d4f;
-const SEARCH_LOCK = 0x44454d53;
-const SEARCH_LIMIT = 300;
-const SWEEP_BATCH_SIZE = 500;
-const admissionLimits = { live: 30, hourly: 10, perIp: 3 };
+const CATALOGUE_LOCK = 0x44454d53;
+export const DEMO_LIVE_LIMIT = 30;
+export const DEMO_START_LIMIT = 10;
+export const DEMO_IP_START_LIMIT = 3;
+export const DEMO_SEARCH_LIMIT = 300;
+export const DEMO_LOOKUP_LIMIT = 120;
+export const DEMO_SWEEP_BATCH_SIZE = 500;
 type DemoTransaction = Parameters<Parameters<typeof inTransaction>[1]>[0];
 
 export { isDemoEnabled };
@@ -33,10 +36,10 @@ export function demoClientIp(headers: Headers) {
     : {});
 }
 
-export async function admitDemo(tx: DemoTransaction, ipDigest: string, limits = admissionLimits) {
+export async function admitDemo(tx: DemoTransaction, ipDigest: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(${ADMISSION_LOCK}::bigint)`);
   const now = new Date();
-  if (await tx.$count(user, gt(user.demoExpiresAt, now)) >= limits.live) {
+  if (await tx.$count(user, gt(user.demoExpiresAt, now)) >= DEMO_LIVE_LIMIT) {
     return { status: 503, message: "Demo is busy, try again later" } as const;
   }
 
@@ -46,8 +49,8 @@ export async function admitDemo(tx: DemoTransaction, ipDigest: string, limits = 
     .where(gt(demoAdmission.startedAt, new Date(now.getTime() - HOUR_MS)))
     .orderBy(demoAdmission.startedAt);
   const fromIp = recent.filter((start) => start.ipDigest === ipDigest);
-  const overallRetry = recent.at(-limits.hourly)?.startedAt.getTime() ?? -Infinity;
-  const ipRetry = fromIp.at(-limits.perIp)?.startedAt.getTime() ?? -Infinity;
+  const overallRetry = recent.at(-DEMO_START_LIMIT)?.startedAt.getTime() ?? -Infinity;
+  const ipRetry = fromIp.at(-DEMO_IP_START_LIMIT)?.startedAt.getTime() ?? -Infinity;
   const retryAfter = Math.ceil((Math.max(overallRetry, ipRetry) + HOUR_MS - now.getTime()) / 1000);
   if (retryAfter > 0) return { status: 429, message: "Too many demo starts, try again later", retryAfter } as const;
 
@@ -94,26 +97,36 @@ export async function readDemoDeadline(tx: ReturnType<typeof getDb>, userId: str
   return row?.demoExpiresAt;
 }
 
-export function reserveDemoSearch(limit = SEARCH_LIMIT) {
+function reserveDemoCatalogue(operation: typeof demoSearch.$inferSelect.operation) {
+  const limit = operation === "search" ? DEMO_SEARCH_LIMIT : DEMO_LOOKUP_LIMIT;
   return inTransaction(getDb(), async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(${SEARCH_LOCK}::bigint)`);
+    await tx.execute(sql`select pg_advisory_xact_lock(${CATALOGUE_LOCK}::bigint)`);
     const now = Date.now();
-    await tx.delete(demoSearch).where(lte(demoSearch.searchedAt, new Date(now - HOUR_MS)));
+    const match = eq(demoSearch.operation, operation);
+    await tx.delete(demoSearch).where(and(match, lte(demoSearch.searchedAt, new Date(now - HOUR_MS))));
     const [oldestAtLimit] = await tx.select({ searchedAt: demoSearch.searchedAt }).from(demoSearch)
-      .orderBy(desc(demoSearch.searchedAt)).offset(limit - 1).limit(1);
+      .where(match).orderBy(desc(demoSearch.searchedAt)).offset(limit - 1).limit(1);
     if (oldestAtLimit) return Math.ceil((oldestAtLimit.searchedAt.getTime() + HOUR_MS - now) / 1000);
 
-    await tx.insert(demoSearch).values({ searchedAt: new Date(now) });
+    await tx.insert(demoSearch).values({ operation, searchedAt: new Date(now) });
     return 0;
   });
 }
 
-export function sweepDemos(batchSize = SWEEP_BATCH_SIZE) {
+export function reserveDemoSearch() {
+  return reserveDemoCatalogue("search");
+}
+
+export function reserveDemoLookup() {
+  return reserveDemoCatalogue("lookup");
+}
+
+export function sweepDemos() {
   const db = getDb();
   const now = new Date();
   return inTransaction(db, async (tx) => {
     const expired = tx.select({ id: user.id }).from(user).where(lte(user.demoExpiresAt, now))
-      .orderBy(user.demoExpiresAt, user.id).limit(batchSize).for("update", { skipLocked: true });
+      .orderBy(user.demoExpiresAt, user.id).limit(DEMO_SWEEP_BATCH_SIZE).for("update", { skipLocked: true });
     const deleted = await tx.delete(user).where(inArray(user.id, expired)).returning({ id: user.id });
     if (deleted.length) {
       await tx.delete(verification).where(inArray(verification.value, deleted.map(({ id }) => id)));

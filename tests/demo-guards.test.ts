@@ -5,13 +5,14 @@ import { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, expectTypeOf, test, vi } from "vitest";
 import { GET as sessionRoute, POST } from "../app/api/auth/[...all]/route";
 import { GET as searchRoute } from "../app/api/search/route";
 import { GET as titlesRoute } from "../app/api/cron/titles/route";
 import fixture from "../fixtures/demo-library.json";
 import * as dal from "../lib/dal";
 import { account, demoAdmission, entries, episodeTicks, searchRateLimit, seasonRatings, session, titles, user, verification } from "../lib/db/schema";
+import { admitDemo, reserveDemoSearch, sweepDemos } from "../lib/demo";
 import { parseLibraryQuery } from "../lib/library-query";
 import { checkTitle, searchTitles } from "../lib/tmdb";
 
@@ -71,7 +72,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await pg.exec('TRUNCATE "user", rate_limit, demo_admission, mail_send, titles, verification CASCADE');
+  await pg.exec('TRUNCATE "user", rate_limit, demo_admission, demo_search, mail_send, titles, verification CASCADE');
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(start);
   sendMail.mockClear();
@@ -115,6 +116,27 @@ test("AC7 authenticated cron sweeps at most 500 expired demos per run and their 
     id: `expired-${i}`, email: `expired-${i}@demo.invalid`, name: "Expired", demoExpiresAt: new Date(start),
   }));
   await db.insert(user).values(backlog);
+  // Copy the fixture's child rows onto 40 backlog users, including one in the second batch.
+  await pg.exec(`
+    CREATE TEMP TABLE populated_backlog AS
+      SELECT id FROM "user" WHERE id LIKE 'expired-%' ORDER BY id DESC LIMIT 40;
+    INSERT INTO entries (id, user_id, media_type, tmdb_id, status)
+      SELECT b.id || ':' || e.id, b.id, e.media_type, e.tmdb_id, e.status
+      FROM populated_backlog b CROSS JOIN entries e WHERE e.user_id = '${expired.id}';
+    INSERT INTO episode_ticks (id, entry_id, user_id, tmdb_episode_id, season_number, episode_number, verified_at, rating)
+      SELECT b.id || ':' || t.id, b.id || ':' || t.entry_id, b.id, t.tmdb_episode_id,
+        t.season_number, t.episode_number, t.verified_at, t.rating
+      FROM populated_backlog b CROSS JOIN episode_ticks t WHERE t.user_id = '${expired.id}';
+    INSERT INTO season_ratings (id, entry_id, user_id, tmdb_season_id, season_number, verified_at, rating)
+      SELECT b.id || ':' || r.id, b.id || ':' || r.entry_id, b.id, r.tmdb_season_id,
+        r.season_number, r.verified_at, r.rating
+      FROM populated_backlog b CROSS JOIN season_ratings r WHERE r.user_id = '${expired.id}';
+    DROP TABLE populated_backlog;
+  `);
+  const fixtureTicks = fixture.entries.reduce((sum, entry) => sum + entry.ticks.length, 0);
+  const fixtureRatings = fixture.entries.reduce((sum, entry) => sum + entry.seasonRatings.length, 0);
+  expect(await db.$count(episodeTicks)).toBe(42 * fixtureTicks);
+  expect(await db.$count(seasonRatings)).toBe(42 * fixtureRatings);
   await db.insert(demoAdmission).values([
     { ipDigest: "old", startedAt: new Date(start - day - 1) },
     { ipDigest: "at cutoff", startedAt: new Date(start - day) },
@@ -128,7 +150,13 @@ test("AC7 authenticated cron sweeps at most 500 expired demos per run and their 
 
   expect((await GET(cron("demos"))).status).toBe(401);
   expect(await db.$count(user)).toBe(503);
-  const first = await GET(cron("demos", cronSecret));
+  async function sweepWithinBudget() {
+    const startedAt = performance.now();
+    const response = await GET(cron("demos", cronSecret));
+    expect(performance.now() - startedAt).toBeLessThan(10_000);
+    return response;
+  }
+  const first = await sweepWithinBudget();
   expect(first.status).toBe(200);
   expect(await first.json()).toEqual({ deleted: 500, pruned: 1 });
   expect(await db.$count(user)).toBe(3);
@@ -138,14 +166,25 @@ test("AC7 authenticated cron sweeps at most 500 expired demos per run and their 
   }
   expect(await db.$count(verification, eq(verification.value, expired.id))).toBe(0);
 
-  const second = await GET(cron("demos", cronSecret));
+  expect(await db.$count(episodeTicks)).toBe(2 * fixtureTicks);
+  expect(await db.$count(seasonRatings)).toBe(2 * fixtureRatings);
+  const second = await sweepWithinBudget();
   expect(await second.json()).toEqual({ deleted: 1, pruned: 0 });
   expect((await db.select({ id: user.id }).from(user)).map(({ id }) => id).sort()).toEqual([real.id, live.id].sort());
   expect(await db.$count(verification)).toBe(2);
   expect(await db.$count(session)).toBe(2);
   expect(await db.$count(entries, eq(entries.userId, live.id))).toBe(fixture.entries.length);
+  expect(await db.$count(episodeTicks)).toBe(fixtureTicks);
+  expect(await db.$count(seasonRatings)).toBe(fixtureRatings);
   expect(await db.$count(demoAdmission)).toBe(3);
-});
+  const { rows } = await pg.query<{ indexdef: string }>(`
+    SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename IN ('episode_ticks', 'season_ratings')
+  `);
+  expect(rows.map(({ indexdef }) => indexdef)).toEqual(expect.arrayContaining([
+    expect.stringMatching(/ON public\.episode_ticks USING btree \(user_id\)$/),
+    expect.stringMatching(/ON public\.season_ratings USING btree \(user_id\)$/),
+  ]));
+}, 15_000);
 
 test("AC8 auth refuses demo account changes and reserved addresses before queueing work or creating tokens", async () => {
   const active = await demo();
@@ -172,13 +211,18 @@ test("AC8 auth refuses demo account changes and reserved addresses before queuei
   expect.soft(sendMail).not.toHaveBeenCalled();
 });
 
-test("AC9 no demo auth flow schedules or sends mail, including a previously issued reset token", async () => {
-  const active = await demo();
+async function seedResetToken(userId: string) {
   const token = randomUUID();
   await db.insert(verification).values({
     id: randomUUID(), identifier: createHash("sha256").update(`reset-password:${token}`).digest("base64url"),
-    value: active.id, expiresAt: new Date(start + hour),
+    value: userId, expiresAt: new Date(start + hour),
   });
+  return token;
+}
+
+test("AC9 no demo auth flow schedules or sends mail, including a previously issued reset token", async () => {
+  const active = await demo();
+  const token = await seedResetToken(active.id);
   const password = "sample8!";
   for (const [path, body] of [
     ["sign-up/email", { email: active.email, password, name: "Test" }],
@@ -188,7 +232,8 @@ test("AC9 no demo auth flow schedules or sends mail, including a previously issu
     ["change-password", { currentPassword: password, newPassword: "another8!" }],
     ["delete-user", { password }],
   ] as const) {
-    await auth(path, body, active.cookie);
+    const response = await auth(path, body, active.cookie);
+    if (path === "reset-password") expect.soft(response.status).toBe(403);
     expect.soft(after, path).not.toHaveBeenCalled();
     await drainAfter();
     expect.soft(sendMail, path).not.toHaveBeenCalled();
@@ -205,6 +250,13 @@ test("AC9 no demo auth flow schedules or sends mail, including a previously issu
   await drainAfter();
   expect(after).toHaveBeenCalledTimes(1);
   expect(sendMail).not.toHaveBeenCalled();
+
+  const real = await createSignedInAccount(POST, origin, db);
+  const newPassword = "another8!";
+  const reset = await auth("reset-password", { token: await seedResetToken(real.id), newPassword });
+  expect(reset.status).toBe(200);
+  expect(await reset.json()).toMatchObject({ status: true });
+  expect((await auth("sign-in/email", { email: real.email, password: newPassword })).status).toBe(200);
 });
 
 const movie = (tmdbId: number) => ({ mediaType: "movie", status: "watchlist", tmdbId });
@@ -238,6 +290,39 @@ test("AC10 the lifetime cap survives deletion and concurrent adds and stops befo
 
   actAs(await createSignedInAccount(POST, origin, db));
   for (let i = 0; i < 31; i++) expect(await dal.addEntry(movie(63000 + i))).toMatchObject({ ok: true });
+});
+
+test("failed adds spend the shared demo lookup budget before reaching the catalogue", async () => {
+  const first = await demo();
+  const second = await demo();
+  const real = await createSignedInAccount(POST, origin, db);
+  fetchCatalog.mockImplementation(async () => new Response(null, { status: 404 }));
+  actAs(first);
+  const missing = { ok: false, error: "title-not-found" };
+  for (let i = 0; i < 120; i++) expect(await dal.addEntry(movie(80000 + i))).toEqual(missing);
+  const limited = {
+    ok: false, error: "rate-limited", status: 429, retryAfter: 3600, message: "Too many title lookups, try again later",
+  };
+  expect.soft(await dal.addEntry(movie(80120))).toEqual(limited);
+  actAs(second);
+  expect.soft(await dal.addEntry(movie(80121))).toEqual(limited);
+  expect.soft(checkTitle).toHaveBeenCalledTimes(120);
+  expect.soft(fetchCatalog).toHaveBeenCalledTimes(120);
+  expect.soft(await dal.getDemoStatus()).toMatchObject({ addsLeft: 30 });
+  expect((await searchRoute(new Request(`${origin}/api/search?q=kite`))).status).toBe(200);
+
+  actAs(real);
+  expect(await dal.addEntry(movie(80122))).toEqual(missing);
+  vi.setSystemTime(start + hour);
+  actAs(first);
+  expect(await dal.addEntry(movie(80123))).toEqual(missing);
+});
+
+test("demo limits cannot be overridden by callers", () => {
+  expectTypeOf(admitDemo).parameters.toEqualTypeOf<[tx: Parameters<typeof admitDemo>[0], ipDigest: string]>();
+  expectTypeOf(reserveDemoSearch).parameters.toEqualTypeOf<[]>();
+  expectTypeOf(sweepDemos).parameters.toEqualTypeOf<[]>();
+  expectTypeOf(dal.addEntry).parameters.toEqualTypeOf<[input: unknown]>();
 });
 
 test("AC11 demo search keeps 30/min per user and shares 300/h across demos only", async () => {

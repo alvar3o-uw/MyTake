@@ -33,18 +33,21 @@ type Still = keyof typeof STILLS;
  *  URIs); null for whatever couldn't be fetched. */
 export type Card = { font: string | null; stills: Record<Still, string | null> };
 
-async function get(url: string) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+async function get(url: string, host: string) {
+  if (new URL(url).origin !== `https://${host}`) throw new Error(`Unexpected asset origin for ${host}`);
+  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`${response.status} for ${url}`);
   return response;
 }
 
 async function loadFont() {
   try {
-    const css = await (await get(FONT_CSS)).text();
+    const css = await (await get(FONT_CSS, "fonts.googleapis.com")).text();
     const file = /src:\s*url\(([^)]+)\)\s*format\(['"](?:truetype|opentype|woff)['"]\)/.exec(css)?.[1];
     if (!file) return null;
-    return Buffer.from(await (await get(file)).arrayBuffer()).toString("base64");
+    const font = Buffer.from(await (await get(file, "fonts.gstatic.com")).arrayBuffer());
+    const signature = font.toString("latin1", 0, 4);
+    return ["\0\x01\0\0", "OTTO", "wOFF"].includes(signature) ? font.toString("base64") : null;
   } catch {
     return null;
   }
@@ -52,8 +55,11 @@ async function loadFont() {
 
 async function loadStill(path: string) {
   try {
-    const response = await get(stillUrl(path)!);
+    const url = stillUrl(path);
+    if (!url) return null;
+    const response = await get(url, "image.tmdb.org");
     const type = response.headers.get("content-type")?.split(";")[0] || "image/jpeg";
+    if (type !== "image/jpeg" && type !== "image/png") return null;
     return `data:${type};base64,${Buffer.from(await response.arrayBuffer()).toString("base64")}`;
   } catch {
     return null;
@@ -107,7 +113,7 @@ function drawCard({ font, stills }: Card) {
           const { left, top, width, radius, rotate } = placed[still];
           return (
             // A data URI drawn into the PNG: next/og's own image element.
-            // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
+            // eslint-disable-next-line jsx-a11y/alt-text
             <img key={still} src={src} width={width} height={Math.round((width * 9) / 16)} style={{
               position: "absolute", left, top, borderRadius: radius, objectFit: "cover", boxShadow: shadow,
               ...(rotate && { transform: `rotate(${rotate}deg)` }),
@@ -121,5 +127,15 @@ function drawCard({ font, stills }: Card) {
 }
 
 export default async function Image() {
-  return drawCard(await buildTimeCard());
+  const card = await buildTimeCard();
+  for (const font of card.font ? [card.font, null] : [null]) {
+    try {
+      const response = drawCard({ ...card, font });
+      // Rendering happens in the stream. Buffer it before returning so decode errors can fall back.
+      return new Response(await response.arrayBuffer(), { headers: response.headers });
+    } catch {
+      // Retry with next/og's font, then omit stills if the render still fails.
+    }
+  }
+  return drawCard({ font: null, stills: { left: null, main: null, right: null } });
 }
