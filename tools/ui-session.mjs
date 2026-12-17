@@ -1,11 +1,14 @@
 // Start a signed-in proxy for ui-check or seed a QA account with MyTake running locally and the dev DATABASE_URL in .env.
-// node --env-file=.env tools/ui-session.mjs --app http://127.0.0.1:3000 --port 3100 [--seed sample|many|none|shows]
-// node --env-file=.env tools/ui-session.mjs --app http://127.0.0.1:3000 --seed-only --credentials-out <path> [--seed sample|many|none|shows]
+// node --env-file=.env tools/ui-session.mjs --app http://127.0.0.1:3000 --port 3100 [--seed sample|many|none|shows|stats|unrated]
+// node --env-file=.env tools/ui-session.mjs --app http://127.0.0.1:3000 --seed-only --credentials-out <path> [--seed sample|many|none|shows|stats|unrated]
 // --seed many: the 12 sample entries plus 48 more (60 across films, TV and anime and every status, some Watching and
 // Watched with no rating), for paging and the filters; it loads the library until every title is stored (none
 // pending), so the first capture shows them all.
 // --seed shows: seven real TMDB shows for the show page's states (F5, F6), with episode ticks, episode and season
 // ratings and favourites copied from TMDB's own episode lists (read with TMDB_READ_ACCESS_TOKEN, never printed).
+// --seed stats: the shows above plus the sample's other titles (films, TV and anime, rated), for Account's stats (F7).
+// --seed unrated: the sample library with every rating cleared, for Account's stats with entries but no ratings.
+// Both load the library until every title is stored, as --seed many does, so the stats know each title's medium.
 
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -94,7 +97,8 @@ function proxyHeaders(headers) {
   return forwarded;
 }
 
-let failure = "Expected --app <loopback HTTP(S) origin> (--port <port> | --seed-only --credentials-out <path>) [--seed sample|many|none|shows] with DATABASE_URL set";
+const seeds = ["sample", "many", "none", "shows", "stats", "unrated"];
+let failure = `Expected --app <loopback HTTP(S) origin> (--port <port> | --seed-only --credentials-out <path>) [--seed ${seeds.join("|")}] with DATABASE_URL set`;
 async function run() {
   const { values } = parseArgs({
     options: {
@@ -110,7 +114,7 @@ async function run() {
   const credentialsOut = values["credentials-out"];
   if (!app || !["http:", "https:"].includes(app.protocol) ||
       !["127.0.0.1", "localhost", "[::1]"].includes(app.hostname) || app.href !== `${app.origin}/` ||
-      !["sample", "many", "none", "shows"].includes(values.seed)) {
+      !seeds.includes(values.seed)) {
     throw new Error();
   }
   if (values["seed-only"] ? !credentialsOut || values.port !== undefined
@@ -123,16 +127,21 @@ async function run() {
   if (!DATABASE_URL) throw new Error();
   const { user, entries, titles, episodeTicks, seasonRatings } = createRequire(import.meta.url)("../lib/db/schema.ts");
   let sample = [];
-  if (values.seed === "shows") {
-    failure = "TMDB_READ_ACCESS_TOKEN must be set for --seed shows";
+  const withShows = values.seed === "shows" || values.seed === "stats";
+  if (withShows) {
+    failure = `TMDB_READ_ACCESS_TOKEN must be set for --seed ${values.seed}`;
     if (!process.env.TMDB_READ_ACCESS_TOKEN) throw new Error();
     sample = shows.map(({ tmdbId, status, sweepNewSeason = null, rating, take }) =>
       ({ mediaType: "tv", tmdbId, status, sweepNewSeason, rating, take }));
-  } else if (values.seed !== "none") {
+  }
+  if (!["shows", "none"].includes(values.seed)) {
     failure = "Could not read the sample library";
-    ({ entries: sample } = JSON.parse(await readFile(new URL("../fixtures/sample-library.json", import.meta.url), "utf8")));
+    const { entries: library } = JSON.parse(await readFile(new URL("../fixtures/sample-library.json", import.meta.url), "utf8"));
+    const seeded = (entry) => sample.some(({ mediaType, tmdbId }) => mediaType === entry.mediaType && tmdbId === entry.tmdbId);
+    sample = [...sample, ...library.filter((entry) => !seeded(entry))];
   }
   if (values.seed === "many") sample = [...sample, ...moreEntries()];
+  if (values.seed === "unrated") sample = sample.map((entry) => ({ ...entry, rating: null }));
 
   failure = "Could not sign up through the app";
   const name = `ui-${randomBytes(12).toString("hex")}`;
@@ -173,7 +182,7 @@ async function run() {
     const inserted = await db.insert(entries).values(sample.map((entry) => ({ ...entry, userId })))
       .returning({ id: entries.id, tmdbId: entries.tmdbId });
 
-    if (values.seed === "shows") {
+    if (withShows) {
       failure = "Could not seed the shows' ticks from TMDB";
       const today = new Date().toISOString().slice(0, 10);
       const verifiedAt = new Date();
@@ -216,7 +225,7 @@ async function run() {
 
     // 60 titles can outrun a view's 2.5 s fill budget: views fill what's left after their reply, 8 at a time, so
     // load the library until none of this account's titles is missing or pending.
-    if (values.seed === "many") {
+    if (["many", "stats", "unrated"].includes(values.seed)) {
       failure = "The library's titles were still pending after 40 loads";
       const titleJoin = and(eq(entries.mediaType, titles.mediaType), eq(entries.tmdbId, titles.tmdbId));
       for (let load = 0; ; load++) {

@@ -9,7 +9,7 @@ import { writeCredentials } from "../tools/ui-session-credentials.mjs";
 
 const script = fileURLToPath(new URL("../tools/ui-session.mjs", import.meta.url));
 const app = "http://127.0.0.1:3000";
-const usage = "ui-session: Expected --app <loopback HTTP(S) origin> (--port <port> | --seed-only --credentials-out <path>) [--seed sample|many|none|shows] with DATABASE_URL set\n";
+const usage = "ui-session: Expected --app <loopback HTTP(S) origin> (--port <port> | --seed-only --credentials-out <path>) [--seed sample|many|none|shows|stats|unrated] with DATABASE_URL set\n";
 
 test.each([
   ["--seed-only without --credentials-out", ["--seed-only"]],

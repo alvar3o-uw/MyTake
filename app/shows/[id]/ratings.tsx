@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
-import { formatRating, normalizeRatingDecimal, parseRatingInput } from "@/lib/rating-input";
+import { band, formatRating, normalizeRatingDecimal, parseRatingInput } from "@/lib/rating-input";
 import { cn } from "@/lib/utils";
 import { code, plural, type Season } from "./season-list";
 import type { ShowView } from "./types";
@@ -47,11 +47,6 @@ export function useRatings() {
 
 const CANT_SAVE = "Couldn't save. Check your connection and try again.";
 const STALE_PAGE = "Couldn't save. Reload the page and try again.";
-
-/** The five bands (F6 contract): under 5, 5–6.9, 7–7.9, 8–8.9, 9–10. */
-export function band(rating: number) {
-  return rating < 50 ? 1 : rating < 70 ? 2 : rating < 80 ? 3 : rating < 90 ? 4 : 5;
-}
 
 /** "S1E4, 7.9", "S2E6, not rated", "S2E4, 9.6, favourite episode". */
 function cellName(episode: EpisodeRef, rating: number | null, favourite: boolean) {
