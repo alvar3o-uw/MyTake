@@ -1,6 +1,6 @@
 import { checkBotId } from "botid/server";
 import { authOrigin, getAuth } from "../../../../lib/auth";
-import { demoClientIp, isDemoEnabled } from "../../../../lib/demo";
+import { demoClientIp, isDemoEmail, isDemoEnabled } from "../../../../lib/demo";
 import { demoMethod, demoPath } from "../../../../lib/demo-path";
 import { isMailConfigured } from "../../../../lib/mail";
 
@@ -36,7 +36,10 @@ async function handleAuth(request: Request) {
     }
   }
   if ((path === requestResetPath || path === signUpPath) && process.env.NODE_ENV === "production" && !isMailConfigured()) {
-    return new Response("Service Unavailable", { status: 503 });
+    const body: { email?: unknown } | null = await request.clone().json().catch(() => null);
+    if (typeof body?.email !== "string" || !isDemoEmail(body.email)) {
+      return new Response("Service Unavailable", { status: 503 });
+    }
   }
   if (path === deleteUserPath) {
     // Better Auth can delete without a password when the session is fresh.

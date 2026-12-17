@@ -5,8 +5,8 @@ import { runWithAdapter, runWithTransaction } from "@better-auth/core/context";
 import { BASE_ERROR_CODES, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import {
-  APIError, changePassword, createAuthEndpoint, createAuthMiddleware, requestPasswordReset,
-  setShouldSkipSessionRefresh, signUpEmail, verifyEmail,
+  APIError, changePassword, createAuthEndpoint, createAuthMiddleware, deleteUser, getSessionFromCtx, requestPasswordReset,
+  resetPassword, setShouldSkipSessionRefresh, signInEmail, signUpEmail, verifyEmail,
 } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import { parseUserOutput } from "better-auth/db";
@@ -17,7 +17,7 @@ import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
 import * as schema from "./db/schema";
 import { inTransaction } from "./db/transaction";
-import { admitDemo, demoCanAct, demoClientIp, readDemoDeadline } from "./demo";
+import { admitDemo, demoCanAct, demoClientIp, isDemoEmail, readDemoDeadline } from "./demo";
 import { demoEndpoint, demoMethod } from "./demo-path";
 import { sendAccountExistsEmail, sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail } from "./mail";
 import { countAccountOperation } from "./rate-limit";
@@ -25,7 +25,9 @@ import { countAccountOperation } from "./rate-limit";
 const RESET_WINDOW_SECONDS = 3_600;
 const adapterConfig = { provider: "pg", schema } as const;
 const signUp = signUpEmail();
+const signIn = signInEmail();
 type Scheduler = (task: () => Promise<void>) => void;
+type MailRecipient = { email: string } & Record<string, unknown>;
 
 export function authOrigin(baseURL = process.env.BETTER_AUTH_URL) {
   return baseURL && new URL(baseURL).origin;
@@ -33,6 +35,14 @@ export function authOrigin(baseURL = process.env.BETTER_AUTH_URL) {
 
 function demoDeadline(user: Record<string, unknown> | null | undefined) {
   return user?.demoExpiresAt instanceof Date ? user.demoExpiresAt : null;
+}
+
+function isDemoAccount(user: MailRecipient) {
+  return !!demoDeadline(user) || isDemoEmail(user.email);
+}
+
+function demoAccountForbidden() {
+  return new APIError("FORBIDDEN", { message: "This action is unavailable for demo accounts" });
 }
 
 function errorCode(error: unknown) {
@@ -56,11 +66,15 @@ export function createAuth(schedule: Scheduler = after) {
   const { BETTER_AUTH_URL: baseURL, BETTER_AUTH_SECRET: secret } = process.env;
   if (!baseURL || !secret) throw new Error("BETTER_AUTH_URL and BETTER_AUTH_SECRET are required");
 
-  function scheduleAccountEmail(userId: string, send: () => Promise<void>) {
-    schedule(async () => {
+  function scheduleEmail(user: MailRecipient, send: () => Promise<void>) {
+    if (!isDemoAccount(user)) schedule(send);
+  }
+
+  function scheduleAccountEmail(user: MailRecipient & { id: string }, send: () => Promise<void>) {
+    scheduleEmail(user, async () => {
       let count: number;
       try {
-        ({ count } = await countAccountOperation(userId, "confirm-email", 3_600_000));
+        ({ count } = await countAccountOperation(user.id, "confirm-email", 3_600_000));
       } catch {
         console.error("MyTake account email rate limit failed");
         return;
@@ -81,7 +95,7 @@ export function createAuth(schedule: Scheduler = after) {
       enabled: true,
       requireEmailVerification: true,
       async onExistingUserSignUp({ user }) {
-        scheduleAccountEmail(user.id, () => sendAccountExistsEmail(
+        scheduleAccountEmail(user, () => sendAccountExistsEmail(
           user.email, new URL("/sign-in", baseURL).href, new URL("/forgot-password", baseURL).href,
         ));
       },
@@ -90,7 +104,7 @@ export function createAuth(schedule: Scheduler = after) {
       async sendResetPassword({ user, token }) {
         const url = new URL("/reset-password", baseURL);
         url.hash = new URLSearchParams({ token }).toString();
-        schedule(() => sendPasswordResetEmail(user.email, url.href));
+        scheduleEmail(user, () => sendPasswordResetEmail(user.email, url.href));
       },
       async onPasswordReset({ user }) {
         const changedAt = new Date();
@@ -106,7 +120,7 @@ export function createAuth(schedule: Scheduler = after) {
         } catch {
           console.error("MyTake password reset verification cleanup failed");
         }
-        schedule(() => sendPasswordChangedEmail(user.email, changedAt));
+        scheduleEmail(user, () => sendPasswordChangedEmail(user.email, changedAt));
       },
     },
     emailVerification: {
@@ -115,7 +129,7 @@ export function createAuth(schedule: Scheduler = after) {
       autoSignInAfterVerification: true,
       expiresIn: 3_600,
       async sendVerificationEmail({ user, token }) {
-        scheduleAccountEmail(user.id, () => {
+        scheduleAccountEmail(user, () => {
           const url = new URL("/confirm-email", baseURL);
           url.hash = new URLSearchParams({ token }).toString();
           return sendVerificationEmail(user.email, url.href);
@@ -218,9 +232,30 @@ export function createAuth(schedule: Scheduler = after) {
       hooks: {
         before: [{
           matcher: () => true,
-          handler: createAuthMiddleware(async ({ context }) => {
-            const { findSession } = context.internalAdapter;
+          handler: createAuthMiddleware(async (ctx) => {
+            const { context, path, body } = ctx;
+            if (path === signIn.path && typeof body?.email === "string" && isDemoEmail(body.email)) {
+              throw demoAccountForbidden();
+            }
+            if (path === deleteUser.path) {
+              const active = await getSessionFromCtx(ctx, { disableRefresh: true });
+              if (active && isDemoAccount(active.user)) throw demoAccountForbidden();
+            }
+            const { findSession, findUserByEmail, findUserById } = context.internalAdapter;
             return { context: { context: { internalAdapter: {
+              async findUserByEmail(...args: Parameters<typeof findUserByEmail>) {
+                const result = await findUserByEmail(...args);
+                if (result && isDemoAccount(result.user)) {
+                  if (path === signIn.path) throw demoAccountForbidden();
+                  if (path === requestPasswordReset.path) return null;
+                }
+                return result;
+              },
+              async findUserById(id: string) {
+                const user = await findUserById(id);
+                if (path === resetPassword.path && user && isDemoAccount(user)) throw demoAccountForbidden();
+                return user;
+              },
               async findSession(token: string) {
                 const active = await findSession(token);
                 const deadline = demoDeadline(active?.user);
@@ -299,13 +334,15 @@ export function createAuth(schedule: Scheduler = after) {
           if (body.password.length < minPasswordLength) throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.PASSWORD_TOO_SHORT);
           if (body.password.length > maxPasswordLength) throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.PASSWORD_TOO_LONG);
 
-          schedule(async () => {
-            try {
-              await signUp({ body, context });
-            } catch (error) {
-              context.logger.error("MyTake sign-up failed", error);
-            }
-          });
+          if (!isDemoEmail(body.email)) {
+            schedule(async () => {
+              try {
+                await signUp({ body, context });
+              } catch (error) {
+                context.logger.error("MyTake sign-up failed", error);
+              }
+            });
+          }
           return json({ status: true });
         }),
       },
@@ -316,13 +353,15 @@ export function createAuth(schedule: Scheduler = after) {
           const { email } = ctx.body;
           const { context } = ctx;
           // Better Auth still validates and rate-limits the HTTP request before any account work.
-          schedule(async () => {
-            try {
-              await requestPasswordReset({ body: { email }, context });
-            } catch (error) {
-              context.logger.error("MyTake password reset request failed", error);
-            }
-          });
+          if (!isDemoEmail(email)) {
+            schedule(async () => {
+              try {
+                await requestPasswordReset({ body: { email }, context });
+              } catch (error) {
+                context.logger.error("MyTake password reset request failed", error);
+              }
+            });
+          }
           return ctx.json({
             status: true,
             message: "If this email exists in our system, check your email for the reset link",
@@ -341,6 +380,7 @@ export function createAuth(schedule: Scheduler = after) {
         }, async (ctx) => {
           const { context, body: { currentPassword, newPassword } } = ctx;
           const { user, session } = context.session;
+          if (isDemoAccount(user)) throw demoAccountForbidden();
           const { internalAdapter, password } = context;
           const { minPasswordLength, maxPasswordLength } = password.config;
           if (newPassword.length < minPasswordLength) throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.PASSWORD_TOO_SHORT);
@@ -382,7 +422,7 @@ export function createAuth(schedule: Scheduler = after) {
           const { email } = user;
           const changedAt = new Date();
           try {
-            schedule(() => sendPasswordChangedEmail(email, changedAt, "change"));
+            scheduleEmail(user, () => sendPasswordChangedEmail(email, changedAt, "change"));
           } catch {
             console.error("MyTake password change notice scheduling failed");
           }

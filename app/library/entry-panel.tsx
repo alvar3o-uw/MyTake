@@ -203,7 +203,8 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
       if (result.error === "confirm-needed") {
         return startSave(() => setAsk(confirmAsk(result)));
       }
-      startSave(() => setErrors({ form: messages[result.error] }));
+      const message = result.error === "demo-add-limit" ? result.message : messages[result.error];
+      startSave(() => setErrors({ form: message }));
     });
   }
 

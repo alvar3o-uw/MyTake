@@ -111,6 +111,20 @@ export const demoAdmission = pgTable(
   (table) => [index("demo_admission_started_at_idx").on(table.startedAt)],
 );
 
+export const demoSearch = pgTable(
+  "demo_search",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    searchedAt: timestamp("searched_at").notNull(),
+  },
+  (table) => [index("demo_search_searched_at_idx").on(table.searchedAt)],
+);
+
+export const demoAddCount = pgTable("demo_add_count", {
+  userId: text("user_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  count: integer("count").notNull(),
+});
+
 export const entries = pgTable(
   "entries",
   {

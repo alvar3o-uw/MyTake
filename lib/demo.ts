@@ -1,20 +1,27 @@
 import "server-only";
 
 import { getIP } from "better-auth/api";
-import { eq, gt, sql } from "drizzle-orm";
+import { desc, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
 import fixture from "../fixtures/demo-library.json";
-import type { getDb } from "./db";
-import { demoAdmission, entries, episodeTicks, seasonRatings, user } from "./db/schema";
-import type { inTransaction } from "./db/transaction";
+import { getDb } from "./db";
+import { demoAdmission, demoSearch, entries, episodeTicks, seasonRatings, user, verification } from "./db/schema";
+import { inTransaction } from "./db/transaction";
 
 const HOUR_MS = 3_600_000;
 const DEMO_TTL_MS = 24 * HOUR_MS;
 const ADMISSION_LOCK = 0x44454d4f;
+const SEARCH_LOCK = 0x44454d53;
+const SEARCH_LIMIT = 300;
+const SWEEP_BATCH_SIZE = 500;
 const admissionLimits = { live: 30, hourly: 10, perIp: 3 };
 type DemoTransaction = Parameters<Parameters<typeof inTransaction>[1]>[0];
 
 export function isDemoEnabled() {
   return process.env.DEMO_ENABLED === "true";
+}
+
+export function isDemoEmail(email: string) {
+  return email.trim().toLowerCase().endsWith("@demo.invalid");
 }
 
 export function demoCanAct(expiresAt: Date | null | undefined) {
@@ -86,4 +93,34 @@ async function seedLibrary(tx: DemoTransaction, userId: string, now: Date) {
 export async function readDemoDeadline(tx: ReturnType<typeof getDb>, userId: string) {
   const [row] = await tx.select({ demoExpiresAt: user.demoExpiresAt }).from(user).where(eq(user.id, userId));
   return row?.demoExpiresAt;
+}
+
+export function reserveDemoSearch(limit = SEARCH_LIMIT) {
+  return inTransaction(getDb(), async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${SEARCH_LOCK}::bigint)`);
+    const now = Date.now();
+    await tx.delete(demoSearch).where(lte(demoSearch.searchedAt, new Date(now - HOUR_MS)));
+    const [oldestAtLimit] = await tx.select({ searchedAt: demoSearch.searchedAt }).from(demoSearch)
+      .orderBy(desc(demoSearch.searchedAt)).offset(limit - 1).limit(1);
+    if (oldestAtLimit) return Math.ceil((oldestAtLimit.searchedAt.getTime() + HOUR_MS - now) / 1000);
+
+    await tx.insert(demoSearch).values({ searchedAt: new Date(now) });
+    return 0;
+  });
+}
+
+export function sweepDemos(batchSize = SWEEP_BATCH_SIZE) {
+  const db = getDb();
+  const now = new Date();
+  return inTransaction(db, async (tx) => {
+    const expired = tx.select({ id: user.id }).from(user).where(lte(user.demoExpiresAt, now))
+      .orderBy(user.demoExpiresAt, user.id).limit(batchSize).for("update", { skipLocked: true });
+    const deleted = await tx.delete(user).where(inArray(user.id, expired)).returning({ id: user.id });
+    if (deleted.length) {
+      await tx.delete(verification).where(inArray(verification.value, deleted.map(({ id }) => id)));
+    }
+    const pruned = await tx.delete(demoAdmission).where(lt(demoAdmission.startedAt, new Date(now.getTime() - DEMO_TTL_MS)))
+      .returning({ id: demoAdmission.id });
+    return { deleted: deleted.length, pruned: pruned.length };
+  });
 }

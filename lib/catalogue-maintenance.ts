@@ -1,16 +1,23 @@
 import "server-only";
 
-import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
-import { getDb } from "./db";
-import { databaseErrorCode } from "./db/errors";
-import { entries, episodeTicks, seasonRatings, titles } from "./db/schema";
-import { inTransaction } from "./db/transaction";
-import { correctShowCopies } from "./show-copies";
-import { airedTicks, allAiredEpisodesTicked, tickedEpisodeIds } from "./show-progress";
-import { checkTitle, fetchTitleForRefresh, refreshShowEpisodeLists, TmdbError } from "./tmdb";
+import { and, eq, gte, isNull, ne, or, sql } from "drizzle-orm";
+import fixture from "../fixtures/demo-library.json" with { type: "json" };
+import { getDb } from "./db/index.ts";
+import { databaseErrorCode } from "./db/errors.ts";
+import { entries, episodeTicks, seasonRatings, titles } from "./db/schema.ts";
+import { inTransaction } from "./db/transaction.ts";
+import { correctShowCopies } from "./show-copies.ts";
+import { airedTicks, allAiredEpisodesTicked, tickedEpisodeIds } from "./show-progress.ts";
+import { checkTitle, fetchTitleForRefresh, refreshShowEpisodeLists, TmdbError } from "./tmdb/index.ts";
 
 export type TitleReference = Pick<typeof entries.$inferSelect, "mediaType" | "tmdbId">;
 export type Scheduler = (task: () => Promise<void>) => void;
+
+const fixtureTitles = fixture.entries.map(({ mediaType, tmdbId }): TitleReference =>
+  ({ mediaType: mediaType as TitleReference["mediaType"], tmdbId }));
+const fixtureTitleKeys = sql.join(fixtureTitles.map(({ mediaType, tmdbId }) =>
+  sql`(${mediaType}::text, ${tmdbId}::integer)`), sql`, `);
+const TITLE_BATCH_SIZE = 8;
 
 export function titleMatch(mediaType: TitleReference["mediaType"], tmdbId: number) {
   return and(eq(entries.mediaType, mediaType), eq(entries.tmdbId, tmdbId));
@@ -90,7 +97,9 @@ export function titleCopy({ name, isRomaji, year, medium, posterPath, lastAiredS
   };
 }
 
-export async function fillMissingTitles(keys: TitleReference[], db: Pick<ReturnType<typeof getDb>, "insert"> = getDb()) {
+export async function fillMissingTitles(
+  keys: TitleReference[], db: Pick<ReturnType<typeof getDb>, "insert"> = getDb(), replaceBefore?: Date,
+) {
   const pending = (key: TitleReference) => ({ ...key, state: "pending" as const });
   const copies = await withinLibraryBudget<TitleReference, typeof titles.$inferInsert>(
     keys,
@@ -135,9 +144,25 @@ export async function fillMissingTitles(keys: TitleReference[], db: Pick<ReturnT
         checkedAt: sql`greatest(excluded.checked_at, ${titles.checkedAt} + interval '1 millisecond')`,
       },
       setWhere: sql`excluded.state = 'ok' AND (${titles.state} <> 'ok'
-        OR ${titles.refreshedAt} < ${sql.param(titleExpiryCutoff(), titles.refreshedAt)})`,
+        OR ${titles.refreshedAt} < ${sql.param(replaceBefore ?? titleExpiryCutoff(), titles.refreshedAt)})`,
     });
   }
+}
+
+export async function warmDemoTitles(db: ReturnType<typeof getDb>) {
+  const startedAt = new Date();
+  for (let start = 0; start < fixtureTitles.length; start += TITLE_BATCH_SIZE) {
+    await fillMissingTitles(fixtureTitles.slice(start, start + TITLE_BATCH_SIZE), db, startedAt);
+  }
+  const ready = await db.$count(titles, and(
+    sql`(${titles.mediaType}, ${titles.tmdbId}) IN (${fixtureTitleKeys})`,
+    eq(titles.state, "ok"),
+    gte(titles.refreshedAt, startedAt),
+  ));
+  if (ready !== fixtureTitles.length) {
+    throw new Error(`Only ${ready} of ${fixtureTitles.length} demo titles are ready. Run the warm-up again.`);
+  }
+  return ready;
 }
 
 async function refreshShowCopies(tmdbId: number, seasonRows: unknown[], fetchedAt: Date, signal: AbortSignal) {
@@ -218,8 +243,10 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
   const { rows } = await inTransaction(db, (tx) =>
     tx.execute<TitleReference & { deleted: boolean; ownerPending: boolean }>(sql`
     WITH due AS (
-      SELECT t.media_type, t.tmdb_id, t.checked_at, ${ownerPending} AS owner_pending, EXISTS (
-        SELECT 1 FROM entries e WHERE (e.media_type, e.tmdb_id) = (t.media_type, t.tmdb_id)
+      SELECT t.media_type, t.tmdb_id, t.checked_at, ${ownerPending} AS owner_pending, (
+        (t.media_type, t.tmdb_id) IN (${fixtureTitleKeys}) OR EXISTS (
+          SELECT 1 FROM entries e WHERE (e.media_type, e.tmdb_id) = (t.media_type, t.tmdb_id)
+        )
       ) AS in_use
       FROM titles t
       WHERE (t.checked_at IS NULL OR t.checked_at < ${sql.param(leaseCutoff, titles.checkedAt)})
@@ -227,7 +254,7 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
           OR (t.state = 'ok' AND t.refreshed_at < ${dueCutoff})
           OR (t.state = 'gone' AND t.checked_at < ${dueCutoff}))
       ORDER BY owner_pending DESC, t.checked_at ASC NULLS FIRST, t.media_type, t.tmdb_id
-      LIMIT 8
+      LIMIT ${TITLE_BATCH_SIZE}
       FOR UPDATE OF t SKIP LOCKED
     ), claimed AS (
       UPDATE titles t SET checked_at = ${sql.param(stamp, titles.checkedAt)}

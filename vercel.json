@@ -7,6 +7,10 @@
     {
       "path": "/api/cron/progress",
       "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/cron/demos",
+      "schedule": "0 7 * * *"
     }
   ]
 }

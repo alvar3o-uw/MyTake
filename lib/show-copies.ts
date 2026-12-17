@@ -2,8 +2,8 @@ import "server-only";
 
 import { and, eq, gte, sql, type SQL } from "drizzle-orm";
 import type { getDb } from "./db";
-import { entries, episodeTicks, seasonRatings } from "./db/schema";
-import { hasAired } from "./show-progress";
+import { entries, episodeTicks, seasonRatings } from "./db/schema.ts";
+import { hasAired } from "./show-progress.ts";
 import type { SeasonEpisodes } from "./tmdb";
 
 type CopyWriter = Pick<ReturnType<typeof getDb>, "execute">;

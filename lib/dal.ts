@@ -12,9 +12,9 @@ import {
 } from "./catalogue-maintenance";
 import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
-import { entries, episodeTicks, seasonRatings, titles } from "./db/schema";
+import { demoAddCount, entries, episodeTicks, seasonRatings, titles } from "./db/schema";
 import { inTransaction } from "./db/transaction";
-import { demoCanAct } from "./demo";
+import { demoCanAct, reserveDemoSearch } from "./demo";
 import {
   addEntryInput, entryKey, saveEntryFieldInput, saveShowEditsInput, searchQuery, showProgressInput, showStatusInput,
   updateEntryInput, type ShowProgressInput, type UntickConfirmation,
@@ -795,7 +795,19 @@ async function saveEntryFields(
   return saved;
 }
 
-export async function addEntry(input: unknown): Promise<EntryResult> {
+const DEMO_ADD_LIMIT = 30;
+const demoAddLimitReached = {
+  ok: false,
+  error: "demo-add-limit",
+  message: "The demo includes 30 adds, and you've used them all.",
+} as const;
+
+async function readDemoAdds(db: Pick<ReturnType<typeof getDb>, "select">, userId: string) {
+  const [usage] = await db.select({ count: demoAddCount.count }).from(demoAddCount).where(eq(demoAddCount.userId, userId));
+  return usage?.count ?? 0;
+}
+
+export async function addEntry(input: unknown, demoAddLimit = DEMO_ADD_LIMIT): Promise<EntryResult | typeof demoAddLimitReached> {
   const owner = await requireUser();
   const userId = owner.id;
   const parsed = addEntryInput.safeParse(input);
@@ -806,6 +818,7 @@ export async function addEntry(input: unknown): Promise<EntryResult> {
   const match = and(eq(entries.userId, userId), titleMatch(mediaType, tmdbId));
   const [existing] = await db.select().from(entries).where(match);
   if (existing) return { ok: true, entry: existing };
+  if (owner.demoExpiresAt && await readDemoAdds(db, userId) >= demoAddLimit) return demoAddLimitReached;
 
   let checkedTitle;
   let copies: TickCopy[] = [];
@@ -827,6 +840,13 @@ export async function addEntry(input: unknown): Promise<EntryResult> {
   }
 
   return inEntryTransaction(db, owner, async (tx) => {
+    if (owner.demoExpiresAt) {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`demo-add:${userId}`}, 0))`);
+      const [existing] = await tx.select().from(entries).where(match);
+      if (existing) return { ok: true, entry: existing };
+      if (await readDemoAdds(tx, userId) >= demoAddLimit) return demoAddLimitReached;
+    }
+
     const copy = titleCopy(checkedTitle);
     await tx.insert(titles).values({ mediaType, tmdbId, ...copy })
       .onConflictDoUpdate({
@@ -840,6 +860,12 @@ export async function addEntry(input: unknown): Promise<EntryResult> {
         .onConflictDoNothing({ target: [entries.userId, entries.mediaType, entries.tmdbId] })
         .returning();
       if (inserted) {
+        if (owner.demoExpiresAt) {
+          await tx.insert(demoAddCount).values({ userId, count: 1 }).onConflictDoUpdate({
+            target: demoAddCount.userId,
+            set: { count: sql`${demoAddCount.count} + 1` },
+          });
+        }
         const changed = await insertTicks(tx, inserted, copies);
         return { ok: true, entry: await saveEntryFields(tx, inserted, inserted, changed) };
       }
@@ -1306,20 +1332,26 @@ async function enforceSearchRateLimit(userId: string) {
 }
 
 export async function searchEntries(query: string | null): Promise<SearchResult[] | null> {
-  const userId = await requireUserId().catch((error: unknown) => {
+  const owner = await requireUser().catch((error: unknown) => {
     if (error instanceof UnauthorizedError) throw error;
     throw new RateLimitUnavailableError(error);
   });
   const parsed = searchQuery.safeParse(query);
   if (!parsed.success) return null;
 
-  await enforceSearchRateLimit(userId);
+  await enforceSearchRateLimit(owner.id);
+  if (owner.demoExpiresAt) {
+    const retryAfter = await reserveDemoSearch().catch((error: unknown) => {
+      throw new RateLimitUnavailableError(error);
+    });
+    if (retryAfter > 0) throw new RateLimitError(retryAfter);
+  }
   const titles = await searchTitles(parsed.data);
   if (titles.length === 0) return [];
 
   const logged = await getDb().select({ id: entries.id, mediaType: entries.mediaType, tmdbId: entries.tmdbId })
     .from(entries)
-    .where(and(eq(entries.userId, userId), or(...titles.map(({ mediaType, id }) => titleMatch(mediaType, id)))));
+    .where(and(eq(entries.userId, owner.id), or(...titles.map(({ mediaType, id }) => titleMatch(mediaType, id)))));
   return titles.map((title) => {
     const match = logged.find(({ mediaType, tmdbId }) => mediaType === title.mediaType && tmdbId === title.id);
     return { ...title, logged: Boolean(match), entryId: match?.id ?? null };
