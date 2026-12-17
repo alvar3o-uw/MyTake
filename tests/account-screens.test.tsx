@@ -35,7 +35,7 @@ const description = (element: HTMLElement) => (element.getAttribute("aria-descri
 
 async function openAccount(email = "name@example.com") {
   await act(async () => {
-    render(<AccountScreen email={Promise.resolve(email)} />);
+    render(<AccountScreen email={Promise.resolve(email)} stats={new Promise(() => {})} names={new Promise(() => {})} />);
   });
   return userEvent.setup();
 }

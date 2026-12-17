@@ -85,6 +85,18 @@ test("the password change notice gives the UTC time, sign-out status and reply i
   }
 });
 
+test("AC8 the signed-in change notice differs from the reset notice in text and HTML", async () => {
+  const changedAt = new Date("2026-01-02T03:04:05Z");
+  await sendPasswordChangedEmail(recipient, changedAt);
+  await sendPasswordChangedEmail(recipient, changedAt, "change");
+  expect(sendMail).toHaveBeenCalledTimes(2);
+  const [[reset], [change]] = sendMail.mock.calls;
+  for (const part of ["text", "html"]) {
+    expect(reset[part]).toContain("We signed you out everywhere.");
+    expect(change[part]).toContain("We signed you out on your other devices.");
+  }
+});
+
 test("the confirmation email has one fragment link in plain text and HTML, and no tracking", async () => {
   await sendVerificationEmail(recipient, confirmLink);
   expect(sendMail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({

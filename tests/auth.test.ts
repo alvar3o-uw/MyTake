@@ -189,7 +189,7 @@ test("verifySession returns a valid user ID and redirects an expired session to 
   await expect(verifySession()).rejects.toMatchObject({ digest: "NEXT_REDIRECT;replace;/sign-in;307;" });
 });
 
-test.each(["/change-email", "/change-password", "/update-user", "/delete-user/callback", "/verify-email", "/send-verification-email"])(
+test.each(["/change-email", "/revoke-other-sessions", "/update-user", "/delete-user/callback", "/verify-email", "/send-verification-email"])(
   "the unused %s endpoint returns 404 even when signed in",
   async (path) => {
     const { cookie } = await signedInAccount();

@@ -11,6 +11,7 @@ const allowed = new Set([
   "GET /api/auth/get-session",
   `POST ${requestResetPath}`,
   "POST /api/auth/reset-password",
+  "POST /api/auth/change-password",
   `POST ${deleteUserPath}`,
   "POST /api/auth/confirm-email",
 ]);

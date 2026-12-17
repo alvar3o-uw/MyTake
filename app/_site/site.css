@@ -416,6 +416,425 @@
   max-width: 420px;
 }
 
+/* ---------- Account: Stats (F7). Counts and the medium table in one card, then the All/Film/TV/Anime switch (the
+   library's pick look on Base UI Tabs), the chart and the two top 5s, each its own card, stacked. ---------- */
+.acct-stats {
+  margin-top: var(--mt-space-6);
+}
+
+.acct-stats > .acct-head {
+  margin-bottom: var(--mt-space-4);
+}
+
+.acct-stats > .acct-line {
+  margin-top: 0;
+}
+
+/* "Add a title" keeps its 44px hit area without making the line taller. */
+.acct-stats > .acct-line .site-link {
+  margin: -11px -2px;
+}
+
+/* The stats couldn't be read: the line in the text colour, then Try Again. */
+.acct-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--mt-space-4);
+}
+
+.acct-failed-line {
+  margin: 0;
+  color: var(--mt-text);
+  font: 600 var(--mt-size-body) / 1.5 var(--mt-body);
+  text-wrap: pretty;
+}
+
+.acct-card {
+  padding: var(--mt-space-6);
+  border-radius: var(--mt-radius-card);
+  background: var(--mt-surface);
+}
+
+.acct-sub {
+  margin: 0;
+  font: 600 var(--mt-size-title) / 1.2 var(--mt-display);
+  letter-spacing: -0.01em;
+}
+
+.acct-meta {
+  margin: var(--mt-space-1) 0 0;
+  color: var(--mt-text-2);
+  font: 700 var(--mt-size-meta) / 1.4 var(--mt-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.acct-empty {
+  margin: var(--mt-space-3) 0 0;
+  color: var(--mt-text-2);
+  font: 600 var(--mt-size-body) / 1.5 var(--mt-body);
+}
+
+/* Status counts: three figures, each named by the library's own status chip. */
+.acct-status {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--mt-space-4);
+  margin: 0;
+  padding: 0 0 var(--mt-space-5);
+  list-style: none;
+  border-bottom: 1px solid var(--mt-line);
+}
+
+.acct-status li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--mt-space-2);
+}
+
+.acct-count {
+  font: 600 var(--mt-size-head) / 1 var(--mt-display);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Per medium, and episodes: a small table. */
+.acct-table {
+  width: 100%;
+  margin-top: var(--mt-space-3);
+  border-collapse: collapse;
+}
+
+.acct-table th,
+.acct-table td {
+  padding: 10px 0;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.acct-table thead th {
+  padding: 0 0 var(--mt-space-1);
+  color: var(--mt-text-3);
+  font: 700 var(--mt-size-meta) / 1.2 var(--mt-body);
+}
+
+.acct-table tbody th {
+  font: 800 var(--mt-size-body) / 1.3 var(--mt-body);
+}
+
+.acct-table td {
+  color: var(--mt-text-2);
+  font: 700 var(--mt-size-meta) / 1.3 var(--mt-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.acct-table .acct-avg {
+  width: 1%;
+  text-align: right;
+}
+
+.acct-table tbody tr + tr > * {
+  border-top: 1px solid var(--mt-line);
+}
+
+.acct-table tr.acct-episodes > * {
+  border-top-color: var(--mt-line-strong);
+}
+
+/* A rating in its band (the show page's row figure, larger); "–" when nothing is rated. */
+.acct-fig {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 52px;
+  height: 30px;
+  padding: 0 var(--mt-space-2);
+  border-radius: var(--mt-radius-pill);
+  background: var(--band-bg, transparent);
+  color: var(--band-fg, var(--mt-text-3));
+  font: 600 var(--mt-size-body) / 1 var(--mt-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.acct-fig[data-band="1"], .acct-chart-bar[data-band="1"] { --band-bg: var(--mt-band-1-bg); --band-fg: var(--mt-band-1-fg); }
+.acct-fig[data-band="2"], .acct-chart-bar[data-band="2"] { --band-bg: var(--mt-band-2-bg); --band-fg: var(--mt-band-2-fg); }
+.acct-fig[data-band="3"], .acct-chart-bar[data-band="3"] { --band-bg: var(--mt-band-3-bg); --band-fg: var(--mt-band-3-fg); }
+.acct-fig[data-band="4"], .acct-chart-bar[data-band="4"] { --band-bg: var(--mt-band-4-bg); --band-fg: var(--mt-band-4-fg); }
+.acct-fig[data-band="5"], .acct-chart-bar[data-band="5"] { --band-bg: var(--mt-band-5-bg); --band-fg: var(--mt-band-5-fg); }
+
+/* The switch: Base UI Tabs (arrow keys move) dressed as the library's picks: a surface well of 36px segments whose
+   hit areas reach its 44px edges; the pick in the orange tint. */
+.acct-views {
+  gap: 0;
+}
+
+.acct-switch {
+  align-self: flex-start;
+  display: inline-flex;
+  gap: 0;
+  width: auto;
+  height: auto;
+  margin-top: var(--mt-space-6);
+  padding: var(--mt-space-1);
+  border-radius: var(--mt-radius-pill);
+  background: var(--mt-surface);
+}
+
+.acct-seg {
+  position: relative;
+  flex: none;
+  min-width: var(--mt-target);
+  height: 36px;
+  padding: 0 var(--mt-space-4);
+  border: 0;
+  border-radius: var(--mt-radius-pill);
+  background: transparent;
+  color: var(--mt-text-2);
+  font: 700 var(--mt-size-meta) / 1 var(--mt-body);
+  cursor: pointer;
+  transition: color var(--mt-hover) var(--mt-ease), background-color var(--mt-hover) var(--mt-ease),
+    box-shadow var(--mt-hover) var(--mt-ease), transform var(--mt-press) var(--mt-ease);
+}
+
+.acct-seg::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--mt-space-1)) 0;
+}
+
+.acct-seg[aria-selected="true"] {
+  background: var(--mt-accent-soft);
+  color: var(--mt-accent);
+  box-shadow: inset 0 0 0 1.5px var(--mt-accent-line);
+}
+
+.acct-seg:focus-visible {
+  outline: var(--mt-focus);
+  outline-offset: var(--mt-focus-offset);
+}
+
+/* A pointer press picks the tab, so its colours change at the press's pace too. */
+.acct-seg:active:not(:focus-visible) {
+  transform: scale(0.98);
+  transition-duration: var(--mt-press);
+}
+
+.acct-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mt-space-4);
+  margin-top: var(--mt-space-4);
+  font-size: inherit;
+}
+
+.acct-view:focus-visible {
+  outline: var(--mt-focus);
+  outline-offset: var(--mt-focus-offset);
+  border-radius: var(--mt-radius-card);
+}
+
+/* "Your Ratings": 11 columns, each a count over its bar on a shared baseline, its whole number under it. */
+.acct-chart {
+  display: grid;
+  grid-template-columns: repeat(11, minmax(0, 1fr));
+  margin: var(--mt-space-5) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.acct-chart li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.acct-chart-plot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--mt-space-1);
+  width: 100%;
+  height: 152px;
+  padding-bottom: var(--mt-space-1);
+  border-bottom: 1px solid var(--mt-line-strong);
+}
+
+.acct-chart-count {
+  font: 600 15px / 1.2 var(--mt-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.acct-chart-count[data-zero] {
+  color: var(--mt-text-3);
+}
+
+/* An empty bucket is a 3px stub on the baseline; a filled one is its band's colour. */
+.acct-chart-bar {
+  width: 70%;
+  max-width: 36px;
+  height: 3px;
+  border-radius: 1.5px;
+  background: var(--mt-surface-2);
+}
+
+.acct-chart-bar[data-band] {
+  border-radius: 5px;
+  background: var(--band-fg);
+}
+
+.acct-chart-tick {
+  margin-top: var(--mt-space-3);
+  color: var(--mt-text-2);
+  font: 700 var(--mt-size-chip) / 1 var(--mt-body);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Top 5 lists: rank, (a still,) name over its line, the figure. */
+.acct-top {
+  margin: var(--mt-space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.acct-top li {
+  position: relative;
+  min-height: var(--mt-target);
+  display: grid;
+  grid-template-columns: 20px 1fr auto;
+  align-items: center;
+  column-gap: var(--mt-space-3);
+  padding: 10px 0;
+}
+
+.acct-top li + li {
+  border-top: 1px solid var(--mt-line);
+}
+
+.acct-top-eps li {
+  grid-template-columns: 20px 64px 1fr auto;
+  column-gap: 10px;
+}
+
+.acct-rank {
+  color: var(--mt-text-3);
+  font: 600 var(--mt-size-body) / 1 var(--mt-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.acct-name {
+  margin: 0;
+  font: 800 var(--mt-size-body) / 1.3 var(--mt-body);
+  overflow-wrap: anywhere;
+}
+
+.acct-name a {
+  color: var(--mt-text);
+  text-decoration: underline;
+  text-decoration-color: var(--mt-accent-line);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  transition: text-decoration-color var(--mt-hover) var(--mt-ease);
+}
+
+/* A ranked show's link covers its whole row (at least 44px tall); films stay plain text. */
+.acct-name a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.acct-top li:has(a:focus-visible) {
+  border-radius: var(--mt-radius-hint);
+  outline: var(--mt-focus);
+  outline-offset: 2px;
+}
+
+.acct-name a:focus-visible {
+  outline: none;
+}
+
+.acct-sub-line {
+  margin: 2px 0 0;
+  color: var(--mt-text-3);
+  font: 700 var(--mt-size-meta) / 1.35 var(--mt-body);
+}
+
+.acct-code {
+  color: var(--mt-text-2);
+  white-space: nowrap;
+}
+
+/* Each top episode's TMDB still, a fixed 16:9 thumbnail; a plain tile when there's none. */
+.acct-still {
+  display: block;
+  width: 64px;
+  height: 36px;
+  border-radius: var(--mt-radius-hint);
+  background: var(--mt-surface-2);
+  object-fit: cover;
+}
+
+/* The stats while they're read: three count shapes and four rows, not pulsing. */
+.acct-skeleton-counts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--mt-space-4);
+  padding-bottom: var(--mt-space-5);
+  border-bottom: 1px solid var(--mt-line);
+}
+
+.acct-skeleton-count {
+  width: 72px;
+  height: 64px;
+  border-radius: var(--mt-radius-field);
+}
+
+.acct-skeleton-row {
+  height: 20px;
+  margin-top: var(--mt-space-5);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .acct-seg[aria-selected="false"]:hover {
+    color: var(--mt-text);
+  }
+
+  .acct-name a:hover {
+    text-decoration-color: var(--mt-accent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acct-seg:active:not(:focus-visible) {
+    transform: none;
+  }
+}
+
+/* "Sign In" in the session-ended alert keeps its 44px hit area inside the line. */
+.auth-alert .site-link {
+  margin: -11px -2px;
+}
+
+/* An invalid field keeps a clear focus cue: the destructive outline 2px out (6.2:1 on the panel), beside its error. */
+.auth-field input[aria-invalid="true"]:focus-visible {
+  outline: 2px solid var(--mt-destructive);
+  outline-offset: 2px;
+}
+
+/* ---------- Account: Change Password (the delete form's parts, the primary button) and the rules between ---------- */
+.acct-stats + .acct-details {
+  margin-top: var(--mt-space-8);
+  padding-top: var(--mt-space-6);
+  border-top: 1px solid var(--mt-line);
+}
+
+.acct-password {
+  margin-top: var(--mt-space-8);
+  padding-top: var(--mt-space-6);
+  border-top: 1px solid var(--mt-line);
+}
+
 /* ---------- Narrow windows ---------- */
 @media (max-width: 860px) {
   .auth-title,
@@ -449,6 +868,33 @@
 
   .auth-form {
     padding: var(--mt-space-5);
+  }
+
+  .acct-card {
+    padding: var(--mt-space-5) var(--mt-space-4);
+    border-radius: 24px;
+  }
+
+  .acct-count {
+    font-size: var(--mt-size-head-narrow);
+  }
+
+  /* Columns as wide as their chips, 8px apart at least and spread across the card's 16px inset: Watched clears the
+     card's edge. */
+  .acct-status {
+    grid-template-columns: repeat(3, max-content);
+    justify-content: space-between;
+    column-gap: var(--mt-space-2);
+  }
+
+  .acct-switch {
+    align-self: stretch;
+    display: flex;
+  }
+
+  .acct-seg {
+    flex: 1;
+    padding: 0 var(--mt-space-2);
   }
 
   .about-lede {

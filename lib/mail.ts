@@ -115,9 +115,9 @@ export function sendAccountExistsEmail(to: string, signInUrl: string, forgotPass
   });
 }
 
-export function sendPasswordChangedEmail(to: string, changedAt: Date) {
+export function sendPasswordChangedEmail(to: string, changedAt: Date, source: "reset" | "change" = "reset") {
   const changed = `Your MyTake password was changed at ${changedAt.toISOString()} (UTC).`;
-  const sessions = "We signed you out everywhere.";
+  const sessions = source === "change" ? "We signed you out on your other devices." : "We signed you out everywhere.";
   const help = "If this wasn't you, reset your password and reply to this email.";
   return sendMail({
     to,

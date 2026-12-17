@@ -48,6 +48,16 @@ const fillNew = (password, confirm) => [
   { fill: ['input[name="new-password"]', password] }, { fill: ['input[name="confirm-password"]', confirm] },
 ];
 const fillPassword = { fill: ['input[name="password"]', "not the password"] };
+// F7 slice 3's helpers: Account has two forms, so each submit is named by its section; the switch's Film tab (a
+// plain CSS selector: the feedback probe runs it in the page too); Change Password's three fields.
+const deleteSubmit = { click: 'main .acct-delete button[type="submit"]' };
+const changeSubmit = { click: 'main .acct-password button[type="submit"]' };
+const filmTab = 'main .acct-switch [role="tab"]:nth-child(2)';
+const fillChange = (current, password, confirm) => [
+  { fill: ['input[name="currentPassword"]', current] },
+  { fill: ['input[name="newPassword"]', password] },
+  { fill: ['input[name="confirmPassword"]', confirm] },
+];
 
 // F3b slice 5's helpers: a made-up confirm token shaped like Better Auth's (base64url header and public payload for
 // new@example.test, then a signature no secret made), and the confirm POST, which every recipe that can click
@@ -386,20 +396,85 @@ const states = [
   // ---- F3 slice 4, signed in, through tools/ui-session.mjs's proxy (http://127.0.0.1:3100, like the library's):
   // the Account page. Delete is always mocked, and its password is never the session account's (a real delete
   // would be refused). ----
-  { name: "account", route: "/account", ready: { selector: "main dd.acct-value:not([aria-busy])" } },
+  // settle: the stats stream in and hydrate before ui-check's image pass touches them (F7).
+  { name: "account", route: "/account", steps: [settle], ready: { selector: "main dd.acct-value:not([aria-busy])" } },
   {
     name: "account-wrong-password",
     route: "/account",
     mock: [authAt("delete-user", 400, { code: "INVALID_PASSWORD", message: "Invalid password" })],
-    steps: [settle, fillPassword, submit], // settle: the email streams in after the session check
+    steps: [settle, fillPassword, deleteSubmit], // settle: the email streams in after the session check
     ready: { text: "Password is wrong" },
   },
   {
     name: "account-deleting",
     route: "/account",
     mock: [{ url: "**/api/auth/delete-user", hold: true }],
-    steps: [settle, fillPassword, submit, spinner],
-    ready: { selector: 'main button[aria-busy="true"]' },
+    steps: [settle, fillPassword, deleteSubmit, spinner],
+    ready: { selector: 'main .acct-delete button[aria-busy="true"]' },
+  },
+
+  // ---- F7 slice 3, signed in, through tools/ui-session.mjs's proxy: Account's stats and Change Password. Seeds:
+  // `--seed stats` (the shows' rated episodes plus the sample's films, TV and anime) for account-stats, account-film,
+  // and the password states; `--seed none` for account-empty; `--seed unrated` for account-no-ratings; and
+  // `--seed stats` on an app with a wrong TMDB key for account-names-missing. Change Password is always mocked: the
+  // session account's password never changes. ----
+  {
+    name: "account-stats",
+    route: "/account",
+    steps: [settle],
+    ready: { selector: "main .acct-top-eps li:first-child .acct-name a" }, // a show row: the whole row is its link
+    probe: { selector: filmTab, hover: [150, 250], press: [100, 150], state: [200, 300] },
+  },
+  {
+    name: "account-film",
+    route: "/account",
+    steps: [settle, { click: filmTab }],
+    ready: { selector: `${filmTab}[aria-selected="true"]` },
+  },
+  { name: "account-empty", route: "/account", steps: [settle], ready: { selector: 'main .acct-stats .acct-line a[href="/library"]' } },
+  { name: "account-no-ratings", route: "/account", steps: [settle], ready: { text: "No rated episodes yet." } },
+  // account-stats-error (a failed stats read: "Couldn't load your stats…" and Try Again) has no recipe: the read
+  // happens on the server, and no browser mock reaches it (as library-load-failed); view test only.
+  {
+    name: "account-names-missing",
+    route: "/account",
+    steps: [settle],
+    ready: { selector: "main .acct-top-eps li:first-child span.acct-still" },
+  },
+  {
+    name: "account-password-success",
+    route: "/account",
+    mock: [authAt("change-password", 200, { token: null, user: { id: "ui-user" } })],
+    steps: [settle, ...fillChange("the current one", "a new password", "a new password"), changeSubmit],
+    ready: { text: "Password changed. Other devices are signed out." },
+  },
+  {
+    name: "account-password-wrong",
+    route: "/account",
+    mock: [authAt("change-password", 400, { code: "INVALID_PASSWORD", message: "Invalid password" })],
+    steps: [settle, ...fillChange("not the password", "a new password", "a new password"), changeSubmit],
+    ready: { text: "That's not your current password." },
+  },
+  {
+    name: "account-password-mismatch",
+    route: "/account",
+    mock: [{ url: "**/api/auth/change-password", hold: true }], // refused before sending; never sent
+    steps: [settle, ...fillChange("the current one", "a new password", "another password"), changeSubmit],
+    ready: { text: "Passwords don't match" },
+  },
+  {
+    name: "account-password-too-many",
+    route: "/account",
+    mock: [authAt("change-password", 429, { message: "Too many requests. Please try again later." })],
+    steps: [settle, ...fillChange("the current one", "a new password", "a new password"), changeSubmit],
+    ready: { text: "Too many attempts. Wait a few seconds and try again." },
+  },
+  {
+    name: "account-password-busy",
+    route: "/account",
+    mock: [{ url: "**/api/auth/change-password", hold: true }],
+    steps: [settle, ...fillChange("the current one", "a new password", "a new password"), changeSubmit, spinner],
+    ready: { selector: 'main .acct-password button[aria-busy="true"] [data-slot="spinner"]' },
   },
 
   // ---- F3b slice 5, signed in, through tools/ui-session.mjs's proxy (http://127.0.0.1:3100): the confirm page with

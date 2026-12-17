@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
@@ -445,6 +445,140 @@ export async function getShowSeason(id: string, seasonNumber: number): Promise<S
 
 function usableTitle(cutoff: Date) {
   return and(eq(titles.state, "ok"), gte(titles.refreshedAt, cutoff));
+}
+
+type AccountStatsViewKey = "all" | keyof typeof storedMedium;
+type RankedTitle = { entryId: string; mediaType: Entry["mediaType"]; name: string; rating: number };
+type EpisodeLookup = VisibleTick & { tmdbId: number };
+type RankedEpisode = EpisodeLookup & { entryId: string; showName: string; rating: number };
+type AccountStatsView = {
+  count: number;
+  averageRating: number | null;
+  histogram: number[];
+  topTitles: RankedTitle[];
+  topEpisodes: RankedEpisode[];
+};
+export type AccountStats = {
+  statusCounts: Record<Entry["status"], number>;
+  episodeRatings: { count: number; averageRating: number | null };
+  views: Record<AccountStatsViewKey, AccountStatsView>;
+};
+
+function accountRanks(order: SQL[]) {
+  const orderBy = sql.join(order, sql`, `);
+  return {
+    allRank: sql<number>`row_number() over (order by ${orderBy})`.mapWith(Number).as("all_rank"),
+    mediumRank: sql<number>`row_number() over (partition by ${titles.medium} order by ${orderBy})`
+      .mapWith(Number).as("medium_rank"),
+  };
+}
+
+/** Ratings and rounded averages are in tenths. Each histogram index is a whole-number rating. */
+export async function getAccountStats(): Promise<AccountStats> {
+  const userId = await requireUserId();
+  const cutoff = titleExpiryCutoff();
+  const ownEntries = eq(entries.userId, userId);
+  const currentTitle = and(titleJoin, usableTitle(cutoff));
+  const ratedTitle = and(inArray(entries.status, ["watching", "watched"]), isNotNull(entries.rating));
+  const bucket = sql<number | null>`case when ${ratedTitle} then ${entries.rating} / 10 end`.as("bucket");
+  const nameOrder = sql`${titles.sortName} collate "C" asc nulls last`;
+
+  return inTransaction(getDb(), async (tx) => {
+    const titleCounts = await tx.select({
+      status: entries.status, medium: titles.medium, bucket, count: count(),
+      ratingSum: sql<number>`coalesce(sum(${entries.rating}) filter (where ${ratedTitle}), 0)`.mapWith(Number),
+    }).from(entries).leftJoin(titles, currentTitle).where(ownEntries)
+      .groupBy((columns) => [columns.status, columns.medium, columns.bucket]);
+
+    const ownRatings = and(ownEntries, isNotNull(episodeTicks.rating));
+    const [episodeRatings] = await tx.select({
+      count: count(),
+      averageRating: sql<number | null>`round(avg(${episodeTicks.rating}))`.mapWith(Number),
+    }).from(episodeTicks).innerJoin(entries, tickOwner(entries)).where(ownRatings);
+
+    const rankedTitles = tx.select({
+      entryId: entries.id, mediaType: entries.mediaType, name: titles.name, medium: titles.medium,
+      rating: sql<number>`${entries.rating}`.as("rating"),
+      ...accountRanks([desc(entries.rating), nameOrder, asc(entries.id)]),
+    }).from(entries).leftJoin(titles, currentTitle).where(and(ownEntries, ratedTitle)).as("ranked_titles");
+    const topTitles = await tx.select().from(rankedTitles)
+      .where(or(lte(rankedTitles.allRank, 5), and(isNotNull(rankedTitles.medium), lte(rankedTitles.mediumRank, 5))))
+      .orderBy(rankedTitles.allRank);
+
+    // The ranking uses the same current copies as the library's top-rated episode line.
+    const rankedEpisodes = tx.select({
+      entryId: entries.id, tmdbId: entries.tmdbId, tmdbEpisodeId: episodeTicks.tmdbEpisodeId, medium: titles.medium,
+      showName: sql<string>`${titles.name}`.as("show_name"),
+      seasonNumber: sql<number>`${episodeTicks.seasonNumber}`.as("season_number"),
+      episodeNumber: sql<number>`${episodeTicks.episodeNumber}`.as("episode_number"),
+      rating: sql<number>`${episodeTicks.rating}`.as("rating"),
+      ...accountRanks([
+        desc(episodeTicks.rating), nameOrder, asc(episodeTicks.seasonNumber), asc(episodeTicks.episodeNumber),
+        asc(entries.id), asc(episodeTicks.tmdbEpisodeId),
+      ]),
+    }).from(episodeTicks).innerJoin(entries, tickOwner(entries)).innerJoin(titles, currentTitle)
+      .where(and(ownRatings, eq(entries.mediaType, "tv"), usableTickCopy(cutoff))).as("ranked_episodes");
+    const topEpisodes = await tx.select().from(rankedEpisodes)
+      .where(or(lte(rankedEpisodes.allRank, 5), lte(rankedEpisodes.mediumRank, 5)))
+      .orderBy(rankedEpisodes.allRank);
+
+    function view(key: AccountStatsViewKey): AccountStatsView {
+      const histogram = Array<number>(11).fill(0);
+      let count = 0;
+      let ratingSum = 0;
+      let ratedCount = 0;
+      for (const row of titleCounts) {
+        if (key !== "all" && row.medium !== storedMedium[key]) continue;
+        count += row.count;
+        if (row.bucket === null) continue;
+        histogram[row.bucket] += row.count;
+        ratingSum += row.ratingSum;
+        ratedCount += row.count;
+      }
+      const includes = (row: { allRank: number; mediumRank: number; medium: StoredTitle["medium"] }) =>
+        key === "all" ? row.allRank <= 5 : row.medium === storedMedium[key] && row.mediumRank <= 5;
+      return {
+        count, averageRating: ratedCount ? Math.round(ratingSum / ratedCount) : null, histogram,
+        topTitles: topTitles.filter(includes).map(({ entryId, mediaType, name, rating }) => ({
+          entryId, mediaType, name: name ?? "Title unavailable right now", rating,
+        })),
+        topEpisodes: topEpisodes.filter(includes).map(({
+          entryId, tmdbId, tmdbEpisodeId, showName, seasonNumber, episodeNumber, rating,
+        }) => ({ entryId, tmdbId, tmdbEpisodeId, showName, seasonNumber, episodeNumber, rating })),
+      };
+    }
+
+    const statusCounts = { watchlist: 0, watching: 0, watched: 0 };
+    for (const row of titleCounts) statusCounts[row.status] += row.count;
+    return { statusCounts, episodeRatings, views: { all: view("all"), film: view("film"), tv: view("tv"), anime: view("anime") } };
+  }, { readOnlySnapshot: true });
+}
+
+/** Pass rows from all views together to share lookups. Results preserve their order and fields. */
+export async function getEpisodeNames<Row extends EpisodeLookup>(
+  rows: readonly Row[],
+): Promise<(Row & { name: string | null; stillUrl: string | null })[]> {
+  if (!rows.length) return [];
+
+  const seasonKey = ({ tmdbId, seasonNumber }: EpisodeLookup) => `${tmdbId}:${seasonNumber}`;
+  const seasons = new Map<string, Pick<EpisodeLookup, "tmdbId" | "seasonNumber">>();
+  for (const row of rows) {
+    const { tmdbId, seasonNumber } = row;
+    seasons.set(seasonKey(row), { tmdbId, seasonNumber });
+    if (seasons.size === 10) break;
+  }
+  // One cached full-show read per show (debate O4): it also warms the show page.
+  const shows = [...new Set([...seasons.values()].map(({ tmdbId }) => tmdbId))];
+  const catalogues = await withinLibraryBudget(shows, (tmdbId) =>
+    getShowEpisodeLists(tmdbId, { cached: true }).catch(() => []), () => []);
+  const byShow = new Map(shows.map((tmdbId, index) => [tmdbId, catalogues[index]]));
+  const bySeason = new Map([...seasons].map(([key, { tmdbId, seasonNumber }]) => [
+    key, byShow.get(tmdbId)?.find((list) => list.seasonNumber === seasonNumber)?.episodes ?? [],
+  ]));
+  return rows.map((row) => {
+    const episode = bySeason.get(seasonKey(row))?.find(({ id }) => id === row.tmdbEpisodeId);
+    return { ...row, name: episode?.name ?? null, stillUrl: episode?.stillUrl ?? null };
+  });
 }
 
 function libraryFilters({ medium, status, unrated }: LibraryQuery, cutoff: Date) {

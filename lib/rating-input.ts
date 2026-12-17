@@ -27,3 +27,8 @@ export function normalizeRatingDecimal(text: string) {
 export function formatRating(tenths: number) {
   return `${Math.floor(tenths / 10)}.${tenths % 10}`;
 }
+
+/** The five rating bands (F6 contract), from tenths: under 5, 5–6.9, 7–7.9, 8–8.9, 9–10. */
+export function band(rating: number) {
+  return rating < 50 ? 1 : rating < 70 ? 2 : rating < 80 ? 3 : rating < 90 ? 4 : 5;
+}
