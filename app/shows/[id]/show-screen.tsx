@@ -47,7 +47,7 @@ type Progress = { ticks: Map<number, Tick>; status: Status };
 type Change =
   | { kind: "tick"; episodes: Tick[] }
   | { kind: "untick"; ids: number[] }
-  | { kind: "untick-from"; from: Tick }
+  | { kind: "untick-from"; from: Tick; except?: number[] }
   | { kind: "status"; status: Status; cleared?: boolean; episodes?: Tick[] };
 
 type Version = Pick<ShowView["header"], "progressRevision" | "updatedAt">;
@@ -116,7 +116,8 @@ function apply(progress: Progress, change: Change): Progress {
   if (change.kind === "untick" || change.kind === "untick-from") {
     let removed = false;
     for (const [id, tick] of progress.ticks) {
-      const gone = change.kind === "untick" ? change.ids.includes(id) : byAiring(tick, change.from) >= 0;
+      const gone = change.kind === "untick" ? change.ids.includes(id)
+        : byAiring(tick, change.from) >= 0 && !change.except?.includes(id);
       if (gone) removed = ticks.delete(id) || removed;
     }
     // Unticking an episode of a Watched show moves it to Watching (R10).
@@ -449,8 +450,21 @@ export function ShowScreen({ show }: { show: ShowView }) {
   function beginWrite(change: Change) {
     const token = Symbol();
     setPending((all) => new Map(all).set(token, change));
-    return () => setPending((all) => {
+    return (acknowledged?: Change) => setPending((all) => {
       const rest = new Map(all);
+      if (acknowledged?.kind === "tick") {
+        const ids = acknowledged.episodes.map(({ id }) => id);
+        // Pending writes are in dispatch order. A saved tick supersedes older untick guesses for those episodes,
+        // even after the saved patch is retired by a refreshed page.
+        for (const [earlier, guess] of rest) {
+          if (earlier === token) break;
+          if (guess.kind === "untick") {
+            rest.set(earlier, { ...guess, ids: guess.ids.filter((id) => !ids.includes(id)) });
+          } else if (guess.kind === "untick-from") {
+            rest.set(earlier, { ...guess, except: [...guess.except ?? [], ...ids] });
+          }
+        }
+      }
       rest.delete(token);
       return rest;
     });
@@ -471,13 +485,13 @@ export function ShowScreen({ show }: { show: ShowView }) {
     const retire = beginWrite(optimistic);
     startWrite(async () => {
       const result = await action(form).catch(() => null);
-      retire();
       if (result?.ok) {
         const change = acknowledged(result);
+        retire(change);
         setSaved((all) => [...all, { change, entry: result.entry }]);
         // An untick takes its episodes' ratings with it (Q1).
         if (change.kind === "untick") rememberRatings(change.ids, null, result.entry.progressRevision);
-      }
+      } else retire();
       if (latestWrite.current.get(key) === token) {
         latestWrite.current.delete(key);
         if (!result?.ok && !(result && refused?.(result))) setError(key, failure(prefix, result));
