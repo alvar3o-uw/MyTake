@@ -1,6 +1,6 @@
-// The Open Graph card (demo-account AC15), drawn at build: 1200x630 PNG with its alt; Fredoka read from Google Fonts
-// and the three stills from TMDB's image CDN while building; a still or the font that can't be fetched is left out
-// (the card falls back to next/og's own font) and the card still renders, so the build never fails on them.
+// The Open Graph card (demo-account AC15), the MyTake wordmark alone, drawn at build: 1200x630 PNG with its alt;
+// Fredoka read from Google Fonts while building; a font that can't be fetched or read is left out (the card falls back
+// to next/og's own font) and the card still renders, so the build never fails on it.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -17,13 +17,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// A 1x1 PNG: stands in for a TMDB still (no TMDB image in git).
-const PIXEL = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64",
-);
-const image = () => new Response(PIXEL, { status: 200, headers: { "content-type": "image/png" } });
-const isFont = (url: string) => url.startsWith("https://fonts.");
-const isStill = (url: string) => url.startsWith("https://image.tmdb.org/t/p/w1280/");
 const urlOf = (input: Parameters<typeof fetch>[0]) => String(input instanceof Request ? input.url : input);
 
 async function pngSize(response: Response) {
@@ -37,17 +30,6 @@ test("the card is a 1200x630 PNG with alt text naming MyTake (AC15)", async () =
   expect(card.size).toEqual({ width: 1200, height: 630 });
   expect(card.contentType).toBe("image/png");
   expect(card.alt).toMatch(/MyTake/);
-});
-
-test("the three stills come from TMDB's image CDN at w1280, the landing's still size", async () => {
-  fetchMock.mockImplementation(async (input) => (isStill(urlOf(input)) ? image() : new Response("", { status: 500 })));
-  const { loadCard } = await import("../app/opengraph-image");
-
-  const card = await loadCard();
-
-  const stills = fetchMock.mock.calls.map(([input]) => urlOf(input)).filter(isStill);
-  expect(stills).toHaveLength(3);
-  expect(Object.values(card.stills).every((still) => still?.startsWith("data:image/png;base64,"))).toBe(true);
 });
 
 test("Fredoka comes from Google Fonts as a font file the card can read", async () => {
@@ -65,30 +47,12 @@ test("Fredoka comes from Google Fonts as a font file the card can read", async (
   expect(card.font).toBe(Buffer.from([0, 1, 0, 0]).toString("base64"));
 });
 
-test("a still that can't be fetched is left out, and the card still renders at 1200x630", async () => {
-  fetchMock.mockImplementation(async (input) => {
-    const url = urlOf(input);
-    if (isFont(url)) return new Response("", { status: 503 });
-    if (url.endsWith("/uT895WNwm0aIJRtGizcQhrejWUo.jpg")) throw new TypeError("fetch failed"); // Mad Max, the main still
-    return isStill(url) ? image() : new Response("", { status: 404 });
-  });
-  const { default: Image, loadCard } = await import("../app/opengraph-image");
-
-  const card = await loadCard();
-  expect(card.stills.main).toBeNull();
-  expect(card.stills.left).toMatch(/^data:image\/png;base64,/);
-  expect(card.stills.right).toMatch(/^data:image\/png;base64,/);
-
-  expect(await pngSize(await Image())).toEqual([1200, 630]);
-});
-
-test("when the font can't be fetched (nor any still), the card renders in next/og's own font, logo and headline only", async () => {
+test("when the font can't be fetched, the card renders in next/og's own font", async () => {
   fetchMock.mockRejectedValue(new TypeError("fetch failed"));
   const { default: Image, loadCard } = await import("../app/opengraph-image");
 
   const card = await loadCard();
   expect(card.font).toBeNull();
-  expect(Object.values(card.stills)).toEqual([null, null, null]);
 
   expect(await pngSize(await Image())).toEqual([1200, 630]);
 });
@@ -126,7 +90,7 @@ test.each(["https://fonts.gstatic.com.example.test/f600.ttf", "http://fonts.gsta
   },
 );
 
-test("the card's asset requests reject redirects", async () => {
+test("the font requests reject redirects", async () => {
   fetchMock.mockImplementation(async (input) => {
     if (new URL(urlOf(input)).hostname === "fonts.googleapis.com") {
       return new Response("@font-face { src: url(https://fonts.gstatic.com/f600.ttf) format('truetype'); }");
@@ -137,7 +101,6 @@ test("the card's asset requests reject redirects", async () => {
 
   const card = await loadCard();
   expect(card.font).toBeNull();
-  expect(Object.values(card.stills)).toEqual([null, null, null]);
-  expect(fetchMock).toHaveBeenCalledTimes(5);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(fetchMock.mock.calls.every(([, init]) => init?.redirect === "error")).toBe(true);
 });
