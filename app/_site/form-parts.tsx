@@ -47,15 +47,16 @@ export function Field({ id, label, hint, error, aside, ...input }: FieldProps) {
 }
 
 /** A form's full-width submit: enabled until the request starts, then busy with its label kept, the spinner after
- *  200 ms. */
-export function Submit({ busy, variant = "default", children }: {
+ *  200 ms. `locked`: off while something else on the page runs (Try the Demo beside sign-in). */
+export function Submit({ busy, locked = false, variant = "default", children }: {
   busy: boolean;
+  locked?: boolean;
   variant?: "default" | "destructive";
   children: ReactNode;
 }) {
   const showSpinner = useDelayedFlag(busy);
   return (
-    <Button type="submit" variant={variant} className="auth-submit" disabled={busy} aria-busy={busy || undefined}>
+    <Button type="submit" variant={variant} className="auth-submit" disabled={busy || locked} aria-busy={busy || undefined}>
       {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
       {children}
     </Button>

@@ -12,8 +12,10 @@ import {
 } from "./catalogue-maintenance";
 import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
-import { entries, episodeTicks, seasonRatings, titles } from "./db/schema";
+import { demoAddCount, entries, episodeTicks, seasonRatings, titles } from "./db/schema";
 import { inTransaction } from "./db/transaction";
+import { DEMO_ADD_LIMIT } from "./demo-path";
+import { demoCanAct, reserveDemoLookup, reserveDemoSearch } from "./demo";
 import {
   addEntryInput, entryKey, saveEntryFieldInput, saveShowEditsInput, searchQuery, showProgressInput, showStatusInput,
   updateEntryInput, type ShowProgressInput, type UntickConfirmation,
@@ -78,10 +80,27 @@ export class RateLimitUnavailableError extends Error {
   }
 }
 
-async function requireUserId() {
+async function requireUser() {
   const session = await getSession();
   if (!session) throw new UnauthorizedError();
-  return session.user.id;
+  return session.user;
+}
+
+async function requireUserId() {
+  return (await requireUser()).id;
+}
+
+type EntryOwner = Awaited<ReturnType<typeof requireUser>>;
+
+function inEntryTransaction<T>(
+  db: ReturnType<typeof getDb>, owner: EntryOwner, work: Parameters<typeof inTransaction<T>>[1],
+) {
+  return inTransaction(db, async (tx) => {
+    if (!demoCanAct(owner.demoExpiresAt)) throw new UnauthorizedError();
+    const result = await work(tx);
+    if (!demoCanAct(owner.demoExpiresAt)) throw new UnauthorizedError();
+    return result;
+  });
 }
 
 type StoredEntry = typeof entries.$inferSelect;
@@ -316,7 +335,8 @@ function catalogueLagsTitle(aired: TickCopy[], title: StoredTitle) {
 }
 
 export async function getShow(id: string): Promise<ShowRead | null> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
+  const userId = owner.id;
   if (!entryKey.safeParse({ id }).success) return null;
   const db = getDb();
   const match = ownedShow(userId, id);
@@ -334,7 +354,7 @@ export async function getShow(id: string): Promise<ShowRead | null> {
     ? await availableFromTmdb(getShowCatalog(tmdbId, true, title.checkedAt.toISOString())) ?? cached
     : cached;
 
-  return inTransaction(db, async (tx) => {
+  return inEntryTransaction(db, owner, async (tx) => {
     const [row] = await readShowEntry(tx, match).for("update", { of: entries });
     if (!row || row.entry.tmdbId !== tmdbId) return null;
     const cutoff = titleExpiryCutoff();
@@ -409,12 +429,12 @@ export async function getShow(id: string): Promise<ShowRead | null> {
 }
 
 export async function getShowSeason(id: string, seasonNumber: number): Promise<ShowSeasonRead | null> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
   if (!entryKey.safeParse({ id }).success
     || !Number.isInteger(seasonNumber) || seasonNumber < 0 || seasonNumber > 2_147_483_647) return null;
 
   const db = getDb();
-  const match = ownedShow(userId, id);
+  const match = ownedShow(owner.id, id);
   const [candidate] = await db.select().from(entries).where(match);
   if (!candidate) return null;
   const { tmdbId } = candidate;
@@ -428,7 +448,7 @@ export async function getShowSeason(id: string, seasonNumber: number): Promise<S
       : getShowCatalog(tmdbId, false).then(({ lists }) => lists.find((season) => season.seasonNumber === seasonNumber)));
   }
 
-  return inTransaction(db, async (tx) => {
+  return inEntryTransaction(db, owner, async (tx) => {
     const [entry] = await tx.select().from(entries).where(match).for("update");
     if (!entry || entry.tmdbId !== tmdbId) return null;
     const revision = { seasonNumber, progressRevision: entry.progressRevision };
@@ -776,8 +796,32 @@ async function saveEntryFields(
   return saved;
 }
 
-export async function addEntry(input: unknown): Promise<EntryResult> {
-  const userId = await requireUserId();
+export { DEMO_ADD_LIMIT };
+const demoAddLimitReached = {
+  ok: false,
+  error: "demo-add-limit",
+  message: `The demo includes ${DEMO_ADD_LIMIT} adds, and you've used them all.`,
+} as const;
+type DemoLookupLimited = {
+  ok: false; error: "rate-limited"; status: 429; retryAfter: number; message: string;
+};
+
+async function readDemoAdds(db: Pick<ReturnType<typeof getDb>, "select">, userId: string) {
+  const [usage] = await db.select({ count: demoAddCount.count }).from(demoAddCount).where(eq(demoAddCount.userId, userId));
+  return usage?.count ?? 0;
+}
+
+/** The signed-in demo's deadline (ms) and adds left, for its banner; null for a real account. Read-only. */
+export const getDemoStatus = cache(async () => {
+  const user = (await getSession())?.user;
+  if (!user?.demoExpiresAt) return null;
+  const used = await readDemoAdds(getDb(), user.id);
+  return { endsAt: new Date(user.demoExpiresAt).getTime(), addsLeft: Math.max(0, DEMO_ADD_LIMIT - used) };
+});
+
+export async function addEntry(input: unknown): Promise<EntryResult | typeof demoAddLimitReached | DemoLookupLimited> {
+  const owner = await requireUser();
+  const userId = owner.id;
   const parsed = addEntryInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: "invalid-input" };
 
@@ -786,6 +830,13 @@ export async function addEntry(input: unknown): Promise<EntryResult> {
   const match = and(eq(entries.userId, userId), titleMatch(mediaType, tmdbId));
   const [existing] = await db.select().from(entries).where(match);
   if (existing) return { ok: true, entry: existing };
+  if (owner.demoExpiresAt) {
+    if (await readDemoAdds(db, userId) >= DEMO_ADD_LIMIT) return demoAddLimitReached;
+    const retryAfter = await reserveDemoLookup();
+    if (retryAfter > 0) {
+      return { ok: false, error: "rate-limited", status: 429, retryAfter, message: "Too many title lookups, try again later" };
+    }
+  }
 
   let checkedTitle;
   let copies: TickCopy[] = [];
@@ -806,7 +857,14 @@ export async function addEntry(input: unknown): Promise<EntryResult> {
     }
   }
 
-  return inTransaction(db, async (tx) => {
+  return inEntryTransaction(db, owner, async (tx) => {
+    if (owner.demoExpiresAt) {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`demo-add:${userId}`}, 0))`);
+      const [existing] = await tx.select().from(entries).where(match);
+      if (existing) return { ok: true, entry: existing };
+      if (await readDemoAdds(tx, userId) >= DEMO_ADD_LIMIT) return demoAddLimitReached;
+    }
+
     const copy = titleCopy(checkedTitle);
     await tx.insert(titles).values({ mediaType, tmdbId, ...copy })
       .onConflictDoUpdate({
@@ -820,6 +878,12 @@ export async function addEntry(input: unknown): Promise<EntryResult> {
         .onConflictDoNothing({ target: [entries.userId, entries.mediaType, entries.tmdbId] })
         .returning();
       if (inserted) {
+        if (owner.demoExpiresAt) {
+          await tx.insert(demoAddCount).values({ userId, count: 1 }).onConflictDoUpdate({
+            target: demoAddCount.userId,
+            set: { count: sql`${demoAddCount.count} + 1` },
+          });
+        }
         const changed = await insertTicks(tx, inserted, copies);
         return { ok: true, entry: await saveEntryFields(tx, inserted, inserted, changed) };
       }
@@ -833,21 +897,21 @@ export async function addEntry(input: unknown): Promise<EntryResult> {
 }
 
 export async function updateEntry(input: unknown): Promise<UpdateEntryResult> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
   const parsed = updateEntryInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: "invalid-input" };
 
-  return saveEntryChanges(userId, parsed.data, false);
+  return saveEntryChanges(owner, parsed.data, false);
 }
 
 export async function saveEntryField(id: unknown, field: unknown, value: unknown): Promise<SaveEntryFieldResult> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
   const parsed = saveEntryFieldInput.safeParse({ id, field, value });
   if (!parsed.success) return { ok: false, error: "invalid-input" };
 
   const change = parsed.data;
-  const match = ownedEntry(userId, change.id);
-  return inTransaction(getDb(), async (tx) => {
+  const match = ownedEntry(owner.id, change.id);
+  return inEntryTransaction(getDb(), owner, async (tx) => {
     const [entry] = await tx.select().from(entries).where(match).for("update");
     if (!entry) return { ok: false, error: "entry-not-found" };
     if (entry.status === "watchlist") return { ok: false, error: "on-watchlist" };
@@ -857,25 +921,26 @@ export async function saveEntryField(id: unknown, field: unknown, value: unknown
 }
 
 export async function setShowStatus(id: string, status: Entry["status"], progressRevision?: number): Promise<UpdateEntryResult> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
   const parsed = showStatusInput.safeParse({ id, status, progressRevision });
   if (!parsed.success) return { ok: false, error: "invalid-input" };
-  return saveEntryChanges(userId, parsed.data);
+  return saveEntryChanges(owner, parsed.data);
 }
 
 export async function saveShowEdits(input: unknown): Promise<UpdateEntryResult> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
   const parsed = saveShowEditsInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: "invalid-input" };
-  return saveEntryChanges(userId, parsed.data);
+  return saveEntryChanges(owner, parsed.data);
 }
 
 async function saveEntryChanges(
-  userId: string,
+  owner: EntryOwner,
   { id, status, progressRevision, rating, take }: Partial<EditableFields> & { id: string; progressRevision?: number },
   showOnly = true,
 ): Promise<UpdateEntryResult> {
   const db = getDb();
+  const userId = owner.id;
   const match = showOnly ? ownedShow(userId, id) : ownedEntry(userId, id)!;
   const needsWatchedEpisodes = (entry: Entry) =>
     entry.mediaType === "tv" && status === "watched" && entry.status !== "watched";
@@ -888,7 +953,7 @@ async function saveEntryChanges(
 
   for (;;) {
     const lists = candidate && await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId));
-    const result = await inTransaction<UpdateEntryResult | { retry: StoredEntry }>(db, async (tx) => {
+    const result = await inEntryTransaction<UpdateEntryResult | { retry: StoredEntry }>(db, owner, async (tx) => {
       const [entry] = await tx.select().from(entries).where(match).for("update");
       if (!entry) return { ok: false, error: "entry-not-found" };
       if (status === undefined && entry.status === "watchlist") return { ok: false, error: "on-watchlist" };
@@ -1023,7 +1088,8 @@ function changeShowProgress(operation: "rate-season", input: unknown): Promise<R
 function changeShowProgress(operation: "favourite-episode" | "favourite-season", input: unknown): Promise<FavouriteResult>;
 function changeShowProgress(operation: "tick" | "tick-up-to" | "tick-up-to-season" | "mark-season" | "rate-episode", input: unknown): Promise<EntryResult>;
 async function changeShowProgress(operation: ShowProgressInput["operation"], input: unknown): Promise<ProgressResult> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
+  const userId = owner.id;
   const parsed = showProgressInput.safeParse({ operation, input });
   if (!parsed.success) return { ok: false, error: "invalid-input" };
 
@@ -1081,7 +1147,7 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
     }
   }
 
-  const save = () => inTransaction<ProgressResult | null>(db, async (tx) => {
+  const save = () => inEntryTransaction<ProgressResult | null>(db, owner, async (tx) => {
     const [entry] = await tx.select().from(entries).where(match).for("update");
     if (!entry || entry.tmdbId !== candidate.tmdbId) return { ok: false, error: "entry-not-found" };
 
@@ -1259,11 +1325,13 @@ export function setFavouriteSeason(input: unknown) {
 }
 
 export async function deleteEntry(input: unknown): Promise<EntryResult> {
-  const userId = await requireUserId();
+  const owner = await requireUser();
   const parsed = entryKey.safeParse(input);
   if (!parsed.success) return { ok: false, error: "invalid-input" };
 
-  const [entry] = await getDb().delete(entries).where(ownedEntry(userId, parsed.data.id)).returning();
+  const db = getDb();
+  const remove = (tx: Pick<typeof db, "delete">) => tx.delete(entries).where(ownedEntry(owner.id, parsed.data.id)).returning();
+  const [entry] = await (owner.demoExpiresAt ? inEntryTransaction(db, owner, remove) : remove(db));
   return entry ? { ok: true, entry } : { ok: false, error: "entry-not-found" };
 }
 
@@ -1282,20 +1350,26 @@ async function enforceSearchRateLimit(userId: string) {
 }
 
 export async function searchEntries(query: string | null): Promise<SearchResult[] | null> {
-  const userId = await requireUserId().catch((error: unknown) => {
+  const owner = await requireUser().catch((error: unknown) => {
     if (error instanceof UnauthorizedError) throw error;
     throw new RateLimitUnavailableError(error);
   });
   const parsed = searchQuery.safeParse(query);
   if (!parsed.success) return null;
 
-  await enforceSearchRateLimit(userId);
+  await enforceSearchRateLimit(owner.id);
+  if (owner.demoExpiresAt) {
+    const retryAfter = await reserveDemoSearch().catch((error: unknown) => {
+      throw new RateLimitUnavailableError(error);
+    });
+    if (retryAfter > 0) throw new RateLimitError(retryAfter);
+  }
   const titles = await searchTitles(parsed.data);
   if (titles.length === 0) return [];
 
   const logged = await getDb().select({ id: entries.id, mediaType: entries.mediaType, tmdbId: entries.tmdbId })
     .from(entries)
-    .where(and(eq(entries.userId, userId), or(...titles.map(({ mediaType, id }) => titleMatch(mediaType, id)))));
+    .where(and(eq(entries.userId, owner.id), or(...titles.map(({ mediaType, id }) => titleMatch(mediaType, id)))));
   return titles.map((title) => {
     const match = logged.find(({ mediaType, tmdbId }) => mediaType === title.mediaType && tmdbId === title.id);
     return { ...title, logged: Boolean(match), entryId: match?.id ?? null };

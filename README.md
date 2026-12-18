@@ -10,11 +10,15 @@ A public web tracker for films, TV shows, and anime with **0.0–10.0 (0.1 step)
 
 ![A MyTake library sorted by rating, with filters for medium, status, unrated titles, and episode progress](docs/screenshots/library.png)
 
-![A MyTake show page with episode tracking, stills, descriptions, and season ratings](docs/screenshots/show.png)
+![The side panel for a library title, with its status, rating, and take](docs/screenshots/side-panel.png)
+
+![A MyTake show page with the poster, season ratings, and the episode list with stills and descriptions](docs/screenshots/show.png)
 
 ![Colour-coded episode ratings grid on a MyTake show page](docs/screenshots/show-ratings.png)
 
-![Account stats with status counts, per-medium averages, and an 11-bar rating chart](docs/screenshots/account-stats.png)
+![Account stats with status counts, per-medium averages, an 11-bar rating chart, and top titles and episodes](docs/screenshots/account-stats.png)
+
+<img src="docs/screenshots/library-phone.png" width="375" alt="The MyTake library on a phone">
 
 ## Features
 
@@ -25,6 +29,7 @@ A public web tracker for films, TV shows, and anime with **0.0–10.0 (0.1 step)
 - **Episode ratings & favourites:** Rate ticked episodes on the 0.0–10.0 scale in a colour-coded season-by-episode ratings table, and highlight a favourite episode and favourite season right on your library cards.
 - **Account stats:** View live status totals, per-medium counts and averages, an 11-bar rating chart, Top 5 Titles, and Top 5 Episodes behind an All / Film / TV / Anime switch.
 - **Full account lifecycle:** Email + password sign-up with email verification, signed-in password change (revokes other sessions and sends a notice email), password reset by email, and password-confirmed account deletion.
+- **Public demo:** "Try the Demo" on the landing page opens a private, throwaway account for 24 hours with a sample library of 67 titles and 791 rated episodes, and up to 30 adds; no email needed.
 
 ## Engineering highlights
 
@@ -116,7 +121,7 @@ I led MyTake's product, technical and design decisions and directed AI coding ag
 
 ## Next
 
-Web v2 is live. Next up: a guarded public demo account so visitors can try MyTake without signing up, followed by v3 (hours watched, genres, and yearly stats) and a mobile app.
+Web v2 is live, with a public demo anyone can try from the landing page. From here, MyTake gets small features and fixes, such as hours watched, genres, and yearly stats. A mobile app *may* come later.
 
 ## Attribution & license
 

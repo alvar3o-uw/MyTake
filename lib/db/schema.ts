@@ -7,12 +7,13 @@ export const user = pgTable("user", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").default(false).notNull(),
   image: text("image"),
+  demoExpiresAt: timestamp("demo_expires_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at")
     .defaultNow()
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull(),
-});
+}, (table) => [index("user_demo_expires_at_idx").on(table.demoExpiresAt)]);
 
 export const session = pgTable(
   "session",
@@ -100,6 +101,31 @@ export const mailSend = pgTable(
   (table) => [index("mail_send_sent_at_idx").on(table.sentAt)],
 );
 
+export const demoAdmission = pgTable(
+  "demo_admission",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    ipDigest: text("ip_digest").notNull(),
+    startedAt: timestamp("started_at").notNull(),
+  },
+  (table) => [index("demo_admission_started_at_idx").on(table.startedAt)],
+);
+
+export const demoSearch = pgTable(
+  "demo_search",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    operation: text("operation", { enum: ["search", "lookup"] }).notNull().default("search"),
+    searchedAt: timestamp("searched_at").notNull(),
+  },
+  (table) => [index("demo_search_operation_searched_at_idx").on(table.operation, table.searchedAt)],
+);
+
+export const demoAddCount = pgTable("demo_add_count", {
+  userId: text("user_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  count: integer("count").notNull(),
+});
+
 export const entries = pgTable(
   "entries",
   {
@@ -178,6 +204,7 @@ export const episodeTicks = pgTable(
   (table) => [
     unique("episode_ticks_entry_episode_unique").on(table.entryId, table.tmdbEpisodeId),
     index("episode_ticks_entry_numbers_idx").on(table.entryId, table.seasonNumber, table.episodeNumber),
+    index("episode_ticks_user_id_idx").on(table.userId),
     check("episode_ticks_tmdb_episode_id_check", sql`${table.tmdbEpisodeId} > 0`),
     check("episode_ticks_season_number_check", sql`${table.seasonNumber} >= 1`),
     check("episode_ticks_episode_number_check", sql`${table.episodeNumber} >= 1`),
@@ -201,6 +228,7 @@ export const seasonRatings = pgTable(
   },
   (table) => [
     unique("season_ratings_entry_season_unique").on(table.entryId, table.tmdbSeasonId),
+    index("season_ratings_user_id_idx").on(table.userId),
     check("season_ratings_tmdb_season_id_check", sql`${table.tmdbSeasonId} > 0`),
     check("season_ratings_season_number_check", sql`${table.seasonNumber} >= 1`),
     check("season_ratings_copy_check", sql`(${table.seasonNumber} IS NULL) = (${table.verifiedAt} IS NULL)`),

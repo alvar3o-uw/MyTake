@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import Link from "next/link";
 import { Suspense, use, type ReactNode } from "react";
 import { Notice, SiteFooter, SiteHeader, SitePage } from "@/app/_site/chrome";
+import { DemoGroup, DemoTry } from "@/app/_site/demo";
 import { EntryBody, Poster, ResultContent, statuses, UNAVAILABLE } from "@/app/library/badges";
 import type { LibraryItem } from "@/app/library/types";
 import { buttonVariants } from "@/components/ui/button";
@@ -238,82 +239,88 @@ function DeletedNotice({ searchParams }: { searchParams: Search }) {
 }
 
 /** The landing (/, signed out): the hero copy and Sign up render at once; the stage, the feature pieces and the
- *  wall stream in from `sample` (TMDB titles), each behind its own Suspense (AC1). */
-export function Landing({ sample, searchParams }: { sample: Sample; searchParams?: Search }) {
+ *  wall stream in from `sample` (TMDB titles), each behind its own Suspense (AC1). Try the Demo and its terms sit
+ *  under both Sign Up rows once `demo` (the server's switch) says it's on (demo-account AC17, AC18). */
+export function Landing({ sample, demo, searchParams }: { sample: Sample; demo?: Promise<boolean>; searchParams?: Search }) {
   return (
     <SitePage className="land">
       <SiteHeader />
-      <main>
-        <section className="land-hero" aria-labelledby="hero-head">
-          <div className="site-wrap">
-            {searchParams && (
-              <Suspense fallback={null}>
-                <DeletedNotice searchParams={searchParams} />
+      {/* The two Try the Demo buttons share one pending start. */}
+      <DemoGroup>
+        <main>
+          <section className="land-hero" aria-labelledby="hero-head">
+            <div className="site-wrap">
+              {searchParams && (
+                <Suspense fallback={null}>
+                  <DeletedNotice searchParams={searchParams} />
+                </Suspense>
+              )}
+              <div className="land-hero-copy">
+                <h1 id="hero-head">Your take on what you watch.</h1>
+                <p className="land-lede">
+                  One place to log films, TV and anime, each with a 0.0–10.0 rating and a short take of your own.
+                </p>
+                <SignUpCall />
+                <DemoTry enabled={demo} />
+              </div>
+              <figure className="land-stage" aria-label="A sample entry over stills from the sample library">
+                <Suspense fallback={<StageTiles />}>
+                  <Stage sample={sample} />
+                </Suspense>
+              </figure>
+            </div>
+          </section>
+
+          <section className="site-wrap" aria-label="What MyTake does">
+            <div className="land-features">
+              <Feature
+                heading="Search"
+                text="One search for films, TV and anime. Titles you've already logged say so, with their status."
+                flip
+              >
+                <SearchPiece sample={sample} />
+              </Feature>
+              <Feature heading="Status" text="Every title sits in one of three steps: Watchlist, Watching or Watched.">
+                <StatusPiece sample={sample} />
+              </Feature>
+              <Feature
+                heading="Rating"
+                text="Type a score from 0.0 to 10.0, with one decimal. It sits in the orange ring on every entry."
+                flip
+              >
+                <CardPiece sample={sample} title={PAST_LIVES} />
+              </Feature>
+              <Feature
+                heading="Take"
+                text="Say what you thought, in up to 500 characters. It sits in the teal bubble on the entry's card."
+              >
+                <CardPiece sample={sample} title={SEVERANCE} compact />
+              </Feature>
+            </div>
+          </section>
+
+          <section className="site-wrap" aria-labelledby="sample-head">
+            <div className="land-sample">
+              <div className="land-head">
+                <h2 id="sample-head" className="lib-h1">Library</h2>
+                <p className="lib-count">Sample entries · A–Z</p>
+              </div>
+              <p className="land-note">The real library, filled with sample entries. They&apos;re read-only; yours starts empty.</p>
+              <Suspense fallback={<WallTiles />}>
+                <Wall sample={sample} />
               </Suspense>
-            )}
-            <div className="land-hero-copy">
-              <h1 id="hero-head">Your take on what you watch.</h1>
-              <p className="land-lede">
-                One place to log films, TV and anime, each with a 0.0–10.0 rating and a short take of your own.
-              </p>
+            </div>
+          </section>
+
+          <section className="site-wrap" aria-labelledby="closing-head">
+            <div className="land-closing">
+              <h2 id="closing-head">Start your own library.</h2>
               <SignUpCall />
+              <DemoTry enabled={demo} />
             </div>
-            <figure className="land-stage" aria-label="A sample entry over stills from the sample library">
-              <Suspense fallback={<StageTiles />}>
-                <Stage sample={sample} />
-              </Suspense>
-            </figure>
-          </div>
-        </section>
-
-        <section className="site-wrap" aria-label="What MyTake does">
-          <div className="land-features">
-            <Feature
-              heading="Search"
-              text="One search for films, TV and anime. Titles you've already logged say so, with their status."
-              flip
-            >
-              <SearchPiece sample={sample} />
-            </Feature>
-            <Feature heading="Status" text="Every title sits in one of three steps: Watchlist, Watching or Watched.">
-              <StatusPiece sample={sample} />
-            </Feature>
-            <Feature
-              heading="Rating"
-              text="Type a score from 0.0 to 10.0, with one decimal. It sits in the orange ring on every entry."
-              flip
-            >
-              <CardPiece sample={sample} title={PAST_LIVES} />
-            </Feature>
-            <Feature
-              heading="Take"
-              text="Say what you thought, in up to 500 characters. It sits in the teal bubble on the entry's card."
-            >
-              <CardPiece sample={sample} title={SEVERANCE} compact />
-            </Feature>
-          </div>
-        </section>
-
-        <section className="site-wrap" aria-labelledby="sample-head">
-          <div className="land-sample">
-            <div className="land-head">
-              <h2 id="sample-head" className="lib-h1">Library</h2>
-              <p className="lib-count">Sample entries · A–Z</p>
-            </div>
-            <p className="land-note">The real library, filled with sample entries. They&apos;re read-only; yours starts empty.</p>
-            <Suspense fallback={<WallTiles />}>
-              <Wall sample={sample} />
-            </Suspense>
-          </div>
-        </section>
-
-        <section className="site-wrap" aria-labelledby="closing-head">
-          <div className="land-closing">
-            <h2 id="closing-head">Start your own library.</h2>
-            <SignUpCall />
-          </div>
-        </section>
-      </main>
+          </section>
+        </main>
+      </DemoGroup>
       <SiteFooter />
     </SitePage>
   );
