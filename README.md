@@ -121,7 +121,7 @@ I led MyTake's product, technical and design decisions and directed AI coding ag
 
 ## Next
 
-Web v2 is live, with a public demo anyone can try from the landing page. From here, MyTake gets small features and fixes, such as hours watched, genres, and yearly stats.
+Web v2 is live, with a public demo anyone can try from the landing page. From here, MyTake gets small features and fixes, such as hours watched, genres, and yearly stats. A mobile app *may* come later.
 
 ## Attribution & license
 
