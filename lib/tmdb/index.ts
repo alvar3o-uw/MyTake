@@ -404,10 +404,10 @@ export function getShowEpisodeRange(tmdbId: number, throughSeason: number, summa
 }
 
 export async function getShowEpisodeLists(tmdbId: number, {
-  fromSeason = 1, throughSeason = Infinity, summary, cached = false,
-}: { fromSeason?: number; throughSeason?: number; summary?: ShowSeasonSummary; cached?: boolean } = {}) {
+  fromSeason = 1, summary, cached = false,
+}: { fromSeason?: number; summary?: ShowSeasonSummary; cached?: boolean } = {}) {
   const includesSeason = ({ seasonNumber }: { seasonNumber: number }) =>
-    seasonNumber >= fromSeason && seasonNumber <= throughSeason;
+    seasonNumber >= fromSeason;
   if (cached) {
     const { seasons, lists } = await getShowCatalog(tmdbId, false);
     const requested = lists.filter(includesSeason);
