@@ -113,7 +113,9 @@ test("a URL that names an entry opens it once the list is in", async () => {
   expect(await screen.findByRole("dialog", { name: "Paper Maze" })).toBeTruthy();
 });
 
-test("sign out shows busy with its label kept, then goes to /", async () => {
+test("sign out shows busy with its label kept, then loads / in full", async () => {
+  const load = vi.fn();
+  vi.stubGlobal("location", { ...window.location, replace: load });
   let finish = () => {};
   vi.mocked(signOut).mockReturnValue(new Promise((resolve) => { finish = () => resolve({ data: null, error: null }); }) as never);
   const user = await renderLibrary();
@@ -123,9 +125,9 @@ test("sign out shows busy with its label kept, then goes to /", async () => {
   expect(button.getAttribute("aria-busy")).toBe("true");
   expect(button.disabled).toBe(true);
   expect(screen.getByRole("button", { name: "Sign Out" })).toBe(button);
-  expect(router.replace).not.toHaveBeenCalled();
+  expect(load).not.toHaveBeenCalled();
   await act(async () => finish());
-  expect(router.replace).toHaveBeenCalledWith("/");
+  expect(load).toHaveBeenCalledWith("/");
 });
 
 test("the sign-out spinner waits 200 ms before showing, while the busy state is immediate", async () => {
