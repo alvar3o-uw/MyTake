@@ -3,24 +3,18 @@
 // and focusing its row (AC11e); the Watched pop, the bar, the soft More and the label fade, with none under reduced
 // motion (AC11k: jsdom can't see the timing, so the reduced-motion branch is what's tested here).
 import { readFileSync } from "node:fs";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import {
   loadShowSeasonAction, saveEntryFieldAction, setShowStatusAction, tickEpisodeAction, untickEpisodeAction,
   updateEntryAction,
 } from "@/app/actions/entries";
-import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { markWatched } from "./mark-watched";
 import { finished, seasonOne, SHOW_ID, watchedNewSeason, watching, watchlist, seasonFetchedAt } from "./show-fixtures";
+import { renderShow } from "./render-show";
 
-vi.mock("@/app/actions/entries", () => ({
-  tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), tickUpToHereAction: vi.fn(), untickFromHereAction: vi.fn(),
-  tickUpToSeasonAction: vi.fn(), markSeasonWatchedAction: vi.fn(), rateSeasonAction: vi.fn(), updateEntryAction: vi.fn(),
-  setShowStatusAction: vi.fn(), loadShowSeasonAction: vi.fn(), saveEntryFieldAction: vi.fn(), addEntryAction: vi.fn(),
-  deleteEntryAction: vi.fn(),
-}));
+vi.mock("@/app/actions/entries", async () => (await import("./show-action-mocks")).mockShowActions());
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }),
@@ -40,21 +34,10 @@ const entry = (fields: Partial<{ status: "watching" | "watched"; rating: number 
   sweepNewSeason: null, ...fields,
 });
 type FieldResult = Awaited<ReturnType<typeof saveEntryFieldAction>>;
-const held = <T,>() => {
-  let settle: (value: T) => void = () => {};
-  const promise = new Promise<T>((resolve) => { settle = resolve; });
-  return { promise, settle };
-};
 
 beforeEach(() => {
   for (const action of [saveField, setStatus, update, tick, untick, loadSeason]) action.mockReset();
 });
-
-async function renderShow(show: ShowView) {
-  const user = userEvent.setup();
-  const view = await act(async () => render(<ShowScreen show={show} />));
-  return { user, ...view };
-}
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const noButton = (name: string | RegExp) => screen.queryByRole("button", { name });
@@ -100,7 +83,7 @@ test("the Edit rating and take button is gone; the ring and the take are the edi
 });
 
 test("a rating save sends only the rating: click the ring, type, Enter; pending, then the new rating", async () => {
-  const save = held<FieldResult>();
+  const save = Promise.withResolvers<FieldResult>();
   saveField.mockReturnValueOnce(save.promise);
   const { user } = await renderShow(watching);
 
@@ -117,7 +100,7 @@ test("a rating save sends only the rating: click the ring, type, Enter; pending,
   expect(setStatus).not.toHaveBeenCalled();
   expect(update).not.toHaveBeenCalled();
 
-  await act(async () => save.settle({ ok: true, entry: entry({ rating: 75 }) }));
+  await act(async () => save.resolve({ ok: true, entry: entry({ rating: 75 }) }));
   expect(screen.queryByRole("textbox", { name: "Your Rating" })).toBeNull();
   expect(document.activeElement).toBe(button("Your Rating, 7.5. Edit Rating"));
 });
@@ -254,7 +237,7 @@ test("a New label clears at the next tick change", async () => {
   const { user } = await renderShow({ ...watching, progressLabel: "New episode" });
 
   expect(screen.getByText("New Episode")).toBeTruthy();
-  const save = held<Awaited<ReturnType<typeof tickEpisodeAction>>>();
+  const save = Promise.withResolvers<Awaited<ReturnType<typeof tickEpisodeAction>>>();
   tick.mockReturnValueOnce(save.promise);
   await user.click(box("S2E3 · Attic Window"));
   await waitFor(() => {
@@ -262,19 +245,19 @@ test("a New label clears at the next tick change", async () => {
     expect(!label || !!label.closest("[aria-hidden]")).toBe(true); // fading out, then gone
   });
   // React holds every later transition until a pending async one ends: settle it so the next test starts clean.
-  await act(async () => save.settle({ ok: false, error: "title-unavailable" }));
+  await act(async () => save.resolve({ ok: false, error: "title-unavailable" }));
 });
 
 // ---------- AC11j: Watching refused on a caught-up show ----------
 
 test("choosing Watching on a caught-up show eases back to Watched and fades in the reason", async () => {
-  const save = held<Awaited<ReturnType<typeof setShowStatusAction>>>();
+  const save = Promise.withResolvers<Awaited<ReturnType<typeof setShowStatusAction>>>();
   setStatus.mockReturnValueOnce(save.promise);
   const { user } = await renderShow(finished);
 
   await user.click(statusButton("Watching"));
   expect(statusButton("Watching").getAttribute("aria-pressed")).toBe("true");
-  await act(async () => save.settle({ ok: false, error: "caught-up" }));
+  await act(async () => save.resolve({ ok: false, error: "caught-up" }));
 
   expect(statusButton("Watched").getAttribute("aria-pressed")).toBe("true");
   const reason = screen.getByText("Untick an episode to move back to Watching");
@@ -325,7 +308,7 @@ test("reduced motion: Next jumps, and its outline is static and still clears aft
 // ---------- AC11k: the Watched pop, the bar, More, labels; none under reduced motion ----------
 
 test("only confirmed Watched fills the remaining aired ticks at once, each row popping", async () => {
-  const save = held<Awaited<ReturnType<typeof setShowStatusAction>>>();
+  const save = Promise.withResolvers<Awaited<ReturnType<typeof setShowStatusAction>>>();
   setStatus.mockReturnValueOnce(save.promise);
   const { user } = await renderShow(watching);
 
@@ -344,7 +327,7 @@ test("only confirmed Watched fills the remaining aired ticks at once, each row p
   expect(box("S2E1 · Second Draft").closest("li")!.hasAttribute("data-pop")).toBe(false); // already ticked
   const bar = screen.getByRole("progressbar", { name: "Episodes watched" });
   expect(bar.getAttribute("aria-valuenow")).toBe("6");
-  await act(async () => save.settle({ ok: false, error: "title-unavailable" }));
+  await act(async () => save.resolve({ ok: false, error: "title-unavailable" }));
   expect(box("S2E3 · Attic Window").checked).toBe(false); // rolled back
 });
 
