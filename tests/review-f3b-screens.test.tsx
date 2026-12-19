@@ -63,7 +63,7 @@ test.each(["missing", "rejected"])("a signed-in visitor can sign out to recover 
 
   await user.click(screen.getByRole("button", { name: "Sign Out" }));
   expect(signOut).toHaveBeenCalledTimes(1);
-  expect(router.replace).toHaveBeenCalledExactlyOnceWith("/sign-in");
+  expect(load).toHaveBeenCalledExactlyOnceWith("/sign-in");
 });
 
 test("another link keeps confirmation busy until the first POST succeeds and reloads the page", async () => {

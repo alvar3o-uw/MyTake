@@ -346,9 +346,12 @@ test("after a reset with another account still signed in, it stays and says to s
   expect(router.replace).not.toHaveBeenCalled();
   expect(screen.queryByLabelText("New Password")).toBeNull();
 
+  const load = vi.fn();
+  vi.stubGlobal("location", { ...window.location, replace: load });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
   await user.click(button("Sign Out"));
   expect(out).toHaveBeenCalledTimes(1);
-  expect(router.replace).toHaveBeenCalledWith("/sign-in?reset=done");
+  expect(load).toHaveBeenCalledWith("/sign-in?reset=done");
 });
 
 test("after a reset whose session read fails, it says the password changed with a Sign in link", async () => {

@@ -323,6 +323,11 @@
   text-wrap: pretty;
 }
 
+/* ---------- Not found (app/not-found.tsx, About's column) ---------- */
+.site-missing-go {
+  margin-top: var(--mt-space-6);
+}
+
 .about-tmdb {
   margin-top: var(--mt-space-8);
   padding-top: var(--mt-space-6);
