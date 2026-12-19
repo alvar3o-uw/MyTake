@@ -237,36 +237,17 @@ test("before the fragment is read (the server's HTML), the page shows neither th
   expect(html).not.toContain("Get a New Link");
 });
 
-test("a link without a token shows the broken state with Get a new link", async () => {
-  await openLink("");
-
-  expect(screen.getByText(BROKEN)).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Get a New Link" }).getAttribute("href")).toBe("/forgot-password");
-  expect(screen.queryByLabelText("New Password")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save New Password" })).toBeNull();
-});
-
-test("a fragment without a token is cleared and shows the broken state", async () => {
-  await openLink("#other=1");
-
-  expect(window.location.hash).toBe("");
-  expect(screen.getByText(BROKEN)).toBeTruthy();
-});
-
-test("an empty token counts as no token: the fragment is cleared and the broken state shows, not the form", async () => {
-  await openLink("#token=");
-
-  expect(window.location.hash).toBe("");
-  expect(screen.getByText(BROKEN)).toBeTruthy();
-  expect(screen.queryByLabelText("New Password")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save New Password" })).toBeNull();
-});
-
 test.each([["no fragment", ""], ["a fragment without a token", "#other=1"], ["an empty token", "#token="]])(
-  "arriving with %s focuses the broken state's heading",
+  "arriving with %s clears the fragment, shows the broken state and focuses its heading",
   async (_, hash) => {
     await openLink(hash);
 
+    expect(window.location.hash).toBe("");
+    expect(screen.getByText(BROKEN)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Get a New Link" }).getAttribute("href")).toBe("/forgot-password");
+    expect(screen.queryByLabelText("New Password")).toBeNull();
+    expect(screen.queryByLabelText("Confirm New Password")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save New Password" })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: BROKEN }));
   },
 );

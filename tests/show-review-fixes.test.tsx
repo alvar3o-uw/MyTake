@@ -577,15 +577,21 @@ test("the take editor preserves the caret when focus returns", async () => {
   expect([takeBox().selectionStart, takeBox().selectionEnd]).toEqual([4, 7]);
 });
 
-test("the Specials title declares its colour and cursor together", () => {
-  const css = readFileSync("app/shows/[id]/show.css", "utf8");
+test("the Specials title has the secondary text colour and default cursor", async () => {
   const style = document.createElement("style");
-  style.textContent = css;
+  style.textContent = readFileSync("app/tokens.css", "utf8") + "\n" + readFileSync("app/shows/[id]/show.css", "utf8");
   document.head.append(style);
   onTestFinished(() => style.remove());
-  const rules = [...style.sheet!.cssRules].filter((rule): rule is CSSStyleRule =>
-    rule instanceof CSSStyleRule && rule.selectorText.includes(".show-ep-special .show-ep-title"));
-  expect(rules.map((rule) => [rule.style.color, rule.style.cursor])).toEqual([["var(--mt-text-2)", "default"]]);
+
+  loadSeason.mockResolvedValue({ seasonNumber: 0, fetchedAt: seasonFetchedAt, episodes: specialsList, progressRevision: 1, unavailable: false });
+  const { user } = await renderShow(watching);
+  await user.click(button("Specials"));
+  const title = await screen.findByText("S0E1 · Behind the Folds");
+  const expected = document.createElement("span");
+  expected.style.color = getComputedStyle(document.documentElement).getPropertyValue("--mt-text-2");
+  expect(expected.style.color).not.toBe("");
+  expect(getComputedStyle(title).color).toBe(expected.style.color);
+  expect(getComputedStyle(title).cursor).toBe("default");
 });
 
 test("N1 a cached page must preserve a fresher moved episode", async () => {

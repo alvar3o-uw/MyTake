@@ -483,17 +483,6 @@ test("Next scrolls to its row and focuses its tick", async () => {
   scroll.mockRestore();
 });
 
-test("Next in a folded season opens and loads it first", async () => {
-  loadSeason.mockResolvedValue({ seasonNumber: 2, fetchedAt: seasonFetchedAt, episodes: watchedNewSeason.openSeason!.episodes, progressRevision: 0, unavailable: false });
-  const show: ShowView = { ...watchedNewSeason, openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonOne } };
-  const { user } = await renderShow(show);
-
-  expect(seasonToggle("Season 2").getAttribute("aria-expanded")).toBe("false");
-  await user.click(screen.getByRole("button", { name: "Next: S2E1 Second Draft" }));
-  await waitFor(() => expect(document.activeElement).toBe(box("S2E1 · Second Draft")));
-  expect(seasonToggle("Season 2").getAttribute("aria-expanded")).toBe("true");
-});
-
 // Motion 2's way back: "← Library" slides the page out to the right (a pointer click only), never delaying the
 // navigation; Enter on it, and reduced motion, get no slide.
 test("Library slides the page back out on a pointer click, without delaying the navigation", async () => {

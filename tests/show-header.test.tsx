@@ -278,7 +278,9 @@ test("Next opens its closed season, scrolls smoothly, outlines and focuses its r
   const show: ShowView = { ...watchedNewSeason, openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonOne } };
   const { user } = await renderShow(show);
 
+  expect(button("Season 2").getAttribute("aria-expanded")).toBe("false");
   await user.click(button("Next: S2E1 Second Draft"));
+  expect(loadSeason).toHaveBeenCalledWith(SHOW_ID, 2);
   await waitFor(() => expect(document.activeElement).toBe(box("S2E1 · Second Draft")));
   const row = box("S2E1 · Second Draft").closest("li")!;
   expect(screen.getByRole("button", { name: "Season 2" }).getAttribute("aria-expanded")).toBe("true");
