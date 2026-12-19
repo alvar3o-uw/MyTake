@@ -49,7 +49,7 @@ export function StatusChip({ status }: { status: Status }) {
   );
 }
 
-export function ScoreRing({ rating }: { rating: number | null }) {
+function ScoreRing({ rating }: { rating: number | null }) {
   if (rating === null) {
     return (
       <span className={cn("lib-score", "lib-unrated")}>
