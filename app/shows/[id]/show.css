@@ -320,48 +320,9 @@ button.show-take-empty {
   transition: transform var(--mt-state) var(--mt-ease);
 }
 
-/* Labels: Caught Up wears the calm "All Watched" look (surface-2, text-2, the orange check dot); New Episode and New
-   Season the orange tint. A label that comes or goes with a state change fades (200ms); on load it's simply there. */
+/* The P4 label beside the progress headline: its look is .lib-card-label in library.css (progress-label.tsx). */
 .show-label {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: var(--mt-radius-pill);
-  font: 800 var(--mt-size-chip) / 1 var(--mt-body);
-  white-space: nowrap;
-  transition: opacity var(--mt-hover) var(--mt-ease);
-}
-
-.show-label[data-leaving] {
-  opacity: 0;
-}
-
-.show-label-new {
-  background: var(--mt-accent-soft);
-  color: var(--mt-accent);
-}
-
-.show-label-calm {
-  padding-left: var(--mt-space-1);
-  background: var(--mt-surface-2);
-  color: var(--mt-text-2);
-  font-weight: 700;
-}
-
-.show-label-calm .show-dot {
-  width: 18px;
-  height: 18px;
-  border: 0;
-  background: var(--mt-accent);
-  color: var(--mt-on-accent);
-}
-
-.show-label-calm .show-dot svg {
-  width: 11px;
-  height: 11px;
 }
 
 /* Watching refused on a caught-up show (AC3): the pick eases back to Watched and the reason fades in (200ms). */
@@ -1798,14 +1759,13 @@ button.show-cell {
     transition-property: color, background-color;
   }
 
-  /* No bar easing, no soft More (the pop and the tick's fill run only under no-preference); labels, the refusal and the
-     status pick change at once; "Next"'s outline is static and still clears. */
+  /* No bar easing, no soft More (the pop and the tick's fill run only under no-preference); the refusal and the status
+     pick change at once (the label's own rule is in library.css); "Next"'s outline is static and still clears. */
   .show-ep-desc[data-open] {
     animation: none;
   }
 
   .show-track i,
-  .show-label,
   .show-refusal,
   .show-segments[data-refused] .lib-segment,
   .show-ep,
@@ -1816,10 +1776,8 @@ button.show-cell {
   }
 }
 
-/* A label or refusal that arrives with a state change fades in from nothing; one there on load doesn't (it has no
-   data-enter). */
+/* A refusal that arrives with a state change fades in from nothing. */
 @starting-style {
-  .show-label[data-enter],
   .show-refusal {
     opacity: 0;
   }

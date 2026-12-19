@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, Check, Grid3x3, List, Pencil } from "lucide-react";
+import { ArrowDown, Grid3x3, List, Pencil } from "lucide-react";
 import {
   useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useTransition, type ReactNode,
 } from "react";
@@ -13,6 +13,7 @@ import {
   UNAVAILABLE, type Status,
 } from "@/app/library/badges";
 import { useDelayedFlag, useExpiring, useRowMenu } from "@/app/library/hooks";
+import { ProgressLabel } from "@/app/library/progress-label";
 import {
   confirmAsk, WatchedConfirm, WatchlistConfirm, type ConfirmAsk, type WatchedAsk,
 } from "@/app/library/status-confirm";
@@ -78,8 +79,6 @@ const OUTLINE_MS = 1500;
 // keep the attribute a little longer, then lose it, so a season folded and opened later doesn't pop again.
 const POP_SPREAD_MS = 100;
 const POP_CLEAR_MS = 400;
-// A label fades out over this long before it leaves the page (the CSS's 200ms).
-const FADE_MS = 200;
 const TAKE_LIMIT = 500;
 
 const SAVE_FAILED: Record<string, string> = {
@@ -90,8 +89,6 @@ const SAVE_FAILED: Record<string, string> = {
   "on-watchlist": "This show is on your Watchlist now. Reload the page.",
 };
 const CONNECTION = "Check your connection and try again.";
-const LABELS = { "Caught up": "Caught Up", "New episode": "New Episode", "New season": "New Season" } as const;
-type Label = (typeof LABELS)[keyof typeof LABELS];
 
 // A rated episode's untick waits for the server's confirm (AC4) instead of showing at once.
 const NO_CHANGE: Change = { kind: "tick", episodes: [] };
@@ -752,8 +749,8 @@ export function ShowScreen({ show }: { show: ShowView }) {
   // New Season while Watching, until the next tick change.
   const ticksChanged = progress.ticks.size !== show.ticks.length
     || show.ticks.some(({ tmdbEpisodeId }) => !progress.ticks.has(tmdbEpisodeId));
-  const serverLabel = show.progressLabel ? LABELS[show.progressLabel] : null;
-  const label = serverLabel === "Caught Up"
+  const serverLabel = show.progressLabel;
+  const label = serverLabel === "Caught up"
     ? (progress.status === "watched" ? serverLabel : null)
     : progress.status === "watching" && !ticksChanged ? serverLabel : null;
 
@@ -836,7 +833,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
                 <h2 id="show-progress" className="show-progress-title">
                   {progressText ? `Watched Up to ${progressText}` : "Not Started Yet"}
                 </h2>
-                <ProgressLabel label={label} />
+                <ProgressLabel label={label} className="show-label" />
               </div>
               <p className="show-progress-line">
                 {show.unavailable || show.airedCount === null
@@ -1205,35 +1202,6 @@ function HeaderTake({ take, showId, onSaved }: {
       </div>
       {error && <p id={errorId} role="alert" className="show-error">{error}</p>}
     </div>
-  );
-}
-
-/** Caught Up (the calm "All Watched" look) or New Episode / New Season (the orange tint), beside the progress headline.
- *  On a state change it fades in or out (200ms); on load it's simply there (AC11i, AC11k). */
-function ProgressLabel({ label }: { label: Label | null }) {
-  const [shown, setShown] = useState(label);
-  const [entering, setEntering] = useState(false);
-  if (label && label !== shown) {
-    setShown(label);
-    setEntering(true);
-  }
-  useEffect(() => {
-    if (label || !shown) return;
-    const timer = setTimeout(() => setShown(null), FADE_MS);
-    return () => clearTimeout(timer);
-  }, [label, shown]);
-  if (!shown) return null;
-  const leaving = !label;
-  return (
-    <span
-      className={cn("show-label", shown === "Caught Up" ? "show-label-calm" : "show-label-new")}
-      data-enter={entering || undefined}
-      data-leaving={leaving || undefined}
-      aria-hidden={leaving || undefined}
-    >
-      {shown === "Caught Up" && <span className="show-dot"><Check aria-hidden="true" strokeWidth={3.2} /></span>}
-      {shown}
-    </span>
   );
 }
 

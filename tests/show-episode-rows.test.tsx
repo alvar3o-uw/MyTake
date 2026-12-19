@@ -1,8 +1,7 @@
 // The show page's episode rows and season tools (F5b UI PR, slice U1): stills and descriptions (AC11c), the row
 // actions on a fine pointer and in the touch "⋯" menu (AC11b), Tick Up to Season (AC11l), and an open season's list
 // staying on screen when the refreshed page moves its open season (AC13).
-import { act, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import {
   loadShowSeasonAction, setShowStatusAction, tickUpToHereAction, tickUpToSeasonAction, untickEpisodeAction,
@@ -11,12 +10,9 @@ import {
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { seasonOne, seasonTwo, SHOW_ID, specialsList, watching, watchlist, seasonFetchedAt } from "./show-fixtures";
+import { renderShow } from "./render-show";
 
-vi.mock("@/app/actions/entries", () => ({
-  tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), tickUpToHereAction: vi.fn(), untickFromHereAction: vi.fn(),
-  tickUpToSeasonAction: vi.fn(), markSeasonWatchedAction: vi.fn(), rateSeasonAction: vi.fn(), updateEntryAction: vi.fn(),
-  setShowStatusAction: vi.fn(), loadShowSeasonAction: vi.fn(), addEntryAction: vi.fn(), deleteEntryAction: vi.fn(),
-}));
+vi.mock("@/app/actions/entries", async () => (await import("./show-action-mocks")).mockShowActions());
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }),
@@ -38,12 +34,6 @@ const entry = (status: "watchlist" | "watching" | "watched" = "watching", progre
 beforeEach(() => {
   for (const action of [untick, upTo, untickFrom, upToSeason, setStatus, loadSeason]) action.mockReset();
 });
-
-async function renderShow(show: ShowView) {
-  const user = userEvent.setup();
-  const view = await act(async () => render(<ShowScreen show={show} />));
-  return { user, ...view };
-}
 
 const box = (name: string | RegExp) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
 const row = (name: string) => box(name).closest("li")!;

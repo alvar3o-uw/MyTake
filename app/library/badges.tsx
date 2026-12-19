@@ -3,7 +3,7 @@ import { Circle, CircleCheck, Contrast, Star } from "lucide-react";
 import { formatRating, parseRatingInput } from "@/lib/rating-input";
 import { cn } from "@/lib/utils";
 import type { CatalogTitle } from "@/lib/tmdb";
-import { CardLabel } from "./card-label";
+import { ProgressLabel } from "./progress-label";
 import type { LibraryItem } from "./types";
 
 export { formatRating };
@@ -49,7 +49,7 @@ export function StatusChip({ status }: { status: Status }) {
   );
 }
 
-export function ScoreRing({ rating }: { rating: number | null }) {
+function ScoreRing({ rating }: { rating: number | null }) {
   if (rating === null) {
     return (
       <span className={cn("lib-score", "lib-unrated")}>
@@ -139,7 +139,7 @@ export function EntryBody({ item }: {
           <span className="lib-progress">Watched Up to {item.progress}</span>
         )}
         {item.showExtras?.map((extra) => <ShowExtraLine key={extra.kind} extra={extra} />)}
-        <CardLabel label={item.progressLabel ?? null} />
+        <ProgressLabel label={item.progressLabel ?? null} className="lib-card-label-card" />
         <span className="lib-badges">
           <StatusChip status={item.status} />
           <ScoreRing rating={item.rating} />
