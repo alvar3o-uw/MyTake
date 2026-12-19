@@ -30,7 +30,11 @@ export async function proxy(request: NextRequest) {
       // A malformed path cannot identify an entry.
     }
     if (!await hasOwnedShow(session.user.id, id)) {
-      return new NextResponse("Not Found", { status: 404, headers: { "Cache-Control": "private, no-store" } });
+      // /404 matches no route, so Next renders app/not-found.tsx with a 404 before anything streams.
+      return NextResponse.rewrite(new URL("/404", request.url), {
+        status: 404,
+        headers: { "Cache-Control": "private, no-store" },
+      });
     }
     return NextResponse.next();
   }

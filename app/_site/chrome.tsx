@@ -32,20 +32,20 @@ function Wordmark({ href, label }: { href: string; label: string }) {
 }
 
 /** The signed-out top bar (landing, sign-up, sign-in, About): MyTake. home, then Sign in and Sign up, minus the
- *  page you're on. */
-export function SiteHeader({ current }: { current?: AccountPage }) {
+ *  page you're on. `bare` keeps only MyTake. home, for pages that don't know who's signed in (not found). */
+export function SiteHeader({ current, bare }: { current?: AccountPage; bare?: boolean }) {
   return (
     <header className="site-top">
       <div className="site-wrap site-top-inner">
         <Wordmark href="/" label="MyTake, home" />
-        <nav className="site-actions" aria-label="Account">
+        {!bare && <nav className="site-actions" aria-label="Account">
           {current !== "/sign-in" && (
             <Link className={cn(buttonVariants({ variant: "outline", size: "sm" }), "hover:text-foreground")} href="/sign-in">
               Sign In
             </Link>
           )}
           {current !== "/sign-up" && <Link className={buttonVariants({ size: "sm" })} href="/sign-up">Sign Up</Link>}
-        </nav>
+        </nav>}
       </div>
     </header>
   );

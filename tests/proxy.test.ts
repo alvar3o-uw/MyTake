@@ -88,3 +88,11 @@ test("matches only the five pages and excludes about, API routes, and static fil
   expect([...matched, ...excluded].filter((url) => unstable_doesMiddlewareMatch({ config, url, nextConfig })))
     .toEqual(matched);
 });
+
+test("a show the account doesn't own shows MyTake's not-found page with a 404, not plain text", async () => {
+  const { cookie } = await createSignedInAccount(POST, origin, db);
+  const response = await requestPage("/shows/00000000-0000-4000-8000-000000000000", cookie);
+  expect(response.status).toBe(404);
+  expect(response.headers.get("x-middleware-rewrite")).toBe(`${origin}/404`);
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+});

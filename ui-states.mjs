@@ -276,6 +276,7 @@ const states = [
   // Static pages show their text before the dev build hydrates; ui-check's eager images and hidden caret then trip a
   // hydration mismatch, so wait for hydration first.
   { name: "about", route: "/about", steps: [settle], ready: { text: "About MyTake" } },
+  { name: "not-found", route: "/no-such-page", steps: [settle], ready: { text: "Page Not Found" } },
 
   // ---- F3 slice 4, signed out, straight on the app's port (http://127.0.0.1:3000): forgot password, set a new
   // password, sign-in after a reset, the landing after a delete. Better Auth's client posts to
