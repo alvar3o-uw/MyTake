@@ -59,7 +59,8 @@ function reducedMotion() {
 /** The rules the show page's stylesheet sets under `prefers-reduced-motion: reduce`, by selector. */
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 function reducedRules() {
-  const css = read("../app/shows/[id]/show.css");
+  // The show page loads library.css too: the progress label's look lives there.
+  const css = read("../app/library/library.css") + read("../app/shows/[id]/show.css");
   const style = document.createElement("style");
   style.textContent = css;
   document.head.append(style);
@@ -341,5 +342,5 @@ test("reduced motion: no bar easing, no soft More, no label fade", async () => {
 
   expect(none(".show-track i", "transition")).toBe(true);
   expect(none(".show-ep-desc[data-open]", "animation")).toBe(true);
-  expect(none(".show-label", "transition")).toBe(true);
+  expect(none(".lib-card-label", "transition")).toBe(true);
 });

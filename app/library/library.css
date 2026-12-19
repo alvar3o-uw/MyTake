@@ -758,21 +758,25 @@ a.lib-entry:active:not(:focus-visible) {
   font: 600 var(--mt-size-meta) / 1 var(--mt-display);
 }
 
-/* A show's P4 label under the meta and progress (F5b AC11i, the show page's look): Caught Up wears the calm "All
-   Watched" look (surface-2, text-2, the orange check dot); New Episode and New Season the orange tint. A label that
-   comes or goes with a state change fades (200ms); on load it's simply there. */
+/* A show's P4 label (F5b AC11i, progress-label.tsx), on its card and on the show page, which loads this file too:
+   Caught Up wears the calm "All Watched" look (surface-2, text-2, the orange check dot); New Episode and New Season
+   the orange tint. A label that comes or goes with a state change fades (200ms); on load it's simply there. Each view
+   places it with its own class: .lib-card-label-card here, .show-label in show.css. */
 .lib-card-label {
-  align-self: flex-start;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 26px;
-  margin-top: var(--mt-space-2);
   padding: 0 10px;
   border-radius: var(--mt-radius-pill);
   font: 800 var(--mt-size-chip) / 1 var(--mt-body);
   white-space: nowrap;
   transition: opacity var(--mt-hover) var(--mt-ease);
+}
+
+.lib-card-label-card {
+  align-self: flex-start;
+  margin-top: var(--mt-space-2);
 }
 
 .lib-card-label[data-leaving] {
@@ -798,6 +802,7 @@ a.lib-entry:active:not(:focus-visible) {
 }
 
 .lib-card-label-dot {
+  flex: none;
   display: grid;
   place-items: center;
   width: 18px;
