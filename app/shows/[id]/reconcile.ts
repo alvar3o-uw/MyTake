@@ -10,7 +10,7 @@ export type Change =
   | { kind: "tick"; episodes: Tick[] }
   | { kind: "untick"; ids: number[] }
   | { kind: "untick-from"; from: Tick; except?: number[] }
-  | { kind: "status"; status: Status; cleared?: boolean; episodes?: Tick[] };
+  | { kind: "status"; status?: Status; cleared?: boolean; episodes?: Tick[] };
 
 type Version = Pick<ShowView["header"], "progressRevision" | "updatedAt">;
 export type ProgressEntry = Version & { status: Status };
@@ -21,7 +21,7 @@ type Favourites = { episode: number | null; season: number | null };
 export type Confirmation =
   | { kind: "progress"; change: Change; entry: ProgressEntry }
   | { kind: "episode-rating"; episode: Tick; value: number | null; entry: ProgressEntry }
-  | { kind: "season-rating"; id: number; value: number | null; entry: Version }
+  | { kind: "season-rating"; id: number; value: number | null; entry: ProgressEntry }
   | { kind: "favourites"; entry: FavouriteEntry }
   | { kind: "header-rating"; value: number | null; entry: Version }
   | { kind: "header-take"; value: string | null; entry: Version };
@@ -33,10 +33,11 @@ type Confirmed = {
   favourites: Observed<Favourites> | null;
   headerRating?: Observed<number | null>;
   headerTake?: Observed<string | null>;
-  resetAt: number;
+  reset: ProgressEntry | null;
 };
 
 export type Reconciliation = {
+  page?: ShowView;
   pending: ReadonlyMap<symbol, Change>;
   reads: Record<number, ShowSeasonRead>;
   confirmed: Confirmed;
@@ -46,7 +47,7 @@ export const emptyReconciliation: Reconciliation = {
   pending: new Map(),
   reads: {},
   confirmed: {
-    progress: [], episodeRatings: new Map(), seasonRatings: new Map(), favourites: null, resetAt: -1,
+    progress: [], episodeRatings: new Map(), seasonRatings: new Map(), favourites: null, reset: null,
   },
 };
 
@@ -55,15 +56,23 @@ const compareVersion = (a: Version, b: Version) =>
 export const fetchedAt = (list: SeasonList) => list.fetchedAt?.getTime() ?? 0;
 export const SPECIALS = 0;
 
-/** A new page retires its progress patches and the locally saved season and header fields. */
+function rememberReset(confirmed: Confirmed, entry: ProgressEntry): Confirmed {
+  return entry.status === "watchlist" && (!confirmed.reset || compareVersion(entry, confirmed.reset) > 0)
+    ? { ...confirmed, reset: entry }
+    : confirmed;
+}
+
+/** A new page retires the progress patches and season ratings it has caught up with. */
 export function receivePage(state: Reconciliation, show: ShowView): Reconciliation {
-  const confirmed = state.confirmed;
+  const confirmed = rememberReset(state.confirmed, show.header);
+  if (state.page && compareVersion(show.header, state.page.header) < 0) return { ...state, confirmed };
   return {
     ...state,
+    page: show,
     confirmed: {
       ...confirmed,
       progress: confirmed.progress.filter(({ entry }) => compareVersion(entry, show.header) > 0),
-      seasonRatings: new Map(),
+      seasonRatings: new Map([...confirmed.seasonRatings].filter(([, seen]) => seen.revision > show.header.progressRevision)),
       headerRating: undefined,
       headerTake: undefined,
     },
@@ -72,6 +81,11 @@ export function receivePage(state: Reconciliation, show: ShowView): Reconciliati
 
 /** Keep the progress observation independent of the displayed catalogue rows. */
 export function receiveRead(state: Reconciliation, list: ShowSeasonRead): Reconciliation {
+  if (list.watchlistAt) {
+    state = { ...state, confirmed: rememberReset(state.confirmed, {
+      status: "watchlist", progressRevision: list.progressRevision, updatedAt: list.watchlistAt,
+    }) };
+  }
   const season = list.seasonNumber;
   const kept = state.reads[season];
   if (season === SPECIALS || list.unavailable
@@ -81,63 +95,83 @@ export function receiveRead(state: Reconciliation, list: ShowSeasonRead): Reconc
   return { ...state, reads: { ...state.reads, [season]: list } };
 }
 
-/** Local confirmations retain today's arrival-order semantics. */
+function observe<T>(kept: Observed<T> | null | undefined, value: T, revision: number): Observed<T> {
+  return kept && kept.revision > revision ? kept : { value, revision };
+}
+
+/** Keep the highest confirmed observation of each field, regardless of reply order. */
 export function confirmWrite(state: Reconciliation, write: Confirmation): Reconciliation {
   const confirmed = state.confirmed;
   const revision = write.entry.progressRevision;
-  if (write.kind === "favourites") {
-    const value = {
-      episode: write.entry.favouriteEpisodeTmdbId ?? null,
-      season: write.entry.favouriteSeasonTmdbId ?? null,
-    };
-    return { ...state, confirmed: { ...confirmed, favourites: { value, revision } } };
-  }
-  if (write.kind === "season-rating") {
-    const seasonRatings = new Map(confirmed.seasonRatings).set(write.id, { value: write.value, revision });
-    return { ...state, confirmed: { ...confirmed, seasonRatings } };
-  }
   if (write.kind === "header-rating" || write.kind === "header-take") {
     const field = write.kind === "header-rating"
       ? { headerRating: { value: write.value, revision } }
       : { headerTake: { value: write.value, revision } };
     return { ...state, confirmed: { ...confirmed, ...field } };
   }
+  const change = progressChange(write);
+  const next = rememberReset({
+    ...confirmed,
+    progress: [...confirmed.progress, { change, entry: write.entry }],
+  }, write.entry);
+  if (write.kind === "favourites") {
+    const value = {
+      episode: write.entry.favouriteEpisodeTmdbId ?? null,
+      season: write.entry.favouriteSeasonTmdbId ?? null,
+    };
+    return { ...state, confirmed: { ...next, favourites: observe(confirmed.favourites, value, revision) } };
+  }
+  if (write.kind === "season-rating") {
+    const seasonRatings = new Map(confirmed.seasonRatings)
+      .set(write.id, observe(confirmed.seasonRatings.get(write.id), write.value, revision));
+    return { ...state, confirmed: { ...next, seasonRatings } };
+  }
 
-  // Rating an unticked episode ticks it. Clearing a rating leaves its tick alone.
-  const change: Change = write.kind === "progress" ? write.change
-    : { kind: "tick", episodes: write.value === null ? [] : [write.episode] };
   const episodeRatings = new Map(confirmed.episodeRatings);
-  if (write.kind === "episode-rating") episodeRatings.set(write.episode.id, { value: write.value, revision });
+  if (write.kind === "episode-rating") {
+    episodeRatings.set(write.episode.id, observe(episodeRatings.get(write.episode.id), write.value, revision));
+  }
   // An untick takes its episodes' ratings with it (Q1).
   if (change.kind === "untick") {
-    for (const id of change.ids) episodeRatings.set(id, { value: null, revision });
+    for (const id of change.ids) episodeRatings.set(id, observe(episodeRatings.get(id), null, revision));
   }
   const cleared = change.kind === "status" && change.cleared;
   return {
     ...state,
     confirmed: {
-      ...confirmed,
-      progress: [...confirmed.progress, { change, entry: write.entry }],
+      ...next,
       episodeRatings,
-      // Keep the local reset even after its progress patch is retired.
-      resetAt: cleared ? Math.max(confirmed.resetAt, revision) : confirmed.resetAt,
       headerRating: cleared ? undefined : confirmed.headerRating,
       headerTake: cleared ? undefined : confirmed.headerTake,
     },
   };
 }
 
-/** Retire just this guess. A saved tick supersedes older pending untick guesses for its episodes. */
+// A rating ticks its episode. Clear and other fields leave ticks alone.
+export function progressChange(write: Confirmation): Change {
+  if (write.kind === "progress") return write.change;
+  return { kind: "tick", episodes: write.kind === "episode-rating" && write.value !== null ? [write.episode] : [] };
+}
+
+/** Retire this guess and the overlapping parts of earlier guesses. Later clicks still replay on top. */
 export function retirePending(state: Reconciliation, token: symbol, acknowledged?: Change): Reconciliation {
   const pending = new Map(state.pending);
-  if (acknowledged?.kind === "tick") {
-    const ids = acknowledged.episodes.map(({ id }) => id);
+  if (acknowledged && pending.has(token)) {
+    const ids = acknowledged.kind === "untick" ? acknowledged.ids
+      : acknowledged.kind === "untick-from" ? [] : (acknowledged.episodes ?? []).map(({ id }) => id);
     for (const [earlier, guess] of pending) {
       if (earlier === token) break;
-      if (guess.kind === "untick") {
+      if (acknowledged.kind === "status" && acknowledged.cleared) {
+        pending.set(earlier, { kind: "tick", episodes: [] });
+      } else if (guess.kind === "untick") {
         pending.set(earlier, { ...guess, ids: guess.ids.filter((id) => !ids.includes(id)) });
       } else if (guess.kind === "untick-from") {
         pending.set(earlier, { ...guess, except: [...guess.except ?? [], ...ids] });
+      } else if (guess.kind === "tick") {
+        pending.set(earlier, { ...guess, episodes: guess.episodes.filter(({ id }) => !ids.includes(id)) });
+      } else {
+        pending.set(earlier, { ...guess, status: undefined,
+          episodes: guess.episodes?.filter(({ id }) => !ids.includes(id)) });
       }
     }
   }
@@ -150,7 +184,7 @@ function apply(progress: Progress, change: Change): Progress {
     const ticks = change.cleared ? new Map<number, Tick>() : new Map(progress.ticks);
     // Watched ticks every aired episode (AC11k): the ones this page has show at once.
     for (const episode of change.episodes ?? []) ticks.set(episode.id, episode);
-    return { status: change.status, ticks };
+    return { status: change.status ?? progress.status, ticks };
   }
   const ticks = new Map(progress.ticks);
   if (change.kind === "untick" || change.kind === "untick-from") {
@@ -195,9 +229,12 @@ export const byAiring = (a: Tick, b: Tick) => a.seasonNumber - b.seasonNumber ||
 export const asTick = ({ id, seasonNumber, episodeNumber }: Episode): Tick => ({ id, seasonNumber, episodeNumber });
 
 /** Reconcile the page, season observations and confirmed writes, then replay outstanding progress clicks. */
-export function reconcile(show: ShowView, { pending, reads, confirmed }: Reconciliation) {
+export function reconcile(show: ShowView, { page, pending, reads, confirmed }: Reconciliation) {
+  if (page && compareVersion(page.header, show.header) > 0) show = page;
   const { header, ratingsGrid: grid } = show;
   const pageRevision = header.progressRevision;
+  const reset = confirmed.reset;
+  const resetAt = Math.max(reset?.progressRevision ?? -1, header.status === "watchlist" ? pageRevision : -1);
   const saved = confirmed.progress.filter(({ entry }) => compareVersion(entry, header) > 0);
   const steps = [
     ...saved.map(({ change, entry }) => ({
@@ -212,6 +249,10 @@ export function reconcile(show: ShowView, { pending, reads, confirmed }: Reconci
       read.progressRevision > pageRevision
         ? [{ revision: read.progressRevision, updatedAt: Infinity, run: (now: Progress) => merge(now, read) }]
         : []),
+    ...(reset && compareVersion(reset, header) > 0 ? [{
+      revision: reset.progressRevision, updatedAt: +reset.updatedAt,
+      run: () => ({ ticks: new Map<number, Tick>(), status: "watchlist" as const }),
+    }] : []),
   ];
   // At the same progress revision a season read's ticks supersede the write's local patch.
   const base = steps.sort((a, b) => a.revision - b.revision || a.updatedAt - b.updatedAt)
@@ -221,8 +262,7 @@ export function reconcile(show: ShowView, { pending, reads, confirmed }: Reconci
   // Episode ratings: the newest observation of each episode wins, including a cleared rating.
   const best = new Map<number, Observed<number | null>>();
   const see = (id: number, value: number | null, revision: number) => {
-    const kept = best.get(id);
-    if (!kept || revision >= kept.revision) best.set(id, { value, revision });
+    best.set(id, observe(best.get(id), value, revision));
   };
   for (const column of grid.columns) {
     for (const cell of column.cells) if (cell.state !== "unaired") see(cell.tmdbEpisodeId, cell.rating, pageRevision);
@@ -234,7 +274,7 @@ export function reconcile(show: ShowView, { pending, reads, confirmed }: Reconci
   for (const [id, { value, revision }] of confirmed.episodeRatings) see(id, value, revision);
   const ratingOf = (episodeId: number) => {
     const seen = best.get(episodeId);
-    return !seen || seen.revision < confirmed.resetAt ? null : seen.value;
+    return !seen || seen.revision < resetAt ? null : seen.value;
   };
 
   const pageFavourites: Observed<Favourites> = {
@@ -243,12 +283,15 @@ export function reconcile(show: ShowView, { pending, reads, confirmed }: Reconci
   };
   const latestFavourites = confirmed.favourites && confirmed.favourites.revision >= pageRevision
     ? confirmed.favourites : pageFavourites;
-  const favourites = latestFavourites.revision < confirmed.resetAt ? { episode: null, season: null } : latestFavourites.value;
+  const favourites = latestFavourites.revision < resetAt ? { episode: null, season: null } : latestFavourites.value;
   const seasonRating = (season: Season) => {
-    const seen = confirmed.seasonRatings.get(season.id);
-    return seen ? seen.value : season.rating;
+    const local = confirmed.seasonRatings.get(season.id);
+    const latest = local && local.revision >= pageRevision ? local : {
+      value: show.seasons.find(({ id }) => id === season.id)?.rating ?? null, revision: pageRevision,
+    };
+    return latest.revision < resetAt ? null : latest.value;
   };
-  const fieldsCleared = saved.some(({ change }) => change.kind === "status" && change.cleared);
+  const fieldsCleared = reset && compareVersion(reset, header) > 0;
   const headerRating = confirmed.headerRating ? confirmed.headerRating.value : fieldsCleared ? null : header.rating;
   const headerTake = confirmed.headerTake ? confirmed.headerTake.value : fieldsCleared ? null : header.take;
 

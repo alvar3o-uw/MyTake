@@ -219,7 +219,7 @@ type RatedShowSeason = ShowSeason & { aired: boolean; rating: number | null };
 type VisibleTick = { tmdbEpisodeId: number; seasonNumber: number; episodeNumber: number };
 
 type ShowSeasonList = { seasonNumber: number; episodes: ShowEpisode[]; unavailable: boolean; fetchedAt: Date | null };
-export type ShowSeasonRead = ShowSeasonList & { progressRevision: number };
+export type ShowSeasonRead = ShowSeasonList & { progressRevision: number; watchlistAt?: Date };
 export type ShowRead = {
   header: LibraryEntry;
   seasons: (RatedShowSeason & { airedCount: number | null })[];
@@ -454,7 +454,10 @@ export async function getShowSeason(id: string, seasonNumber: number): Promise<S
   return inEntryTransaction(db, owner, async (tx) => {
     const [entry] = await tx.select().from(entries).where(match).for("update");
     if (!entry || entry.tmdbId !== tmdbId) return null;
-    const revision = { seasonNumber, progressRevision: entry.progressRevision };
+    const revision = {
+      seasonNumber, progressRevision: entry.progressRevision,
+      ...(entry.status === "watchlist" ? { watchlistAt: entry.updatedAt } : {}),
+    };
     if (!list) return { ...revision, episodes: [], unavailable: true, fetchedAt: null };
     await correctShowCopies(tx, match, [list]);
     const { ticks, ratings } = await readShowTicks(tx, entry, titleExpiryCutoff());

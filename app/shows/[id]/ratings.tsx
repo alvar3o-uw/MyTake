@@ -34,7 +34,7 @@ export type RatingControls = {
   nameOf: (episode: EpisodeRef) => string | null;
   /** The input opened: the page may read the episode's season for its name. */
   onOpen: (episode: EpisodeRef) => void;
-  onRated: (episode: EpisodeRef, rating: number | null, entry: SavedEntry) => void;
+  beginRating: (episode: EpisodeRef, rating: number | null) => (entry: SavedEntry | null) => void;
   onFavourite: (entry: FavouriteEntry) => void;
 };
 export const RatingContext = createContext<RatingControls | null>(null);
@@ -120,11 +120,12 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
     form.set("seasonNumber", String(episode.seasonNumber));
     form.set("tmdbEpisodeId", String(episode.id));
     form.set("rating", value);
+    const finish = controls.beginRating(episode, parsed.kind === "valid" ? parsed.tenths : null);
     startSave(async () => {
       const result = await rateEpisodeAction(form).catch(() => null);
+      finish(result?.ok ? result.entry : null);
       startSave(() => {
         if (!result?.ok) return setError(result?.error === "invalid-input" ? STALE_PAGE : CANT_SAVE);
-        controls.onRated(episode, parsed.kind === "valid" ? parsed.tenths : null, result.entry);
         onSaved?.();
         setOwnOpen(false);
         onOpenChange?.(false);

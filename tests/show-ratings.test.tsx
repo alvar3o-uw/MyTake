@@ -585,7 +585,7 @@ test("AC7 a season rating that ties the top asks which is the favourite; the pic
     seasonTie: { progressRevision: 4, seasons: [{ seasonNumber: 1, tmdbSeasonId: 701 }, { seasonNumber: 2, tmdbSeasonId: 702 }] },
   });
   favouriteSeason.mockResolvedValueOnce({ ok: false, error: "stale-progress" });
-  favouriteSeason.mockResolvedValueOnce({ ok: true, entry: { ...entry({ progressRevision: 5 }), ...favourites(null, 702) } as never });
+  favouriteSeason.mockResolvedValueOnce({ ok: true, entry: { ...entry({ progressRevision: 6 }), ...favourites(null, 702) } as never });
   const { user } = await renderShow(noFavourite);
 
   await user.click(button("Rate Season 2"));
@@ -596,11 +596,14 @@ test("AC7 a season rating that ties the top asks which is the favourite; the pic
   expect(Object.fromEntries(favouriteSeason.mock.calls[0][0])).toEqual({
     id: SHOW_ID, seasonNumber: "2", tmdbSeasonId: "702", progressRevision: "4",
   });
-  expect(await within(dialog).findByText("Something changed in another tab. Try again.")).toBeTruthy();
-
-  await user.click(within(dialog).getByRole("button", { name: "Season 2" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  expect(button("Favourite Season 2").getAttribute("aria-pressed")).toBe("true");
+
+  // The explicit season star has no tie revision guard, so the current revision can advance from 5 to 6.
+  await user.click(button("Favourite Season 2"));
+  expect(Object.fromEntries(favouriteSeason.mock.calls[1][0])).toEqual({
+    id: SHOW_ID, seasonNumber: "2", tmdbSeasonId: "702",
+  });
+  await waitFor(() => expect(button("Favourite Season 2").getAttribute("aria-pressed")).toBe("true"));
 });
 
 test("AC7 Not Now saves nothing", async () => {

@@ -35,7 +35,7 @@ import {
   code, plural, SeasonCard, Specials, type Click, type Episode, type Loaded, type Season, type SeasonList,
 } from "./season-list";
 import {
-  asTick, byAiring, confirmWrite, emptyReconciliation, fetchedAt, receivePage, receiveRead, reconcile, retirePending,
+  asTick, byAiring, confirmWrite, emptyReconciliation, fetchedAt, progressChange, receivePage, receiveRead, reconcile, retirePending,
   SPECIALS, type Change, type Confirmation, type ProgressEntry, type Reconciliation, type Tick,
 } from "./reconcile";
 import type { ShowView } from "./types";
@@ -133,7 +133,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const [untickAsk, setUntickAsk] = useState<UntickAsk | null>(null);
   const [seen, setSeen] = useState(show);
   const [data, setData] = useState(() => ({
-    reconciliation: emptyReconciliation,
+    reconciliation: receivePage(emptyReconciliation, show),
     catalogue: withOpenSeason({ order: 0, lists: {}, requests: {} }, show),
   }));
   if (show !== seen) {
@@ -161,14 +161,20 @@ export function ShowScreen({ show }: { show: ShowView }) {
     confirm({ kind: "favourites", entry });
   }
 
-  function episodeRated(episode: EpisodeRef, value: number | null, entry: SavedEntry) {
-    confirm({ kind: "episode-rating", episode, value, entry });
+  function beginEpisodeRating(episode: EpisodeRef, value: number | null) {
+    const retire = beginWrite(NO_CHANGE);
+    return (entry: SavedEntry | null) => {
+      const write = entry && { kind: "episode-rating" as const, episode, value, entry };
+      retire(write ? progressChange(write) : undefined);
+      if (write) confirm(write);
+    };
   }
 
   const [expanded, setExpanded] = useState<Set<number>>(
     () => new Set(show.openSeason ? [show.openSeason.seasonNumber] : []),
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [refusal, setRefusal] = useState<symbol | null>(null);
   const latestWrite = useRef(new Map<string, symbol>());
   const [ask, setAsk] = useState<ConfirmAsk | null>(null);
   const [watchedAsk, setWatchedAsk] = useState<WatchedAsk | null>(null);
@@ -246,6 +252,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
   }, [popping]);
 
   function setError(key: string, message: string | null) {
+    if (key === "status") setRefusal(message === CAUGHT_UP_ERROR ? Symbol() : null);
     setErrors((all) => {
       const rest = { ...all };
       delete rest[key];
@@ -270,7 +277,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
     setData((all) => {
       const { catalogue, reconciliation } = all;
       const request = catalogue.requests[seasonNumber];
-      if (request?.token !== token) return all;
+      if (request?.token !== token) return list ? { ...all, reconciliation: receiveRead(reconciliation, list) } : all;
       const requests = { ...catalogue.requests };
       delete requests[seasonNumber];
       return {
@@ -500,25 +507,38 @@ export function ShowScreen({ show }: { show: ShowView }) {
     const retire = beginWrite(optimistic);
     startWrite(async () => {
       const result = await setShowStatusAction(id, status).catch(() => null);
-      retire();
       if (result?.ok) {
-        acknowledgeStatus(result.entry, episodes);
+        const write = statusConfirmation(result.entry, episodes);
+        retire(write.change);
+        confirm(write);
       } else if (result?.error === "confirm-needed") {
+        retire();
         setAsk(confirmAsk(result));
-      } else setError("status", failure("Couldn't change the status.", result));
+      } else {
+        retire();
+        setError("status", failure("Couldn't change the status.", result));
+      }
     });
   }
 
-  function acknowledgeStatus(entry: ProgressEntry, episodes: Tick[] = []) {
+  function statusConfirmation(entry: ProgressEntry, episodes: Tick[] = []): Extract<Confirmation, { kind: "progress" }> {
     const { status } = entry;
-    confirm({
+    return {
       kind: "progress", entry,
       change: { kind: "status", status, cleared: status === "watchlist", episodes: status === "watched" ? episodes : [] },
-    });
+    };
   }
 
-  function sendConfirmed(progressRevision: number) {
-    return setShowStatusAction(id, "watchlist", progressRevision);
+  async function sendConfirmed(progressRevision: number) {
+    const retire = beginWrite(NO_CHANGE);
+    try {
+      const result = await setShowStatusAction(id, "watchlist", progressRevision);
+      retire(result.ok ? statusConfirmation(result.entry).change : undefined);
+      return result;
+    } catch (error) {
+      retire();
+      throw error;
+    }
   }
 
   const tickedIn = (seasonNumber: number) => ticks.filter((tick) => tick.seasonNumber === seasonNumber).length;
@@ -549,7 +569,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
   }, [rated]);
   const refused = errors.status === CAUGHT_UP_ERROR;
   // The refusal leaves after 3 s (AC12).
-  const refusalLeaving = useExpiring(refused ? errors : null, () => setErrors((all) => {
+  const refusalLeaving = useExpiring(refused ? refusal : null, () => setErrors((all) => {
     if (all.status !== CAUGHT_UP_ERROR) return all;
     const rest = { ...all };
     delete rest.status;
@@ -574,7 +594,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
     nameOf: (episode) => known.find((one) => one.id === episode.id)?.name
       ?? (grid.favouriteEpisode?.tmdbEpisodeId === episode.id ? grid.favouriteEpisode.name : null) ?? null,
     onOpen,
-    onRated: episodeRated,
+    beginRating: beginEpisodeRating,
     onFavourite: rememberFavourites,
   };
 
@@ -771,7 +791,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
       <WatchlistConfirm
         ask={ask}
         send={sendConfirmed}
-        onSaved={acknowledgeStatus}
+        onSaved={(entry) => confirm(statusConfirmation(entry))}
         onClose={() => setAsk(null)}
       />
       <UntickConfirm ask={untickAsk} onClose={() => setUntickAsk(null)} />
