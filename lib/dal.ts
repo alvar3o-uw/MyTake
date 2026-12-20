@@ -126,10 +126,13 @@ type FavouriteResult =
 type SeasonTie = { seasons: { seasonNumber: number; tmdbSeasonId: number }[]; progressRevision: number };
 type RateSeasonResult = Extract<EntryResult, { ok: false }> | { ok: true; entry: Entry; seasonTie?: SeasonTie };
 type UntickConfirmationNeeded = { ok: false; error: "confirm-needed"; confirmation: UntickConfirmation };
-type UntickResult = EntryResult | (UntickConfirmationNeeded & { episodeLabel: string; rating: number });
+type UntickResult = EntryResult
+  | { ok: false; error: "stale-progress" }
+  | (UntickConfirmationNeeded & { episodeLabel: string; rating: number });
 export type UntickFromHereResult =
   | { ok: true; entry: Entry; deletedTmdbEpisodeIds: number[] }
   | Extract<EntryResult, { ok: false }>
+  | { ok: false; error: "stale-progress" }
   | (UntickConfirmationNeeded & { episodeRatingCount: number });
 export type UpdateEntryResult = EntryResult
   | { ok: false; error: "caught-up" | "on-watchlist" }
@@ -1220,20 +1223,20 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
       );
       const targeted = await tx.select({ id: episodeTicks.id, rating: episodeTicks.rating }).from(episodeTicks).where(tickMatch);
       const rated = targeted.flatMap(({ rating }) => rating === null ? [] : [rating]);
-      if (rated.length) {
-        const { anchor, confirmation } = change;
-        const { progressRevision } = entry;
-        const tickIds = targeted.map(({ id }) => id).sort();
-        if (!confirmation || confirmation.id !== id || confirmation.operation !== anchor.operation
-          || confirmation.seasonNumber !== anchor.seasonNumber || confirmation.tmdbEpisodeId !== anchor.tmdbEpisodeId
-          || confirmation.progressRevision !== progressRevision || confirmation.tickIds.length !== tickIds.length
-          || ![...confirmation.tickIds].sort().every((tickId, index) => tickId === tickIds[index])) {
-          const prompt = { ok: false, error: "confirm-needed", confirmation: { ...anchor, progressRevision, tickIds } } as const;
-          return change.episodeLabel
-            ? { ...prompt, episodeLabel: change.episodeLabel, rating: rated[0] }
-            : { ...prompt, episodeRatingCount: rated.length };
-        }
+      const { anchor, confirmation } = change;
+      const { progressRevision } = entry;
+      const tickIds = targeted.map(({ id }) => id).sort();
+      const matches = confirmation && confirmation.id === id && confirmation.operation === anchor.operation
+        && confirmation.seasonNumber === anchor.seasonNumber && confirmation.tmdbEpisodeId === anchor.tmdbEpisodeId
+        && confirmation.tickIds.length === tickIds.length
+        && [...confirmation.tickIds].sort().every((tickId, index) => tickId === tickIds[index]);
+      if (rated.length && (!matches || confirmation.progressRevision !== progressRevision)) {
+        const prompt = { ok: false, error: "confirm-needed", confirmation: { ...anchor, progressRevision, tickIds } } as const;
+        return change.episodeLabel
+          ? { ...prompt, episodeLabel: change.episodeLabel, rating: rated[0] }
+          : { ...prompt, episodeRatingCount: rated.length };
       }
+      if (confirmation && !matches) return { ok: false, error: "stale-progress" };
       const removed = await tx.delete(episodeTicks).where(tickMatch).returning({ id: episodeTicks.tmdbEpisodeId });
       if (operation === "untick-from") deletedTmdbEpisodeIds = removed.map(({ id }) => id);
       ticksChanged = removed.length > 0;
