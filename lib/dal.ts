@@ -119,22 +119,23 @@ export type SearchResult = CatalogTitle & { logged: boolean; entryId: string | n
 export type EntryResult =
   | { ok: true; entry: Entry }
   | { ok: false; error: "invalid-input" | "entry-not-found" | "title-not-found" | "title-unavailable" };
+type ProgressEntryResult = EntryResult | DemoLookupLimited;
 type FavouriteResult =
   | { ok: true; entry: Entry & FavouriteFields }
-  | Extract<EntryResult, { ok: false }>
+  | Extract<ProgressEntryResult, { ok: false }>
   | { ok: false; error: "stale-progress" };
 type SeasonTie = { seasons: { seasonNumber: number; tmdbSeasonId: number }[]; progressRevision: number };
-type RateSeasonResult = Extract<EntryResult, { ok: false }> | { ok: true; entry: Entry; seasonTie?: SeasonTie };
+type RateSeasonResult = Extract<ProgressEntryResult, { ok: false }> | { ok: true; entry: Entry; seasonTie?: SeasonTie };
 type UntickConfirmationNeeded = { ok: false; error: "confirm-needed"; confirmation: UntickConfirmation };
-type UntickResult = EntryResult
+type UntickResult = ProgressEntryResult
   | { ok: false; error: "stale-progress" }
   | (UntickConfirmationNeeded & { episodeLabel: string; rating: number });
 export type UntickFromHereResult =
   | { ok: true; entry: Entry; deletedTmdbEpisodeIds: number[] }
-  | Extract<EntryResult, { ok: false }>
+  | Extract<ProgressEntryResult, { ok: false }>
   | { ok: false; error: "stale-progress" }
   | (UntickConfirmationNeeded & { episodeRatingCount: number });
-export type UpdateEntryResult = EntryResult
+export type UpdateEntryResult = ProgressEntryResult
   | { ok: false; error: "caught-up" | "on-watchlist" }
   | {
     ok: false; error: "confirm-needed"; tickCount: number; seasonRatingCount: number;
@@ -809,6 +810,21 @@ type DemoLookupLimited = {
   ok: false; error: "rate-limited"; status: 429; retryAfter: number; message: string;
 };
 
+function demoLookupLimited(retryAfter: number): DemoLookupLimited {
+  return { ok: false, error: "rate-limited", status: 429, retryAfter, message: "Too many title lookups, try again later" };
+}
+
+class DemoLookupLimitError extends Error {
+  constructor(readonly retryAfter: number) {
+    super("Demo lookup budget exhausted");
+  }
+}
+
+async function reserveProgressLookup() {
+  const retryAfter = await reserveDemoLookup();
+  if (retryAfter > 0) throw new DemoLookupLimitError(retryAfter);
+}
+
 async function readDemoAdds(db: Pick<ReturnType<typeof getDb>, "select">, userId: string) {
   const [usage] = await db.select({ count: demoAddCount.count }).from(demoAddCount).where(eq(demoAddCount.userId, userId));
   return usage?.count ?? 0;
@@ -837,7 +853,7 @@ export async function addEntry(input: unknown): Promise<EntryResult | typeof dem
     if (await readDemoAdds(db, userId) >= DEMO_ADD_LIMIT) return demoAddLimitReached;
     const retryAfter = await reserveDemoLookup();
     if (retryAfter > 0) {
-      return { ok: false, error: "rate-limited", status: 429, retryAfter, message: "Too many title lookups, try again later" };
+      return demoLookupLimited(retryAfter);
     }
   }
 
@@ -945,6 +961,7 @@ async function saveEntryChanges(
   const db = getDb();
   const userId = owner.id;
   const match = showOnly ? ownedShow(userId, id) : ownedEntry(userId, id)!;
+  const beforeFetch = owner.demoExpiresAt ? reserveProgressLookup : undefined;
   const needsWatchedEpisodes = (entry: Entry) =>
     entry.mediaType === "tv" && status === "watched" && entry.status !== "watched";
   let candidate: StoredEntry | undefined;
@@ -955,7 +972,13 @@ async function saveEntryChanges(
   }
 
   for (;;) {
-    const lists = candidate && await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId));
+    let lists;
+    try {
+      lists = candidate && await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId, { beforeFetch }));
+    } catch (error) {
+      if (error instanceof DemoLookupLimitError) return demoLookupLimited(error.retryAfter);
+      throw error;
+    }
     const result = await inEntryTransaction<UpdateEntryResult | { retry: StoredEntry }>(db, owner, async (tx) => {
       const [entry] = await tx.select().from(entries).where(match).for("update");
       if (!entry) return { ok: false, error: "entry-not-found" };
@@ -1023,10 +1046,12 @@ type ProgressChange =
   | { kind: "favourite-episode"; episode: SeasonEpisodes["episodes"][number]; fetchedAt: Date }
   | { kind: "favourite-season"; season: SeasonEpisodes; progressRevision?: number };
 
-async function resolveProgressChange(tmdbId: number, { operation, input }: ShowProgressInput): Promise<ProgressChange | null> {
+async function resolveProgressChange(
+  tmdbId: number, { operation, input }: ShowProgressInput, beforeFetch?: typeof reserveProgressLookup,
+): Promise<ProgressChange | null> {
   const { seasonNumber } = input;
   if (operation === "untick-from") {
-    const seasons = await getShowEpisodeLists(tmdbId, { fromSeason: seasonNumber });
+    const seasons = await getShowEpisodeLists(tmdbId, { fromSeason: seasonNumber, beforeFetch });
     const episodes = seasons.flatMap((season) => season.episodes);
     const index = episodes.findIndex((episode) =>
       episode.seasonNumber === seasonNumber && episode.id === input.tmdbEpisodeId);
@@ -1037,12 +1062,12 @@ async function resolveProgressChange(tmdbId: number, { operation, input }: ShowP
     };
   }
 
-  const membership = await getShowSeasonSummary(tmdbId);
+  const membership = await getShowSeasonSummary(tmdbId, beforeFetch);
   const summary = membership.seasons.find((season) => season.seasonNumber === seasonNumber);
   if (!summary || ("tmdbSeasonId" in input && summary.id !== input.tmdbSeasonId)) return null;
   const range = operation === "tick-up-to" || operation === "tick-up-to-season"
-    ? await getShowEpisodeRange(tmdbId, seasonNumber, membership.fresh) : null;
-  const seasons = range?.lists ?? [await getSeasonEpisodes(tmdbId, summary)];
+    ? await getShowEpisodeRange(tmdbId, seasonNumber, membership.fresh, beforeFetch) : null;
+  const seasons = range?.lists ?? [await getSeasonEpisodes(tmdbId, summary, beforeFetch)];
   const snapshot = range ? { range, throughSeason: seasonNumber } : { fresh: membership.fresh };
   const season = seasons.find((season) => season.seasonNumber === seasonNumber);
   if (!season) return null;
@@ -1089,9 +1114,19 @@ function changeShowProgress(operation: "untick-from", input: unknown): Promise<U
 function changeShowProgress(operation: "untick", input: unknown): Promise<UntickResult>;
 function changeShowProgress(operation: "rate-season", input: unknown): Promise<RateSeasonResult>;
 function changeShowProgress(operation: "favourite-episode" | "favourite-season", input: unknown): Promise<FavouriteResult>;
-function changeShowProgress(operation: "tick" | "tick-up-to" | "tick-up-to-season" | "mark-season" | "rate-episode", input: unknown): Promise<EntryResult>;
+function changeShowProgress(operation: "tick" | "tick-up-to" | "tick-up-to-season" | "mark-season" | "rate-episode", input: unknown): Promise<ProgressEntryResult>;
 async function changeShowProgress(operation: ShowProgressInput["operation"], input: unknown): Promise<ProgressResult> {
+  try {
+    return await performShowProgress(operation, input);
+  } catch (error) {
+    if (error instanceof DemoLookupLimitError) return demoLookupLimited(error.retryAfter);
+    throw error;
+  }
+}
+
+async function performShowProgress(operation: ShowProgressInput["operation"], input: unknown): Promise<ProgressResult> {
   const owner = await requireUser();
+  const beforeFetch = owner.demoExpiresAt ? reserveProgressLookup : undefined;
   const userId = owner.id;
   const parsed = showProgressInput.safeParse({ operation, input });
   if (!parsed.success) return { ok: false, error: "invalid-input" };
@@ -1108,7 +1143,7 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
 
   let change;
   try {
-    change = await resolveProgressChange(candidate.tmdbId, parsed.data);
+    change = await resolveProgressChange(candidate.tmdbId, parsed.data, beforeFetch);
   } catch (error) {
     if (error instanceof TmdbError) {
       return { ok: false, error: error.code === "not-found" ? "invalid-input" : "title-unavailable" };
@@ -1123,11 +1158,12 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
     const { observed, snapshot } = change;
     if ("range" in snapshot) {
       const remaining = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId, {
-        fromSeason: snapshot.throughSeason + 1, summary: snapshot.range,
+        fromSeason: snapshot.throughSeason + 1, summary: snapshot.range, beforeFetch,
       }));
       if (remaining) allAired = airedTicks([...observed, ...remaining]);
     } else {
-      const catalogue = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId, { cached: true }));
+      // A shared cache fill cannot carry a request-specific lookup budget.
+      const catalogue = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId, { cached: !beforeFetch, beforeFetch }));
       if (catalogue) {
         // The season verified for the write can be newer than the shared catalogue.
         const bySeason = new Map(catalogue.map((season) => [season.seasonNumber, season]));
@@ -1140,7 +1176,7 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
           const list = bySeason.get(seasonNumber);
           return !list || list.id !== id || list.episodes.length < episodeCount;
         }))) {
-          const fresh = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId));
+          const fresh = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId, { beforeFetch }));
           refreshed = true;
           if (fresh) allAired = airedTicks(fresh);
         } else {
@@ -1281,7 +1317,7 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
   for (;;) {
     const result = await save();
     if (result) return result;
-    const fresh = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId));
+    const fresh = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId, { beforeFetch }));
     refreshed = true;
     allAired = fresh ? airedTicks(fresh) : undefined;
   }

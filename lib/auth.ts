@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createHmac } from "node:crypto";
-import { runWithAdapter, runWithTransaction } from "@better-auth/core/context";
+import { getCurrentAdapter, runWithAdapter, runWithTransaction } from "@better-auth/core/context";
 import { BASE_ERROR_CODES, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import {
@@ -411,6 +411,9 @@ export function createAuth(schedule: Scheduler = after) {
 
             await internalAdapter.updateAccount(account.id, { password: passwordHash });
             await internalAdapter.deleteUserSessions(user.id);
+            await (await getCurrentAdapter(context.adapter)).deleteMany({
+              model: "verification", where: [{ field: "value", value: user.id }],
+            });
             const created = await internalAdapter.createSession(user.id, undefined, undefined, undefined, {
               deferSecondaryStorageWrites: true,
             });

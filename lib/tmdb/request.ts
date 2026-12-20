@@ -16,6 +16,7 @@ type RequestOptions = {
   path: string;
   params: Record<string, string>;
   title?: boolean;
+  beforeFetch?: () => Promise<void>;
 };
 
 type RequestState = {
@@ -70,10 +71,11 @@ function pauseRequests(state: RequestState, retryAfter: string | null) {
 }
 
 async function fetchTmdb(
-  { path, params, title }: RequestOptions, state: RequestState, signal?: AbortSignal,
+  { path, params, title, beforeFetch }: RequestOptions, state: RequestState, signal?: AbortSignal,
 ): Promise<unknown> {
   const token = process.env.TMDB_READ_ACCESS_TOKEN;
   if (!token || performance.now() < state.pausedUntil) throw new TmdbError("unavailable");
+  if (beforeFetch) await beforeFetch();
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
