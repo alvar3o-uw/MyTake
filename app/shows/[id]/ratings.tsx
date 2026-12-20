@@ -325,8 +325,10 @@ export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, wat
       </>
     );
     if (!writable) return <td key={key} aria-label={name}><span {...look}>{content}</span></td>;
+    // Keyed by the episode too: a refresh that moves another episode into this cell remounts its editor, so an open
+    // draft closes instead of saving for the new episode.
     return (
-      <td key={key}>
+      <td key={`${key}-${cell.tmdbEpisodeId}`}>
         <RatingInput episode={episode} trigger={<button type="button" {...look} aria-label={name}>{content}</button>} />
       </td>
     );

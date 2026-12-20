@@ -1,0 +1,54 @@
+// An open Ratings-table editor belongs to one episode: when a refreshed catalogue puts a different episode in its cell,
+// the editor closes with its draft instead of saving that draft for the new episode.
+import { act, screen, within } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { rateEpisodeAction } from "@/app/actions/entries";
+import { ShowScreen } from "@/app/shows/[id]/show-screen";
+import type { ShowView } from "@/app/shows/[id]/types";
+import { seasonFetchedAt, seasonTwo, SHOW_ID, watching } from "./show-fixtures";
+import { renderShow } from "./render-show";
+
+vi.mock("@/app/actions/entries", async () => ({
+  ...(await import("./show-action-mocks")).mockShowActions(),
+  rateEpisodeAction: vi.fn(), setFavouriteEpisodeAction: vi.fn(), setFavouriteSeasonAction: vi.fn(),
+  saveShowEditsAction: vi.fn(),
+}));
+vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }),
+  usePathname: () => `/shows/${SHOW_ID}`,
+}));
+
+const rateEpisode = vi.mocked(rateEpisodeAction);
+
+type Episode = (typeof seasonTwo)[number];
+const cell = (one: Episode) => ({
+  tmdbEpisodeId: one.id, episodeNumber: one.episodeNumber, rating: null,
+  state: one.aired ? "unrated" as const : "unaired" as const,
+});
+const view = (episodes: Episode[], fetchedAt: Date): ShowView => ({
+  ...watching,
+  openSeason: { ...watching.openSeason!, fetchedAt, episodes },
+  ratingsGrid: {
+    source: "catalogue",
+    columns: [{ seasonNumber: 2, firstEpisodeNumber: 1, unavailable: false, cells: episodes.map(cell) }],
+    favouriteEpisode: null, favouriteSeason: null,
+  },
+});
+
+test("a refresh that swaps the open cell's episode closes the editor without saving for the new episode", async () => {
+  const [first, second, third, ...rest] = seasonTwo;
+  const { user, rerender } = await renderShow(view(seasonTwo, seasonFetchedAt));
+  await user.click(screen.getByRole("tab", { name: "Ratings" }));
+  await user.click(screen.getByRole("button", { name: `S2E2, not rated` }));
+  const editor = screen.getByRole("dialog", { name: `S2E2 · ${second.name}` });
+  await user.type(within(editor).getByRole("textbox"), "8.5");
+
+  // The refreshed catalogue swaps E2 and E3: episode 1202 is now E3, 1203 is now E2.
+  const swapped = [first, { ...third, episodeNumber: 2 }, { ...second, episodeNumber: 3 }, ...rest];
+  await act(async () => rerender(<ShowScreen show={view(swapped, new Date(+seasonFetchedAt + 1000))} />));
+
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.keyboard("{Enter}");
+  expect(rateEpisode).not.toHaveBeenCalled();
+});
