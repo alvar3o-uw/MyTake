@@ -291,7 +291,8 @@ export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, wat
     const first = column.firstEpisodeNumber === seasonStart(column.seasonNumber);
     const season = seasons.find((one) => one.seasonNumber === column.seasonNumber);
     const rating = season ? seasonRating(season) : null;
-    const starred = first && favouriteSeason(column.seasonNumber);
+    const starred = first && favouriteSeason(column.seasonNumber)
+      && (!copies || grid.favouriteSeason?.seasonNumber === column.seasonNumber);
     return (
       <th key={`${column.seasonNumber}-${column.firstEpisodeNumber}`} scope="col" className="show-rt-season">
         <span className="show-rt-season-label">
@@ -313,7 +314,10 @@ export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, wat
     if (!cell || cell.state === "unaired") return <td key={key}><span className="show-cell show-cell-none" /></td>;
     const episode = { id: cell.tmdbEpisodeId, seasonNumber: column.seasonNumber, episodeNumber: cell.episodeNumber };
     const rating = controls.ratingOf(cell.tmdbEpisodeId);
-    const favourite = controls.favouriteEpisode === cell.tmdbEpisodeId;
+    const copy = grid.favouriteEpisode;
+    const favourite = controls.favouriteEpisode === cell.tmdbEpisodeId && (!copies
+      || (copy?.tmdbEpisodeId === episode.id && copy.seasonNumber === episode.seasonNumber
+        && copy.episodeNumber === episode.episodeNumber));
     const name = cellName(episode, rating, favourite);
     const look = {
       className: cn("show-cell", rating === null && "show-cell-unrated"),

@@ -35,7 +35,8 @@ import {
   code, plural, SeasonCard, Specials, type Click, type Episode, type Loaded, type Season, type SeasonList,
 } from "./season-list";
 import {
-  asTick, byAiring, confirmWrite, emptyReconciliation, fetchedAt, progressChange, receivePage, receiveRead, reconcile, retirePending,
+  asTick, byAiring, confirmWrite, emptyReconciliation, fetchedAt, progressChange, receivePage, receiveRead, reconcile,
+  recoverRatingsGrid, retirePending,
   SPECIALS, type Change, type Confirmation, type ProgressEntry, type Reconciliation, type Tick,
 } from "./reconcile";
 import type { ShowView } from "./types";
@@ -151,7 +152,9 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const { base, progress, ratingOf, seasonRating, favourites, headerRating, headerTake, statusSaving } = useMemo(
     () => reconcile(show, reconciliation), [show, reconciliation],
   );
-  const grid = show.ratingsGrid;
+  const grid = useMemo(
+    () => recoverRatingsGrid(show.ratingsGrid, loaded, reconciliation.reads), [show.ratingsGrid, loaded, reconciliation.reads],
+  );
   const seasonIdOf = (seasonNumber: number) => show.seasons.find((season) => season.seasonNumber === seasonNumber)?.id
     ?? (grid.favouriteSeason?.seasonNumber === seasonNumber ? grid.favouriteSeason.tmdbSeasonId : undefined);
   const isFavouriteSeason = (seasonNumber: number) =>

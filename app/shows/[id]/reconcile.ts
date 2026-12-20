@@ -1,7 +1,8 @@
 import type { Status } from "@/app/library/badges";
 import type { ShowSeasonRead } from "@/lib/dal";
+import { wrapColumns, type RatingCell } from "../../../lib/rating-columns";
 import type { FavouriteEntry } from "./ratings";
-import type { Episode, Season, SeasonList } from "./season-list";
+import type { Episode, Loaded, Season, SeasonList } from "./season-list";
 import type { ShowView } from "./types";
 
 export type Tick = { id: number; seasonNumber: number; episodeNumber: number };
@@ -227,6 +228,25 @@ function fromServer(show: ShowView): Progress {
 
 export const byAiring = (a: Tick, b: Tick) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber;
 export const asTick = ({ id, seasonNumber, episodeNumber }: Episode): Tick => ({ id, seasonNumber, episodeNumber });
+
+/** Fill an unavailable grid season using the same usable catalogue rows as Seasons. */
+export function recoverRatingsGrid(
+  grid: ShowView["ratingsGrid"], lists: Record<number, Loaded>, reads: Reconciliation["reads"],
+): ShowView["ratingsGrid"] {
+  if (grid.source === "copies") return grid;
+  const columns = grid.columns.flatMap((column) => {
+    const loaded = lists[column.seasonNumber];
+    if (!column.unavailable || !reads[column.seasonNumber] || loaded?.state !== "ready" || loaded.list.unavailable) return [column];
+    const episodes = loaded.list.episodes;
+    if (!episodes.some(({ aired }) => aired)) return [];
+    return wrapColumns(column.seasonNumber, episodes.map(({ id, episodeNumber, aired, rating }): RatingCell => {
+      const position = { tmdbEpisodeId: id, episodeNumber };
+      if (!aired) return { ...position, state: "unaired", rating: null };
+      return rating === null ? { ...position, state: "unrated", rating } : { ...position, state: "rated", rating };
+    }));
+  });
+  return { ...grid, columns };
+}
 
 /** Reconcile the page, season observations and confirmed writes, then replay outstanding progress clicks. */
 export function reconcile(show: ShowView, { page, pending, reads, confirmed }: Reconciliation) {
