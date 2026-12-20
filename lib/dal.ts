@@ -1065,9 +1065,12 @@ async function resolveProgressChange(
   const membership = await getShowSeasonSummary(tmdbId, beforeFetch);
   const summary = membership.seasons.find((season) => season.seasonNumber === seasonNumber);
   if (!summary || ("tmdbSeasonId" in input && summary.id !== input.tmdbSeasonId)) return null;
-  const range = operation === "tick-up-to" || operation === "tick-up-to-season"
-    ? await getShowEpisodeRange(tmdbId, seasonNumber, membership.fresh, beforeFetch) : null;
-  const seasons = range?.lists ?? [await getSeasonEpisodes(tmdbId, summary, beforeFetch)];
+  const throughSeason = operation === "tick-up-to" || operation === "tick-up-to-season";
+  const range = throughSeason && !beforeFetch
+    ? await getShowEpisodeRange(tmdbId, seasonNumber, membership.fresh) : null;
+  const seasons = range?.lists ?? (throughSeason
+    ? await getShowEpisodeLists(tmdbId, { throughSeason: seasonNumber, beforeFetch })
+    : [await getSeasonEpisodes(tmdbId, summary, beforeFetch)]);
   const snapshot = range ? { range, throughSeason: seasonNumber } : { fresh: membership.fresh };
   const season = seasons.find((season) => season.seasonNumber === seasonNumber);
   if (!season) return null;
@@ -1158,12 +1161,11 @@ async function performShowProgress(operation: ShowProgressInput["operation"], in
     const { observed, snapshot } = change;
     if ("range" in snapshot) {
       const remaining = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId, {
-        fromSeason: snapshot.throughSeason + 1, summary: snapshot.range, beforeFetch,
+        fromSeason: snapshot.throughSeason + 1, summary: snapshot.range,
       }));
       if (remaining) allAired = airedTicks([...observed, ...remaining]);
     } else {
-      // A shared cache fill cannot carry a request-specific lookup budget.
-      const catalogue = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId, { cached: !beforeFetch, beforeFetch }));
+      const catalogue = await availableFromTmdb(getShowEpisodeLists(candidate.tmdbId, { cached: true, beforeFetch }));
       if (catalogue) {
         // The season verified for the write can be newer than the shared catalogue.
         const bySeason = new Map(catalogue.map((season) => [season.seasonNumber, season]));
@@ -1225,8 +1227,9 @@ async function performShowProgress(operation: ShowProgressInput["operation"], in
       if (complete) {
         const [title] = await tx.select().from(titles).where(and(eq(titles.mediaType, "tv"), eq(titles.tmdbId, entry.tmdbId)));
         if (title && catalogueLagsTitle(complete, title)) {
-          // Fetch outside the row lock, then compare with the title copy again before writing.
-          if (!refreshed) return null;
+          // Real accounts refresh outside the row lock; demos keep the cached validation
+          // and avoid inferring Watched from a catalogue known to lag the title.
+          if (!refreshed && !beforeFetch) return null;
           complete = undefined;
         }
       }

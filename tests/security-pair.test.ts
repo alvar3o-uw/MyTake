@@ -9,6 +9,7 @@ import { GET, POST } from "../app/api/auth/[...all]/route";
 import * as dal from "../lib/dal";
 import { demoSearch, entries, episodeTicks, seasonRatings } from "../lib/db/schema";
 import { createSignedInAccount } from "./helpers/session";
+import { getShowCatalog } from "../lib/tmdb";
 
 const { sendMail } = vi.hoisted(() => {
   vi.stubEnv("NODE_ENV", "production");
@@ -165,7 +166,7 @@ async function exhaustBudget() {
   fetchCatalog.mockClear();
 }
 
-test("exhausted shared lookup budget prevents demo progress writes and catalogue fetches", async () => {
+test("exhausted shared lookup budget prevents uncached demo progress writes and catalogue fetches", async () => {
   const id = await addShow(await demoCookie(), 71002);
   await exhaustBudget();
   const episode = { id, seasonNumber: 1, tmdbEpisodeId: 1011 };
@@ -198,7 +199,70 @@ test("exhausted shared lookup budget prevents demo progress writes and catalogue
   expect(await lookupCount()).toBe(120);
 }, 25_000);
 
-test("a demo favourite reserves one lookup for its fresh season fetch and saves", async () => {
+test("demo favourites, ratings and ticks use the cached catalogue without spending lookups", async () => {
+  const id = await addShow(await demoCookie(), 71007);
+  await getShowCatalog(71007);
+  const episode = { id, seasonNumber: 1, tmdbEpisodeId: 1011 };
+  const second = { id, seasonNumber: 1, tmdbEpisodeId: 1012 };
+  fetchCatalog.mockClear();
+
+  expect(await dal.setFavouriteEpisode(episode)).toMatchObject({ ok: true });
+  expect.soft(fetchCatalog).not.toHaveBeenCalled();
+  expect.soft(await lookupCount()).toBe(1);
+  expect(await db.select().from(entries).where(eq(entries.id, id))).toMatchObject([{ favouriteEpisodeTmdbId: 1011 }]);
+
+  expect(await dal.rateEpisode({ ...episode, rating: "8" })).toMatchObject({ ok: true });
+  expect.soft(fetchCatalog).not.toHaveBeenCalled();
+  expect.soft(await lookupCount()).toBe(1);
+  expect(await db.select().from(episodeTicks).where(eq(episodeTicks.entryId, id)))
+    .toMatchObject([{ tmdbEpisodeId: 1011, rating: 80 }]);
+
+  expect(await dal.tickEpisode(second)).toMatchObject({ ok: true });
+  expect.soft(fetchCatalog).not.toHaveBeenCalled();
+  expect.soft(await lookupCount()).toBe(1);
+  expect(await db.$count(episodeTicks, eq(episodeTicks.entryId, id))).toBe(2);
+  expect(await db.$count(episodeTicks, eq(episodeTicks.tmdbEpisodeId, 1012))).toBe(1);
+
+  const before = await db.select().from(entries).where(eq(entries.id, id));
+  expect(await dal.rateEpisode({ ...episode, tmdbEpisodeId: 9999, rating: "8" }))
+    .toEqual({ ok: false, error: "invalid-input" });
+  expect.soft(fetchCatalog).not.toHaveBeenCalled();
+  expect.soft(await lookupCount()).toBe(1);
+  expect(await db.select().from(entries).where(eq(entries.id, id))).toEqual(before);
+  expect(await db.$count(episodeTicks, eq(episodeTicks.entryId, id))).toBe(2);
+});
+
+test("demo progress and status writes save from the catalogue even with no lookups left", async () => {
+  const id = await addShow(await demoCookie(), 71008);
+  await getShowCatalog(71008);
+  await exhaustBudget();
+  const episode = { id, seasonNumber: 1, tmdbEpisodeId: 1011 };
+  const second = { id, seasonNumber: 1, tmdbEpisodeId: 1012 };
+  const season = { id, seasonNumber: 1, tmdbSeasonId: 501 };
+
+  expect.soft(await dal.rateEpisode({ ...episode, rating: "8" })).toMatchObject({ ok: true });
+  expect.soft(await db.select().from(episodeTicks).where(eq(episodeTicks.entryId, id)))
+    .toMatchObject([{ tmdbEpisodeId: 1011, rating: 80 }]);
+  expect.soft(await dal.setFavouriteSeason(season)).toMatchObject({ ok: true });
+  expect.soft(await dal.rateSeason({ ...season, rating: "9" })).toMatchObject({ ok: true });
+  expect.soft(await dal.rateSeason({ ...season, tmdbSeasonId: 9999, rating: "9" }))
+    .toEqual({ ok: false, error: "invalid-input" });
+  expect.soft(await dal.tickUpToHere(second)).toMatchObject({ ok: true });
+  expect.soft(await dal.untickEpisode(second)).toMatchObject({ ok: true });
+  expect.soft(await dal.tickUpToSeason(season)).toMatchObject({ ok: true });
+  expect.soft(await dal.untickFromHere(second)).toMatchObject({ ok: true, deletedTmdbEpisodeIds: [1012] });
+  expect.soft(await dal.markSeasonWatched(season)).toMatchObject({ ok: true });
+  expect.soft(await dal.setShowStatus(id, "watched")).toMatchObject({ ok: true, entry: { status: "watched" } });
+  expect.soft(await db.$count(episodeTicks, eq(episodeTicks.entryId, id))).toBe(4);
+  expect.soft(await db.select().from(seasonRatings).where(eq(seasonRatings.entryId, id)))
+    .toMatchObject([{ tmdbSeasonId: 501, rating: 90 }]);
+  expect.soft(await db.select().from(entries).where(eq(entries.id, id)))
+    .toMatchObject([{ status: "watched", favouriteSeasonTmdbId: 501 }]);
+  expect.soft(fetchCatalog).not.toHaveBeenCalled();
+  expect(await lookupCount()).toBe(120);
+}, 25_000);
+
+test("a demo favourite reserves one lookup on a season cache miss and saves", async () => {
   const id = await addShow(await demoCookie(), 71003);
   expect(await lookupCount()).toBe(1);
   fetchCatalog.mockClear();
@@ -207,6 +271,13 @@ test("a demo favourite reserves one lookup for its fresh season fetch and saves"
   expect(new URL(String(uncachedFetches()[0][0])).pathname).toBe("/3/tv/71003/season/1");
   expect(await lookupCount()).toBe(2);
   expect(await db.select().from(entries).where(eq(entries.id, id))).toMatchObject([{ favouriteEpisodeTmdbId: 1011 }]);
+  fetchCatalog.mockClear();
+  expect(await dal.rateEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 1011, rating: "8" })).toMatchObject({ ok: true });
+  expect(uncachedFetches()).toHaveLength(1);
+  expect(new URL(String(uncachedFetches()[0][0])).searchParams.get("append_to_response")).toBe("season/2");
+  expect(await lookupCount()).toBe(3);
+  expect(await db.select().from(episodeTicks).where(eq(episodeTicks.entryId, id)))
+    .toMatchObject([{ tmdbEpisodeId: 1011, rating: 80 }]);
 });
 
 test("demo progress charges each batch request and refuses a write if the next batch exceeds the budget", async () => {
@@ -214,26 +285,26 @@ test("demo progress charges each batch request and refuses a write if the next b
   const season = { id, seasonNumber: 1, tmdbSeasonId: 501 };
   fetchCatalog.mockClear();
   expect(await dal.tickUpToSeason(season)).toMatchObject({ ok: true });
-  // A cached membership has no full summary, so the range fetches the summary
-  // and its season batch. The remaining seasons require one more batch.
-  expect(uncachedFetches()).toHaveLength(3);
-  expect(await lookupCount()).toBe(4);
+  // The add cached membership. Only the two missing season batches need requests.
+  expect(uncachedFetches()).toHaveLength(2);
+  expect(await lookupCount()).toBe(3);
   expect(await db.$count(episodeTicks, eq(episodeTicks.entryId, id))).toBe(2);
 
-  // Leave just one lookup for the next multi-request write.
+  // Leave just one lookup for a write on another uncached show.
+  const otherId = await addShow(await demoCookie(), 71009);
   const remaining = 119 - await lookupCount();
   for (let index = 0; index < remaining; index++) {
     expect(await dal.addEntry({ mediaType: "movie", tmdbId: 84000 + index, status: "watchlist" }))
       .toMatchObject({ ok: false, error: "title-not-found" });
   }
   fetchCatalog.mockClear();
-  const [before] = await db.select().from(entries).where(eq(entries.id, id));
-  const ticksBefore = await db.select().from(episodeTicks).where(eq(episodeTicks.entryId, id));
-  expect(await dal.tickUpToSeason(season)).toMatchObject({ ok: false, error: "rate-limited", status: 429 });
+  const [before] = await db.select().from(entries).where(eq(entries.id, otherId));
+  const ticksBefore = await db.select().from(episodeTicks).where(eq(episodeTicks.entryId, otherId));
+  expect(await dal.tickUpToSeason({ ...season, id: otherId })).toMatchObject({ ok: false, error: "rate-limited", status: 429 });
   expect(uncachedFetches()).toHaveLength(1);
   expect(await lookupCount()).toBe(120);
-  expect(await db.select().from(entries).where(eq(entries.id, id))).toEqual([before]);
-  expect(await db.select().from(episodeTicks).where(eq(episodeTicks.entryId, id))).toEqual(ticksBefore);
+  expect(await db.select().from(entries).where(eq(entries.id, otherId))).toEqual([before]);
+  expect(await db.select().from(episodeTicks).where(eq(episodeTicks.entryId, otherId))).toEqual(ticksBefore);
 }, 25_000);
 
 test("a real user's progress works even when the demo lookup budget is exhausted", async () => {
@@ -241,6 +312,7 @@ test("a real user's progress works even when the demo lookup budget is exhausted
   await exhaustBudget();
   const account = await realAccount();
   const id = await addShow(account.cookie, 71005);
+  await getShowCatalog(71005);
   fetchCatalog.mockClear();
   expect(await dal.setFavouriteEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 1011 })).toMatchObject({ ok: true });
   expect(uncachedFetches()).toHaveLength(1);
