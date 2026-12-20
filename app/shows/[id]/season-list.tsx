@@ -13,6 +13,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { formatRating, normalizeRatingDecimal, parseRatingInput } from "@/lib/rating-input";
 import { cn } from "@/lib/utils";
 import type { SeasonTie } from "./prompts";
+import type { ProgressEntry } from "./reconcile";
 import { RatingInput, RowFigure, useRatings } from "./ratings";
 import { SeasonRowsSkeleton } from "./show-skeleton";
 import type { ShowView } from "./types";
@@ -95,7 +96,7 @@ export function SeasonCard({
   onUntickFrom: (episode: Episode) => void;
   onTickUpToSeason: () => void;
   onMark: () => void;
-  onRated: (rating: number | null, tie: SeasonTie | undefined) => void;
+  onRated: (rating: number | null, tie: SeasonTie | undefined, entry: ProgressEntry) => void;
   /** A pointer click to ignore: the page just moved under it. */
   blocked: (event: Click) => boolean;
   showId: string;
@@ -525,7 +526,7 @@ function SeasonRating({ id, season, rating, showId, onRated, onClose }: {
   season: Season;
   rating: number | null;
   showId: string;
-  onRated: (rating: number | null, tie: SeasonTie | undefined) => void;
+  onRated: (rating: number | null, tie: SeasonTie | undefined, entry: ProgressEntry) => void;
   onClose: () => void;
 }) {
   const [text, setText] = useState(() => (rating === null ? "" : formatRating(rating)));
@@ -553,7 +554,7 @@ function SeasonRating({ id, season, rating, showId, onRated, onClose }: {
       const result = await rateSeasonAction(form).catch(() => null);
       startSave(() => {
         if (!result?.ok) return setError("Couldn't save the rating. Check your connection and try again.");
-        onRated(parsed.kind === "valid" ? parsed.tenths : null, "seasonTie" in result ? result.seasonTie : undefined);
+        onRated(parsed.kind === "valid" ? parsed.tenths : null, "seasonTie" in result ? result.seasonTie : undefined, result.entry);
         onClose();
       });
     });
