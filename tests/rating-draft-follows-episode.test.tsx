@@ -52,3 +52,28 @@ test("a refresh that swaps the open cell's episode closes the editor without sav
   await user.keyboard("{Enter}");
   expect(rateEpisode).not.toHaveBeenCalled();
 });
+
+test("an editor opened by keyboard hands focus to its episode's moved cell, or to the Ratings tab when it is gone", async () => {
+  const [first, second, third, ...rest] = seasonTwo;
+  const { user, rerender } = await renderShow(view(seasonTwo, seasonFetchedAt));
+  await user.click(screen.getByRole("tab", { name: "Ratings" }));
+  const openByKeyboard = async (name: string) => {
+    screen.getByRole("button", { name }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  };
+
+  // Episode 1202 moves from E2 to E3: focus follows it to its new cell.
+  await openByKeyboard("S2E2, not rated");
+  const swapped = [first, { ...third, episodeNumber: 2 }, { ...second, episodeNumber: 3 }, ...rest];
+  await act(async () => rerender(<ShowScreen show={view(swapped, new Date(+seasonFetchedAt + 1000))} />));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "S2E3, not rated" }));
+
+  // Episode 1202 leaves the catalogue: focus goes to the Ratings tab, never the page body.
+  await openByKeyboard("S2E3, not rated");
+  const gone = [first, { ...third, episodeNumber: 2 }, ...rest];
+  await act(async () => rerender(<ShowScreen show={view(gone, new Date(+seasonFetchedAt + 2000))} />));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Ratings" }));
+});

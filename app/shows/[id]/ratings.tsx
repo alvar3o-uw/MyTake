@@ -266,6 +266,18 @@ export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, wat
 }) {
   const controls = useRatings();
   const titleId = useId();
+  const panel = useRef<HTMLElement>(null);
+  // The episode whose cell editor is open: a refresh that remounts its cell drops focus to the page (AC4), so focus
+  // follows the episode to its new cell, or goes to the Ratings tab when the episode is gone.
+  const openEpisode = useRef<number | null>(null);
+  useEffect(() => {
+    const id = openEpisode.current;
+    if (id === null || (document.activeElement && document.activeElement !== document.body)) return;
+    openEpisode.current = null;
+    const tabpanel = panel.current?.closest('[role="tabpanel"]');
+    const cell = panel.current?.querySelector<HTMLElement>(`[data-episode="${id}"]`);
+    (cell ?? (tabpanel && document.querySelector<HTMLElement>(`[aria-controls="${tabpanel.id}"]`)))?.focus();
+  });
   const { columns } = grid;
   const copies = grid.source === "copies";
   const position = (column: Column, cell: Cell) => cell.episodeNumber - column.firstEpisodeNumber + 1;
@@ -334,13 +346,17 @@ export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, wat
     // draft closes instead of saving for the new episode.
     return (
       <td key={`${key}-${cell.tmdbEpisodeId}`}>
-        <RatingInput episode={episode} trigger={<button type="button" {...look} aria-label={name}>{content}</button>} />
+        <RatingInput
+          episode={episode}
+          onOpenChange={(open) => { openEpisode.current = open ? episode.id : null; }}
+          trigger={<button type="button" {...look} aria-label={name} data-episode={episode.id}>{content}</button>}
+        />
       </td>
     );
   }
 
   return (
-    <section className="show-ratings" aria-labelledby={titleId}>
+    <section ref={panel} className="show-ratings" aria-labelledby={titleId}>
       <div>
         <h2 id={titleId} className="show-ratings-title">Episode Ratings</h2>
         <p className="show-ratings-line">{countLine}</p>

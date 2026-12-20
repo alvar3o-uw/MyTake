@@ -68,6 +68,7 @@ const SAVE_FAILED: Record<string, string> = {
   "entry-not-found": "This show is no longer in your library.",
   "title-not-found": "TMDB no longer has this show.",
   "invalid-input": "Reload the page and try again.",
+  "stale-progress": "Reload the page and try again.",
   "on-watchlist": "This show is on your Watchlist now. Reload the page.",
 };
 const CONNECTION = "Check your connection and try again.";

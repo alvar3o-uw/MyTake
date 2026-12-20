@@ -576,6 +576,19 @@ test("AC4 Untick from Here over rated episodes counts them", async () => {
   expect(within(dialog).getByText("2 ratings go too.")).toBeTruthy();
 });
 
+test("AC10 a stale Untick confirmation reads Couldn't save without blaming the connection", async () => {
+  untick.mockResolvedValueOnce({ ok: false, error: "confirm-needed", confirmation, episodeLabel: "S2E1", rating: 96 });
+  untick.mockResolvedValueOnce({ ok: false, error: "stale-progress" });
+  const { user } = await renderShow(rated);
+  await user.click(screen.getByRole("checkbox", { name: "S2E1 · Second Draft" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Untick S2E1?" });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 450))); // the confirm arms after 400 ms
+  await user.click(within(dialog).getByRole("button", { name: "Untick" }));
+
+  expect(await screen.findByText("Couldn't save S2E1. Reload the page and try again.")).toBeTruthy();
+  expect(screen.queryByText(/Check your connection/)).toBeNull();
+});
+
 // ---------- AC7: the tie prompt ----------
 
 test("AC7 a season rating that ties the top asks which is the favourite; the pick carries the revision", async () => {
