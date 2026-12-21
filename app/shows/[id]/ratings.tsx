@@ -2,7 +2,8 @@
 
 import { Star } from "lucide-react";
 import {
-  createContext, use, useEffect, useId, useRef, useState, useTransition, type ReactElement, type RefObject,
+  createContext, use, useEffect, useId, useLayoutEffect, useRef, useState, useTransition, type ReactElement,
+  type RefObject,
 } from "react";
 import { rateEpisodeAction, setFavouriteEpisodeAction } from "@/app/actions/entries";
 import { RATING_ERROR } from "@/app/library/badges";
@@ -254,6 +255,23 @@ export function RowFigure({ episode, rating, finalFocus, onSaved }: {
   );
 }
 
+/** A Ratings cell's editor. Leaving the page while open, it names its episode in `removedRef` for the panel to refocus;
+ *  a late save from it can't touch another editor's focus (AC16). */
+function CellEditor({ episode, removedRef, trigger }: {
+  episode: EpisodeRef;
+  removedRef: RefObject<number | null>;
+  trigger: ReactElement;
+}) {
+  const open = useRef(false);
+  const { id } = episode;
+  useLayoutEffect(() => {
+    // Shown again with the editor still open (Next hides pages without unmounting them): nothing was removed.
+    if (open.current) removedRef.current = null;
+    return () => { if (open.current) removedRef.current = id; };
+  }, [id, removedRef]);
+  return <RatingInput episode={episode} trigger={trigger} onOpenChange={(next) => { open.current = next; }} />;
+}
+
 /** The Ratings tab (F6 AC9, AC10, AC14): seasons as columns, episodes as rows, each rated cell's figure in its band,
  *  a dash for aired unrated, a dim empty slot for unaired; then the legend. Read-only on Watchlist and while the
  *  episode list is unavailable (your ratings by their copied numbers). */
@@ -267,13 +285,14 @@ export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, wat
   const controls = useRatings();
   const titleId = useId();
   const panel = useRef<HTMLElement>(null);
-  // The episode whose cell editor is open: a refresh that remounts its cell drops focus to the page (AC4), so focus
-  // follows the episode to its new cell, or goes to the Ratings tab when the episode is gone.
-  const openEpisode = useRef<number | null>(null);
+  // The episode whose open cell editor this render removed: a refresh that remounts its cell drops focus to the page
+  // (AC4), so focus follows the episode to its new cell, or goes to the Ratings tab when the episode is gone. Used once,
+  // even when focus has already moved elsewhere (AC16).
+  const removedRef = useRef<number | null>(null);
   useEffect(() => {
-    const id = openEpisode.current;
+    const id = removedRef.current;
+    removedRef.current = null;
     if (id === null || (document.activeElement && document.activeElement !== document.body)) return;
-    openEpisode.current = null;
     const tabpanel = panel.current?.closest('[role="tabpanel"]');
     const cell = panel.current?.querySelector<HTMLElement>(`[data-episode="${id}"]`);
     (cell ?? (tabpanel && document.querySelector<HTMLElement>(`[aria-controls="${tabpanel.id}"]`)))?.focus();
@@ -346,9 +365,9 @@ export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, wat
     // draft closes instead of saving for the new episode.
     return (
       <td key={`${key}-${cell.tmdbEpisodeId}`}>
-        <RatingInput
+        <CellEditor
           episode={episode}
-          onOpenChange={(open) => { openEpisode.current = open ? episode.id : null; }}
+          removedRef={removedRef}
           trigger={<button type="button" {...look} aria-label={name} data-episode={episode.id}>{content}</button>}
         />
       </td>

@@ -77,3 +77,52 @@ test("an editor opened by keyboard hands focus to its episode's moved cell, or t
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Ratings" }));
 });
+
+test("an earlier editor's late save leaves the next open editor's focus alone: it still follows its own episode", async () => {
+  const save = Promise.withResolvers<Awaited<ReturnType<typeof rateEpisodeAction>>>();
+  rateEpisode.mockReturnValueOnce(save.promise);
+  const [first, second, third, ...rest] = seasonTwo;
+  const { user, rerender } = await renderShow(view(seasonTwo, seasonFetchedAt));
+  await user.click(screen.getByRole("tab", { name: "Ratings" }));
+  screen.getByRole("button", { name: "S2E2, not rated" }).focus();
+  await user.keyboard("{Enter}");
+  await user.type(within(screen.getByRole("dialog")).getByRole("textbox"), "8.5{Enter}");
+  expect(rateEpisode).toHaveBeenCalledOnce();
+
+  // Episode 1202 moves while its save is out, and the user opens episode 1201's editor.
+  const moved = [first, { ...third, episodeNumber: 2 }, { ...second, episodeNumber: 3 }, ...rest];
+  await act(async () => rerender(<ShowScreen show={view(moved, new Date(+seasonFetchedAt + 1000))} />));
+  screen.getByRole("button", { name: "S2E1, not rated" }).focus();
+  await user.keyboard("{Enter}");
+  await act(async () => save.resolve({ ok: true, entry: { ...watching.header, progressRevision: 2 } as never }));
+  expect(screen.getByRole("dialog", { name: `S2E1 · ${first.name}` })).toBeTruthy();
+
+  const again = [{ ...third, episodeNumber: 1 }, { ...first, episodeNumber: 2 }, { ...second, episodeNumber: 3 }, ...rest];
+  await act(async () => rerender(<ShowScreen show={view(again, new Date(+seasonFetchedAt + 2000))} />));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "S2E2, not rated" }));
+});
+
+test("an editor removed while focus is elsewhere never pulls focus back on a later refresh", async () => {
+  const save = Promise.withResolvers<Awaited<ReturnType<typeof rateEpisodeAction>>>();
+  rateEpisode.mockReturnValueOnce(save.promise);
+  const [first, second, third, ...rest] = seasonTwo;
+  const { user, rerender } = await renderShow(view(seasonTwo, seasonFetchedAt));
+  await user.click(screen.getByRole("tab", { name: "Ratings" }));
+  screen.getByRole("button", { name: "S2E2, not rated" }).focus();
+  await user.keyboard("{Enter}");
+  await user.type(within(screen.getByRole("dialog")).getByRole("textbox"), "8.5{Enter}");
+  await user.click(screen.getByRole("button", { name: /^Your Take:/ }));
+  const take = screen.getByRole("textbox", { name: "Your Take" });
+
+  const moved = view([first, { ...third, episodeNumber: 2 }, { ...second, episodeNumber: 3 }, ...rest], new Date(+seasonFetchedAt + 1000));
+  await act(async () => rerender(<ShowScreen show={moved} />));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(take);
+
+  await user.click(screen.getByRole("heading", { name: "Paper Maze" }));
+  expect(document.activeElement).toBe(document.body);
+  await act(async () => rerender(<ShowScreen show={{ ...moved }} />));
+  expect(document.activeElement).toBe(document.body);
+  await act(async () => save.resolve({ ok: false, error: "entry-not-found" }));
+});
