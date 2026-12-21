@@ -1,39 +1,16 @@
 import "server-only";
 
+import { wrapColumns, type CopiedEpisodeRating, type RatingCell, type RatingColumn } from "./rating-columns";
 import { hasAired } from "./show-progress";
 import type { SeasonEpisodes } from "./tmdb";
 
-export type CopiedEpisodeRating = {
-  tmdbEpisodeId: number; seasonNumber: number; episodeNumber: number; rating: number;
-};
-type RatingCell = Pick<CopiedEpisodeRating, "tmdbEpisodeId" | "episodeNumber"> & (
-  { state: "rated"; rating: number } | { state: "unrated" | "unaired"; rating: null }
-);
-type RatingColumn = { seasonNumber: number; firstEpisodeNumber: number; unavailable: boolean; cells: RatingCell[] };
-
-const rowsPerColumn = 25;
-
-function wrapColumns(seasonNumber: number, cells: RatingCell[]): RatingColumn[] {
-  const seasonFirstEpisodeNumber = cells.reduce((first, cell) => Math.min(first, cell.episodeNumber), Infinity);
-  const columns = new Map<number, RatingColumn>();
-  for (const cell of cells) {
-    const firstEpisodeNumber = seasonFirstEpisodeNumber
-      + Math.floor((cell.episodeNumber - seasonFirstEpisodeNumber) / rowsPerColumn) * rowsPerColumn;
-    let column = columns.get(firstEpisodeNumber);
-    if (!column) {
-      column = { seasonNumber, firstEpisodeNumber, unavailable: false, cells: [] };
-      columns.set(firstEpisodeNumber, column);
-    }
-    column.cells.push(cell);
-  }
-  return [...columns.values()];
-}
+export type { CopiedEpisodeRating } from "./rating-columns";
 
 export function catalogueRatingColumns(
   seasons: { seasonNumber: number; airedCount: number | null }[],
   lists: Map<number, SeasonEpisodes>, today: string, ratings: Map<number, number>,
 ): RatingColumn[] {
-  return seasons.flatMap(({ seasonNumber, airedCount }) => {
+  return seasons.flatMap<RatingColumn>(({ seasonNumber, airedCount }) => {
     const list = lists.get(seasonNumber);
     if (!list) return [{ seasonNumber, firstEpisodeNumber: 1, unavailable: true, cells: [] }];
     if (!airedCount) return [];
@@ -42,7 +19,7 @@ export function catalogueRatingColumns(
       if (!hasAired(airDate, today)) return { ...position, state: "unaired", rating: null };
       const rating = ratings.get(id);
       return rating === undefined ? { ...position, state: "unrated", rating: null } : { ...position, state: "rated", rating };
-    }));
+    })).map(column => ({ ...column, fetchedAt: list.fetchedAt }));
   });
 }
 

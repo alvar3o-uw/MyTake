@@ -26,7 +26,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => router }));
 const update = vi.mocked(updateEntryAction);
 const remove = vi.mocked(deleteEntryAction);
 const leave = vi.mocked(signOut);
-const stamps = { userId: "u1", progressRevision: 0, createdAt: new Date(), updatedAt: new Date() };
+const stamps = { userId: "u1", progressRevision: 0, headerRevision: 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, createdAt: new Date(), updatedAt: new Date() };
 type Saved = Awaited<ReturnType<typeof updateEntryAction>>;
 type Removed = Awaited<ReturnType<typeof deleteEntryAction>>;
 

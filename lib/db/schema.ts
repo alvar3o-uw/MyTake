@@ -137,6 +137,7 @@ export const entries = pgTable(
     rating: smallint("rating"),
     take: text("take"),
     progressRevision: integer("progress_revision").default(0).notNull(),
+    headerRevision: integer("header_revision").default(0).notNull(),
     sweepNewSeason: boolean("sweep_new_season"),
     favouriteEpisodeTmdbId: integer("favourite_episode_tmdb_id"),
     favouriteEpisodeSeason: integer("favourite_episode_season"),
