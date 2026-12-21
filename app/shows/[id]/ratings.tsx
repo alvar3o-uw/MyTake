@@ -2,7 +2,8 @@
 
 import { Star } from "lucide-react";
 import {
-  createContext, use, useEffect, useId, useRef, useState, useTransition, type ReactElement, type RefObject,
+  createContext, use, useEffect, useId, useLayoutEffect, useRef, useState, useTransition, type ReactElement,
+  type RefObject,
 } from "react";
 import { rateEpisodeAction, setFavouriteEpisodeAction } from "@/app/actions/entries";
 import { RATING_ERROR } from "@/app/library/badges";
@@ -34,7 +35,7 @@ export type RatingControls = {
   nameOf: (episode: EpisodeRef) => string | null;
   /** The input opened: the page may read the episode's season for its name. */
   onOpen: (episode: EpisodeRef) => void;
-  onRated: (episode: EpisodeRef, rating: number | null, entry: SavedEntry) => void;
+  beginRating: (episode: EpisodeRef, rating: number | null) => (result: Extract<RateResult, { ok: true }> | null) => void;
   onFavourite: (entry: FavouriteEntry) => void;
 };
 export const RatingContext = createContext<RatingControls | null>(null);
@@ -120,11 +121,12 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
     form.set("seasonNumber", String(episode.seasonNumber));
     form.set("tmdbEpisodeId", String(episode.id));
     form.set("rating", value);
+    const finish = controls.beginRating(episode, parsed.kind === "valid" ? parsed.tenths : null);
     startSave(async () => {
       const result = await rateEpisodeAction(form).catch(() => null);
+      finish(result?.ok ? result : null);
       startSave(() => {
         if (!result?.ok) return setError(result?.error === "invalid-input" ? STALE_PAGE : CANT_SAVE);
-        controls.onRated(episode, parsed.kind === "valid" ? parsed.tenths : null, result.entry);
         onSaved?.();
         setOwnOpen(false);
         onOpenChange?.(false);
@@ -253,6 +255,23 @@ export function RowFigure({ episode, rating, finalFocus, onSaved }: {
   );
 }
 
+/** A Ratings cell's editor. Leaving the page while open, it names its episode in `removedRef` for the panel to refocus;
+ *  a late save from it can't touch another editor's focus (AC16). */
+function CellEditor({ episode, removedRef, trigger }: {
+  episode: EpisodeRef;
+  removedRef: RefObject<number | null>;
+  trigger: ReactElement;
+}) {
+  const open = useRef(false);
+  const { id } = episode;
+  useLayoutEffect(() => {
+    // Shown again with the editor still open (Next hides pages without unmounting them): nothing was removed.
+    if (open.current) removedRef.current = null;
+    return () => { if (open.current) removedRef.current = id; };
+  }, [id, removedRef]);
+  return <RatingInput episode={episode} trigger={trigger} onOpenChange={(next) => { open.current = next; }} />;
+}
+
 /** The Ratings tab (F6 AC9, AC10, AC14): seasons as columns, episodes as rows, each rated cell's figure in its band,
  *  a dash for aired unrated, a dim empty slot for unaired; then the legend. Read-only on Watchlist and while the
  *  episode list is unavailable (your ratings by their copied numbers). */
@@ -265,6 +284,19 @@ export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, wat
 }) {
   const controls = useRatings();
   const titleId = useId();
+  const panel = useRef<HTMLElement>(null);
+  // The episode whose open cell editor this render removed: a refresh that remounts its cell drops focus to the page
+  // (AC4), so focus follows the episode to its new cell, or goes to the Ratings tab when the episode is gone. Used once,
+  // even when focus has already moved elsewhere (AC16).
+  const removedRef = useRef<number | null>(null);
+  useEffect(() => {
+    const id = removedRef.current;
+    removedRef.current = null;
+    if (id === null || (document.activeElement && document.activeElement !== document.body)) return;
+    const tabpanel = panel.current?.closest('[role="tabpanel"]');
+    const cell = panel.current?.querySelector<HTMLElement>(`[data-episode="${id}"]`);
+    (cell ?? (tabpanel && document.querySelector<HTMLElement>(`[aria-controls="${tabpanel.id}"]`)))?.focus();
+  });
   const { columns } = grid;
   const copies = grid.source === "copies";
   const position = (column: Column, cell: Cell) => cell.episodeNumber - column.firstEpisodeNumber + 1;
@@ -290,7 +322,8 @@ export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, wat
     const first = column.firstEpisodeNumber === seasonStart(column.seasonNumber);
     const season = seasons.find((one) => one.seasonNumber === column.seasonNumber);
     const rating = season ? seasonRating(season) : null;
-    const starred = first && favouriteSeason(column.seasonNumber);
+    const starred = first && favouriteSeason(column.seasonNumber)
+      && (!copies || grid.favouriteSeason?.seasonNumber === column.seasonNumber);
     return (
       <th key={`${column.seasonNumber}-${column.firstEpisodeNumber}`} scope="col" className="show-rt-season">
         <span className="show-rt-season-label">
@@ -312,7 +345,10 @@ export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, wat
     if (!cell || cell.state === "unaired") return <td key={key}><span className="show-cell show-cell-none" /></td>;
     const episode = { id: cell.tmdbEpisodeId, seasonNumber: column.seasonNumber, episodeNumber: cell.episodeNumber };
     const rating = controls.ratingOf(cell.tmdbEpisodeId);
-    const favourite = controls.favouriteEpisode === cell.tmdbEpisodeId;
+    const copy = grid.favouriteEpisode;
+    const favourite = controls.favouriteEpisode === cell.tmdbEpisodeId && (!copies
+      || (copy?.tmdbEpisodeId === episode.id && copy.seasonNumber === episode.seasonNumber
+        && copy.episodeNumber === episode.episodeNumber));
     const name = cellName(episode, rating, favourite);
     const look = {
       className: cn("show-cell", rating === null && "show-cell-unrated"),
@@ -329,13 +365,17 @@ export function RatingsPanel({ grid, seasons, seasonRating, favouriteSeason, wat
     // draft closes instead of saving for the new episode.
     return (
       <td key={`${key}-${cell.tmdbEpisodeId}`}>
-        <RatingInput episode={episode} trigger={<button type="button" {...look} aria-label={name}>{content}</button>} />
+        <CellEditor
+          episode={episode}
+          removedRef={removedRef}
+          trigger={<button type="button" {...look} aria-label={name} data-episode={episode.id}>{content}</button>}
+        />
       </td>
     );
   }
 
   return (
-    <section className="show-ratings" aria-labelledby={titleId}>
+    <section ref={panel} className="show-ratings" aria-labelledby={titleId}>
       <div>
         <h2 id={titleId} className="show-ratings-title">Episode Ratings</h2>
         <p className="show-ratings-line">{countLine}</p>

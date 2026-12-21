@@ -25,9 +25,10 @@ async function SignedInShow({ params }: { params: ShowParams }) {
   if (!show) notFound();
 
   // Only what the screen shows of the entry goes to the browser.
-  const { id: entryId, mediaType, tmdbId, status, rating, take, title, progressRevision, updatedAt } = show.header;
-  const view: ShowView = { ...show, header: { id: entryId, mediaType, tmdbId, status, rating, take, title, progressRevision, updatedAt } };
-  return <ShowScreen show={view} />;
+  const { id: entryId, mediaType, tmdbId, status, rating, take, title, progressRevision, headerRevision, updatedAt } = show.header;
+  const view: ShowView = { ...show, header: { id: entryId, mediaType, tmdbId, status, rating, take, title, progressRevision, headerRevision, updatedAt } };
+  // Next reuses the page's slot for the next show, so each show needs its own screen state.
+  return <ShowScreen key={entryId} show={view} />;
 }
 
 // The page's loading state (season skeleton rows) streams first, inside the same frame.

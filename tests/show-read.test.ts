@@ -534,7 +534,8 @@ test("getShowSeason reports unavailable when TMDB cannot refill membership", asy
   const id = await entry({ progressRevision: 7 });
 
   expect.soft(await dal.getShowSeason(id, 2)).toEqual({
-    seasonNumber: 2, progressRevision: 7, unavailable: true, episodes: [], fetchedAt: null,
+    seasonNumber: 2, progressRevision: 7, unavailable: true, episodes: [], fetchedAt: null, coverage: [], seasonCount: null, seasonCountAt: null,
+    status: "watching", updatedAt: expect.any(Date), headerRevision: 0, rating: 85, take: "Private take",
   });
   expect.soft(fetchTmdb.mock.calls.map(([input]) => String(input)))
     .toEqual(["https://api.themoviedb.org/3/tv/603?"]);

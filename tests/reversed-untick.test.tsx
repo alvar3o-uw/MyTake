@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { tickEpisodeAction, untickEpisodeAction, untickFromHereAction } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
-import { seasonTwo, SHOW_ID, watching } from "./show-fixtures";
+import { seasonTwo, SHOW_ID, watching, tickCoverage, untickCoverage, pageCoverage } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
   tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), untickFromHereAction: vi.fn(),
@@ -26,7 +26,7 @@ test.each(["Untick", "Untick from Here"] as const)("%s replying last keeps the a
   const episode = () => box("S2E1 · Second Draft");
   const other = () => box("S2E2 · Crease");
   const entry = {
-    ...watching.header, userId: "u1", createdAt: watching.header.updatedAt,
+    ...watching.header, userId: "u1", favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, createdAt: watching.header.updatedAt,
     progressRevision: 2, updatedAt: new Date(+watching.header.updatedAt + 1),
   };
   const newer = { ...entry, progressRevision: 3, updatedAt: new Date(+entry.updatedAt + 1) };
@@ -41,21 +41,21 @@ test.each(["Untick", "Untick from Here"] as const)("%s replying last keeps the a
     expect(episode().checked).toBe(true);
 
     // Both writes have reached the server, but the newer Tick's reply arrives first.
-    await act(async () => tick.resolve({ ok: true, entry: newer }));
+    await act(async () => tick.resolve({ coverage: tickCoverage([seasonTwo[0]]), ok: true, entry: newer }));
     expect.soft(episode().checked).toBe(true);
     expect(other().checked).toBe(kind === "Untick");
 
     // The refreshed page can catch up even before the older Untick's reply arrives.
     await act(async () => rerender(<ShowScreen show={{
       ...watching, header: { ...watching.header, progressRevision: newer.progressRevision, updatedAt: newer.updatedAt },
-      ticks: watching.ticks.filter(({ tmdbEpisodeId }) => kind === "Untick" || tmdbEpisodeId !== seasonTwo[1].id),
+      coverage: pageCoverage(watching.ticks.filter(({ tmdbEpisodeId }) => kind === "Untick" || tmdbEpisodeId !== seasonTwo[1].id)), ticks: watching.ticks.filter(({ tmdbEpisodeId }) => kind === "Untick" || tmdbEpisodeId !== seasonTwo[1].id),
     }} />));
     expect.soft(episode().checked).toBe(true);
   } finally {
     // Settle both promises even if an assertion failed, so no transition leaks into another test.
     await act(async () => {
-      tick.resolve({ ok: true, entry: newer });
-      untick.resolve({ ok: true, entry, deletedTmdbEpisodeIds: deleted });
+      tick.resolve({ coverage: tickCoverage([seasonTwo[0]]), ok: true, entry: newer });
+      untick.resolve({ coverage: untickCoverage(deleted), ok: true, entry, deletedTmdbEpisodeIds: deleted });
     });
   }
   expect(episode().checked).toBe(true);

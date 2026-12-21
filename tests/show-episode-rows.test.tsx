@@ -9,7 +9,7 @@ import {
 } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
-import { seasonOne, seasonTwo, SHOW_ID, specialsList, watching, watchlist, seasonFetchedAt } from "./show-fixtures";
+import { seasonOne, seasonTwo, SHOW_ID, specialsList, watching, watchlist, seasonFetchedAt, seasonReadFields, tickCoverage, allAired, readCoverage, untickCoverage, pageCoverage } from "./show-fixtures";
 import { renderShow } from "./render-show";
 
 vi.mock("@/app/actions/entries", async () => (await import("./show-action-mocks")).mockShowActions());
@@ -27,7 +27,7 @@ const setStatus = vi.mocked(setShowStatusAction);
 const loadSeason = vi.mocked(loadShowSeasonAction);
 
 const entry = (status: "watchlist" | "watching" | "watched" = "watching", progressRevision = 2) => ({
-  id: SHOW_ID, userId: "u1", mediaType: "tv" as const, tmdbId: 98124002, status, rating: 91, take: null,
+  id: SHOW_ID, userId: "u1", headerRevision: 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, mediaType: "tv" as const, tmdbId: 98124002, status, rating: 91, take: null,
   progressRevision, createdAt: new Date(), updatedAt: new Date(),
 });
 
@@ -141,7 +141,7 @@ test("AC11b: each row offers only the actions that would change something (fine 
 });
 
 test("AC11b: an unticked row before a ticked one offers both actions", async () => {
-  const gap: ShowView = { ...watching, ticks: [...seasonOne, seasonTwo[1]].map(tick) }; // S2E1 unticked, S2E2 ticked
+  const gap: ShowView = { ...watching, coverage: pageCoverage([...seasonOne, seasonTwo[1]].map(tick)), ticks: [...seasonOne, seasonTwo[1]].map(tick) }; // S2E1 unticked, S2E2 ticked
   await renderShow(gap);
 
   expect(button("Tick Up to Here, S2E1")).toBeTruthy();
@@ -164,7 +164,7 @@ test("AC11b: Untick from Here unticks the row and every later tick at once, and 
 });
 
 test("AC11b: after a pointer lands an action, the row's actions stay hidden until the pointer leaves", async () => {
-  upTo.mockResolvedValue({ ok: true, entry: entry() });
+  upTo.mockResolvedValue({ coverage: tickCoverage(allAired), ok: true, entry: entry() });
   const { user } = await renderShow(watching);
 
   const next = row("S2E3 · Attic Window");
@@ -180,7 +180,7 @@ test("AC11b: after a pointer lands an action, the row's actions stay hidden unti
 });
 
 test("AC11b: from the keyboard, an action that goes away hands focus to the row's tick", async () => {
-  upTo.mockResolvedValue({ ok: true, entry: entry() });
+  upTo.mockResolvedValue({ coverage: tickCoverage(allAired), ok: true, entry: entry() });
   const { user } = await renderShow(watching);
 
   button("Tick Up to Here, S2E3").focus();
@@ -191,7 +191,7 @@ test("AC11b: from the keyboard, an action that goes away hands focus to the row'
 
 test("AC11b: on touch, a \"⋯\" button opens the row's actions as a menu", async () => {
   touchScreen();
-  upTo.mockResolvedValue({ ok: true, entry: entry() });
+  upTo.mockResolvedValue({ coverage: tickCoverage(allAired), ok: true, entry: entry() });
   const { user } = await renderShow(watching);
 
   expect(noButton("Tick Up to Here, S2E3")).toBeNull(); // no hover on touch: no inline buttons
@@ -216,7 +216,7 @@ test("AC11b: on touch, a \"⋯\" button opens the row's actions as a menu", asyn
 // ---------- AC11l: Tick Up to Season ----------
 
 test("Season 2 offers only Tick Up to Season if an aired Season 1 episode is unticked", async () => {
-  await renderShow({ ...watching, ticks: watching.ticks.slice(1) });
+  await renderShow({ ...watching, coverage: pageCoverage(watching.ticks.slice(1)), ticks: watching.ticks.slice(1) });
 
   expect(button("Tick Up to Season 2")).toBeTruthy();
   expect(noButton("Mark Season 2 Watched")).toBeNull();
@@ -224,7 +224,7 @@ test("Season 2 offers only Tick Up to Season if an aired Season 1 episode is unt
 });
 
 test("Season 2 offers Mark Season Watched when Season 1 is complete, regardless of Specials", async () => {
-  loadSeason.mockResolvedValueOnce({
+  loadSeason.mockResolvedValueOnce({ coverage: readCoverage(specialsList, seasonFetchedAt), ...seasonReadFields,
     seasonNumber: 0, fetchedAt: seasonFetchedAt, episodes: specialsList, unavailable: false, progressRevision: 1,
   });
   const { user } = await renderShow(watching);
@@ -272,9 +272,10 @@ test("AC11l: on a later season, Tick Up to Season sits first in the tools and ti
 // ---------- AC13: an open season's list stays on screen ----------
 
 test("AC13: after unticking all of an open season, its list stays when the refreshed page opens another", async () => {
-  untick.mockResolvedValue({ ok: true, entry: entry() });
+  untick.mockResolvedValueOnce({ coverage: untickCoverage([seasonTwo[0].id]), ok: true, entry: entry() })
+    .mockResolvedValueOnce({ coverage: untickCoverage([seasonTwo[1].id]), ok: true, entry: entry() });
   // S1E1 ticked, S2E1–E2 ticked: Season 2 holds the next episode and is open.
-  const before: ShowView = { ...watching, ticks: [seasonOne[0], ...seasonTwo.slice(0, 2)].map(tick) };
+  const before: ShowView = { ...watching, coverage: pageCoverage([seasonOne[0], ...seasonTwo.slice(0, 2)].map(tick)), ticks: [seasonOne[0], ...seasonTwo.slice(0, 2)].map(tick) };
   const { user, rerender } = await renderShow(before);
 
   await user.click(box("S2E1 · Second Draft"));
@@ -285,7 +286,7 @@ test("AC13: after unticking all of an open season, its list stays when the refre
     ...before,
     header: { ...before.header, progressRevision: 3 },
     openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonOne.map((one, i) => ({ ...one, ticked: i === 0 })) },
-    ticks: [tick(seasonOne[0])],
+    coverage: pageCoverage([tick(seasonOne[0])]), ticks: [tick(seasonOne[0])],
     progress: "S1E1",
     nextEpisode: { id: seasonOne[1].id, seasonNumber: 1, episodeNumber: 2, name: "Folded Corners" },
     tickedCount: 1,
@@ -298,8 +299,8 @@ test("AC13: after unticking all of an open season, its list stays when the refre
 });
 
 test("AC13: Tick Up to Here on S2E2 with Season 1 open keeps Season 1's list", async () => {
-  upTo.mockResolvedValue({ ok: true, entry: entry() });
-  loadSeason.mockResolvedValue({ seasonNumber: 2, fetchedAt: seasonFetchedAt, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })), progressRevision: 1, unavailable: false });
+  upTo.mockResolvedValue({ coverage: tickCoverage([...seasonOne, ...seasonTwo.slice(0, 2)]), ok: true, entry: entry() });
+  loadSeason.mockResolvedValue({ coverage: readCoverage(seasonTwo.map((one) => ({ ...one, ticked: false })), seasonFetchedAt), ...seasonReadFields, seasonNumber: 2, fetchedAt: seasonFetchedAt, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })), progressRevision: 1, unavailable: false });
   const { user, rerender } = await renderShow(watchlist); // Season 1 open (the next episode's)
 
   await user.click(screen.getByRole("button", { name: "Season 2" }));
@@ -309,7 +310,7 @@ test("AC13: Tick Up to Here on S2E2 with Season 1 open keeps Season 1's list", a
     ...watchlist,
     header: { ...watchlist.header, status: "watching", progressRevision: 2 },
     openSeason: { seasonNumber: 2, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonTwo.map((one, i) => ({ ...one, ticked: i < 2 })) },
-    ticks: [...seasonOne, ...seasonTwo.slice(0, 2)].map(tick),
+    coverage: pageCoverage([...seasonOne, ...seasonTwo.slice(0, 2)].map(tick)), ticks: [...seasonOne, ...seasonTwo.slice(0, 2)].map(tick),
     progress: "S2E2",
     nextEpisode: { id: seasonTwo[2].id, seasonNumber: 2, episodeNumber: 3, name: "Attic Window" },
     tickedCount: 5,
@@ -324,8 +325,8 @@ test("AC13: Tick Up to Here on S2E2 with Season 1 open keeps Season 1's list", a
 test("AC13: Watchlist then Watching with a season open keeps its list", async () => {
   // The show has ticks, so Watchlist asks first; the confirm sends the move again with the counts' revision.
   setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 1 });
-  setStatus.mockResolvedValueOnce({ ok: true, entry: entry("watchlist", 2) });
-  setStatus.mockResolvedValueOnce({ ok: true, entry: entry("watching", 3) });
+  setStatus.mockResolvedValueOnce({ coverage: [], ok: true, entry: entry("watchlist", 2) });
+  setStatus.mockResolvedValueOnce({ coverage: [], ok: true, entry: entry("watching", 3) });
   const { user, rerender } = await renderShow(watching); // Season 2 open
   const status = () => screen.getByRole("group", { name: "Status" });
 

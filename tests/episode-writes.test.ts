@@ -652,8 +652,8 @@ test("L1 AC1 failed and no-op progress writes leave the status and revision alon
   const saved = await ticks(id);
   failSecondSeason();
 
-  expect(await dal.tickEpisode({ id, ...first })).toEqual({ ok: true, entry });
-  expect(await dal.untickEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 1101 })).toEqual({ ok: true, entry });
+  expect(await dal.tickEpisode({ id, ...first })).toEqual({ ok: true, entry, coverage: [{ tmdbEpisodeId: 1100, tick: { tmdbEpisodeId: 1100, seasonNumber: 1, episodeNumber: 1 }, observedAt: expect.any(Date) }] });
+  expect(await dal.untickEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 1101 })).toEqual({ ok: true, entry, coverage: [{ tmdbEpisodeId: 1101, tick: null, observedAt: null }] });
   expect(await dal.tickEpisode({ id, ...last })).toEqual(unavailable);
   expect(await dal.getEntry(id)).toMatchObject(entry);
   expect(await ticks(id)).toEqual(saved);
@@ -683,7 +683,7 @@ test("L1 AC2 a single bulk tick can finish a Watchlist show", async () => {
 test("L1 AC2 marking a season with no aired regular episodes leaves the show on Watchlist", async () => {
   const entry = await add("watchlist");
   expect(await dal.markSeasonWatched({ id: entry.id, seasonNumber: 3, tmdbSeasonId: 503 }))
-    .toEqual({ ok: true, entry });
+    .toEqual({ ok: true, entry, coverage: [] });
   expect(await ticks(entry.id)).toEqual([]);
 });
 
@@ -826,7 +826,9 @@ test("L2 AC7 Tick up to season on an unopened show saves only aired regular epis
   const result = await dal.tickUpToSeason({ id, ...seasonTwo });
   expect(result).toMatchObject({ ok: true, entry: { status: "watching", progressRevision: 1 } });
   expect(await tickNumbers(id)).toEqual(aired);
-  expect(await dal.tickUpToSeason({ id, ...seasonTwo })).toEqual(result);
+  expect(await dal.tickUpToSeason({ id, ...seasonTwo })).toEqual({ ...result, coverage: [
+    [1100, 1, 1], [1102, 1, 3], [1200, 2, 1], [1201, 2, 2],
+  ].map(([tmdbEpisodeId, seasonNumber, episodeNumber]) => ({ tmdbEpisodeId, tick: { tmdbEpisodeId, seasonNumber, episodeNumber }, observedAt: expect.any(Date) })) });
 
   expect(await actions.tickUpToSeasonAction(form({ id, seasonNumber: 3, tmdbSeasonId: 503 })))
     .toMatchObject({ ok: true, entry: { status: "watched", progressRevision: 2 } });
@@ -840,7 +842,7 @@ test("L2 AC7 an empty aired range leaves an unopened show on Watchlist", async (
   ]));
   const entry = await add("watchlist");
 
-  expect(await dal.tickUpToSeason({ id: entry.id, ...seasonTwo })).toEqual({ ok: true, entry });
+  expect(await dal.tickUpToSeason({ id: entry.id, ...seasonTwo })).toEqual({ ok: true, entry, coverage: [] });
   expect(await ticks(entry.id)).toEqual([]);
 });
 
@@ -992,7 +994,7 @@ test.each(["watching", "watched"] as const)("F6 AC1 saves integer tenths on a %s
   expect(after).toHaveLength(status === "watching" ? 1 : before.length);
   expect(after[0]).toMatchObject({ entryId: id, userId: entry.userId, tmdbEpisodeId: 1100, rating: 85 });
   if (before.length) expect(after[0]).toEqual({ ...before[0], rating: 85 });
-  expect(await dal.rateEpisode(fields)).toEqual(saved);
+  expect(await dal.rateEpisode(fields)).toEqual({ ...saved, coverage: [{ tmdbEpisodeId: 1100, tick: { tmdbEpisodeId: 1100, seasonNumber: 1, episodeNumber: 1 }, observedAt: expect.any(Date) }] });
   expect(await ticks(id)).toEqual(after);
   expect(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
 });
@@ -1254,13 +1256,13 @@ test.each(["watching", "watched"] as const)("L6 AC16 rating and take saves prese
   const beforeTicks = await ticks(id);
   expect(beforeTicks).not.toHaveLength(0);
 
-  const rated = { ...before, rating: 0 };
+  const rated = { ...before, rating: 0, headerRevision: before!.headerRevision + 1 };
   expect(await dal.saveEntryField(id, "rating", " 0.0 ")).toMatchObject({ ok: true, entry: { id, status, rating: 0 } });
   expect(await ticks(id)).toEqual(beforeTicks);
   expect(await dal.getEntry(id)).toEqual(rated);
 
   const take = " " + "x".repeat(497) + "🎬 ";
-  const reviewed = { ...rated, take };
+  const reviewed = { ...rated, take, headerRevision: rated.headerRevision + 1 };
   expect(await actions.saveEntryFieldAction(id, "take", take)).toMatchObject({ ok: true, entry: { id, status, take } });
   expect(await ticks(id)).toEqual(beforeTicks);
   expect(await dal.getEntry(id)).toEqual(reviewed);
@@ -1274,9 +1276,9 @@ test.each([["blank", "", "  "], ["null", null, null]] as const)("%s field saves 
   expect(before).toMatchObject({ status, rating: 80, take: "Original take" });
 
   expect(await actions.saveEntryFieldAction(id, "rating", rating)).toMatchObject({ ok: true, entry: { rating: null } });
-  expect(await dal.getEntry(id)).toEqual({ ...before, rating: null });
+  expect(await dal.getEntry(id)).toEqual({ ...before, rating: null, headerRevision: before!.headerRevision + 1 });
   expect(await actions.saveEntryFieldAction(id, "take", take)).toMatchObject({ ok: true, entry: { take: null } });
-  expect(await dal.getEntry(id)).toEqual({ ...before, rating: null, take: null });
+  expect(await dal.getEntry(id)).toEqual({ ...before, rating: null, take: null, headerRevision: before!.headerRevision + 2 });
   expect(revalidatePath.mock.calls).toEqual([["/library"], ["/library"]]);
 });
 

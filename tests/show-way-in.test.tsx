@@ -247,7 +247,7 @@ test("the panel's Watchlist confirm: both counts, OK resubmits with the revision
   update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 14, seasonRatingCount: 2, episodeRatingCount: 0, progressRevision: 3 });
   update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 15, seasonRatingCount: 2, episodeRatingCount: 0, progressRevision: 4 });
   update.mockResolvedValueOnce({ ok: true, entry: { ...watchingShow, status: "watchlist", rating: null, userId: "u1",
-    progressRevision: 5, createdAt: new Date(), updatedAt: new Date() } });
+    progressRevision: 5, headerRevision: 1, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, createdAt: new Date(), updatedAt: new Date() } });
   const { user, dialog } = await openByPointer(watchingShow);
 
   await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
