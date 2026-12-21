@@ -266,6 +266,9 @@ async function main() {
             if ('click' in step) await page.locator(step.click).click();
             else if ('fill' in step) await page.locator(step.fill[0]).fill(step.fill[1]);
             else if ('press' in step) await page.keyboard.press(step.press);
+            // waitFor: until any match is visible; waitGone: until no match is visible (hidden or removed).
+            else if ('waitFor' in step) await page.locator(step.waitFor).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 10_000 });
+            else if ('waitGone' in step) await page.locator(step.waitGone).filter({ visible: true }).first().waitFor({ state: 'hidden', timeout: 10_000 });
             else if ('wait' in step) await page.waitForTimeout(Math.max(0, Math.min(5000, Number(step.wait))));
             else throw new Error('unknown recipe step');
           }
