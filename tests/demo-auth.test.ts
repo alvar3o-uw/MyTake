@@ -131,27 +131,27 @@ test("AC1 starts a private demo with the complete fixture, a capped cookie and n
   for (const item of fixture.entries) {
     const { mediaType, tmdbId, status, rating, take, sweepNewSeason, favouriteEpisode, favouriteSeason } = item;
     const row = stored.find((entry) => entry.mediaType === mediaType && entry.tmdbId === tmdbId);
-    const createdAt = new Date(start);
+    const observedAt = new Date("2026-12-17T17:36:28Z");
     expect(row).toMatchObject({
       userId: demo.id, status, rating, take, sweepNewSeason,
       favouriteEpisodeTmdbId: favouriteEpisode?.tmdbEpisodeId ?? null,
       favouriteEpisodeSeason: favouriteEpisode?.seasonNumber ?? null,
       favouriteEpisodeNumber: favouriteEpisode?.episodeNumber ?? null,
-      favouriteEpisodeVerifiedAt: favouriteEpisode ? createdAt : null,
-      favouriteEpisodeObservedAt: favouriteEpisode ? createdAt : null,
+      favouriteEpisodeVerifiedAt: favouriteEpisode ? observedAt : null,
+      favouriteEpisodeObservedAt: favouriteEpisode ? observedAt : null,
       favouriteSeasonTmdbId: favouriteSeason?.tmdbSeasonId ?? null,
       favouriteSeasonNumber: favouriteSeason?.seasonNumber ?? null,
-      favouriteSeasonVerifiedAt: favouriteSeason ? createdAt : null,
-      favouriteSeasonObservedAt: favouriteSeason ? createdAt : null,
+      favouriteSeasonVerifiedAt: favouriteSeason ? observedAt : null,
+      favouriteSeasonObservedAt: favouriteSeason ? observedAt : null,
     });
     const entryTicks = ticks.filter(({ entryId }) => entryId === row?.id);
     const entryRatings = ratings.filter(({ entryId }) => entryId === row?.id);
     expect(entryTicks).toHaveLength(item.ticks.length);
     expect(entryRatings).toHaveLength(item.seasonRatings.length);
     expect(entryTicks).toEqual(expect.arrayContaining(item.ticks.map((tick) =>
-      expect.objectContaining({ ...tick, userId: demo.id, verifiedAt: createdAt }))));
+      expect.objectContaining({ ...tick, userId: demo.id, verifiedAt: observedAt }))));
     expect(entryRatings).toEqual(expect.arrayContaining(item.seasonRatings.map((season) =>
-      expect.objectContaining({ ...season, userId: demo.id, verifiedAt: createdAt }))));
+      expect.objectContaining({ ...season, userId: demo.id, verifiedAt: observedAt }))));
   }
   const ledger = await pg.query("SELECT ip_digest FROM demo_admission");
   expect(ledger.rows).toEqual([{ ip_digest: createHmac("sha256", secret).update("192.0.2.21").digest("hex") }]);

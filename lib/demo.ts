@@ -2,6 +2,7 @@ import "server-only";
 
 import { getIP } from "better-auth/api";
 import { and, desc, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
+import { z } from "zod";
 import fixture from "../fixtures/demo-library.json";
 import { getDb } from "./db";
 import { demoAdmission, demoSearch, entries, episodeTicks, seasonRatings, user, verification } from "./db/schema";
@@ -60,6 +61,10 @@ export async function admitDemo(tx: DemoTransaction, ipDigest: string) {
 }
 
 async function seedLibrary(tx: DemoTransaction, userId: string, now: Date) {
+  if (!z.iso.datetime().safeParse(fixture.observedAt).success) {
+    throw new Error("Invalid or missing demo fixture observedAt timestamp");
+  }
+  const observedAt = new Date(fixture.observedAt);
   const rows = fixture.entries.map((item) => ({ item, entryId: crypto.randomUUID() }));
   await tx.insert(entries).values(rows.map(({ entryId, item }): typeof entries.$inferInsert => {
     const { mediaType, tmdbId, status, rating, take, sweepNewSeason, favouriteEpisode, favouriteSeason } = item;
@@ -70,18 +75,18 @@ async function seedLibrary(tx: DemoTransaction, userId: string, now: Date) {
       favouriteEpisodeTmdbId: favouriteEpisode?.tmdbEpisodeId,
       favouriteEpisodeSeason: favouriteEpisode?.seasonNumber,
       favouriteEpisodeNumber: favouriteEpisode?.episodeNumber,
-      favouriteEpisodeVerifiedAt: favouriteEpisode ? now : null,
-      favouriteEpisodeObservedAt: favouriteEpisode ? now : null,
+      favouriteEpisodeVerifiedAt: favouriteEpisode ? observedAt : null,
+      favouriteEpisodeObservedAt: favouriteEpisode ? observedAt : null,
       favouriteSeasonTmdbId: favouriteSeason?.tmdbSeasonId,
       favouriteSeasonNumber: favouriteSeason?.seasonNumber,
-      favouriteSeasonVerifiedAt: favouriteSeason ? now : null,
-      favouriteSeasonObservedAt: favouriteSeason ? now : null,
+      favouriteSeasonVerifiedAt: favouriteSeason ? observedAt : null,
+      favouriteSeasonObservedAt: favouriteSeason ? observedAt : null,
     };
   }));
   const ticks = rows.flatMap(({ item, entryId }) =>
-    item.ticks.map((tick) => ({ ...tick, entryId, userId, tickedAt: now, verifiedAt: now })));
+    item.ticks.map((tick) => ({ ...tick, entryId, userId, tickedAt: now, verifiedAt: observedAt })));
   const ratings = rows.flatMap(({ item, entryId }) =>
-    item.seasonRatings.map((rating) => ({ ...rating, entryId, userId, updatedAt: now, verifiedAt: now })));
+    item.seasonRatings.map((rating) => ({ ...rating, entryId, userId, updatedAt: now, verifiedAt: observedAt })));
   if (ticks.length) await tx.insert(episodeTicks).values(ticks);
   if (ratings.length) await tx.insert(seasonRatings).values(ratings);
 }

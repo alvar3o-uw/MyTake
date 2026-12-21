@@ -26,13 +26,16 @@ vi.mock("@/lib/dal", () => ({ getSignedInEmail: vi.fn() }));
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const fetchMock = vi.fn<typeof fetch>();
+const load = vi.fn(); // window.location.replace: a full page load
 const out = vi.mocked(signOut);
 
 beforeEach(() => {
   router.replace.mockReset();
   fetchMock.mockReset();
   out.mockReset();
+  load.mockReset();
   vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("location", { ...window.location, replace: load });
 });
 
 afterEach(() => {
@@ -102,7 +105,7 @@ test("Try Again in the ended banner starts a fresh demo as the landing's button 
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(String(fetchMock.mock.calls[0][0])).toBe("/api/auth/demo");
   expect(fetchMock.mock.calls[0][1]?.method).toBe("POST");
-  expect(router.replace).toHaveBeenCalledWith("/library");
+  expect(load).toHaveBeenCalledWith("/library");
 });
 
 // ---- B2: one pending start across the landing's two buttons ----

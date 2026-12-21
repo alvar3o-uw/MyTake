@@ -57,7 +57,6 @@ export function DemoGroup({ children }: { children: ReactNode }) {
  *  label kept until the library opens, never optimistic. A refusal gives the endpoint's own message (a 404 says the
  *  demo is off) beside the control that was pressed, once the busy cue has had its minimum time. */
 function useDemoStart() {
-  const router = useRouter();
   const { locked, onBusy } = useContext(DemoLock);
   const [busy, setBusy] = useState(false);
   const [still, setStill] = useState(false);
@@ -79,7 +78,9 @@ function useDemoStart() {
       const to = body?.redirectTo;
       // Only a path on this site: the reply never sends anyone elsewhere.
       if (response.ok && typeof to === "string" && to.startsWith("/") && !to.startsWith("//")) {
-        router.replace(to); // stays busy until the library opens
+        // A full page load, as Sign Out does: a client navigation keeps the previous demo's search and picks. Stays
+        // busy until the library opens.
+        window.location.replace(to);
         return;
       }
       if (response.status === 404) message = SWITCHED_OFF;
@@ -140,10 +141,23 @@ function DemoStart() {
 export type DemoStatus = { endsAt: number; addsLeft: number };
 
 const DemoStatusContext = createContext<Promise<DemoStatus | null> | null>(null);
+const DemoEndContext = createContext<{ ended: boolean; onEnded: (ended: boolean) => void }>({
+  ended: false,
+  onEnded: () => {},
+});
+
+/** True once the demo's deadline has passed on this page (never for a real account). Whatever opens over the page
+ *  (the library panel, the confirms, the rating editor) closes on it: the banner under it holds what's left to do. */
+export const useDemoEnded = () => useContext(DemoEndContext).ended;
 
 /** Set by the signed-in pages' layouts: the session's demo deadline and adds left, or null for a real account. */
 export function DemoStatusProvider({ status, children }: { status: Promise<DemoStatus | null>; children: ReactNode }) {
-  return <DemoStatusContext value={status}>{children}</DemoStatusContext>;
+  const [ended, onEnded] = useState(false);
+  return (
+    <DemoStatusContext value={status}>
+      <DemoEndContext value={{ ended, onEnded }}>{children}</DemoEndContext>
+    </DemoStatusContext>
+  );
 }
 
 /** The demo banner, above the signed-in top bar (it scrolls away with the page); nothing for a real account. */
@@ -182,17 +196,20 @@ function DemoBanner({ status, inert }: { status: Promise<DemoStatus | null>; ine
   const demo = use(status);
   const now = useNow();
   const ended = demo !== null && demo.endsAt <= now;
+  const { ended: pageEnded, onEnded } = useContext(DemoEndContext);
   const barRef = useRef<HTMLDivElement>(null);
+  useEffect(() => onEnded(ended), [ended, onEnded]);
 
   // Once it has ended, the page beside the banner stops offering its controls (the server refuses them anyway): the
-  // banner's siblings go inert, as the show slide covers the library.
+  // banner's siblings go inert, as the show slide covers the library. It waits for the shared state, so an open panel
+  // has let go of its own inert first (React would otherwise take this one off when the panel closes).
   useEffect(() => {
     const bar = barRef.current;
-    if (!ended || !bar?.parentElement) return;
+    if (!pageEnded || !bar?.parentElement) return;
     const page = [...bar.parentElement.children].filter((element) => element !== bar && !element.hasAttribute("inert"));
     for (const element of page) element.setAttribute("inert", "");
     return () => { for (const element of page) element.removeAttribute("inert"); };
-  }, [ended]);
+  }, [pageEnded]);
 
   if (!demo) return null;
   return (

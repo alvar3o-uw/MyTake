@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition, type KeyboardEvent, type RefObject } from "react";
 import type { updateEntryAction } from "@/app/actions/entries";
+import { useDemoEnded } from "@/app/_site/demo";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
   AlertDialogTitle,
@@ -82,6 +83,7 @@ export function WatchedConfirm({ ask, returnFocus, onConfirm, onClose }: {
   onClose: () => void;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
+  const ended = useDemoEnded();
   const armed = useConfirmArmed(ask);
   const [shown, setShown] = useState(ask);
   if (ask && ask !== shown) setShown(ask); // keep the copy visible during the exit
@@ -90,7 +92,7 @@ export function WatchedConfirm({ ask, returnFocus, onConfirm, onClose }: {
     : `This ticks the ${remaining} remaining aired ${remaining === 1 ? "episode" : "episodes"}.`;
 
   return (
-    <AlertDialog open={ask !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
+    <AlertDialog open={ask !== null && !ended} onOpenChange={(open) => { if (!open) onClose(); }}>
       <AlertDialogContent initialFocus={cancel} finalFocus={returnFocus} onKeyDown={keepTabInside}>
         <AlertDialogHeader>
           <AlertDialogTitle>Mark as Watched?</AlertDialogTitle>
@@ -127,6 +129,7 @@ export function WatchlistConfirm({ ask, send, onSaved, onClose }: {
   const [busy, startConfirm] = useTransition();
   const showSpinner = useDelayedFlag(busy);
   const cancel = useRef<HTMLButtonElement>(null);
+  const ended = useDemoEnded();
 
   // A new ask (a fresh "confirm-needed" reply from the screen) replaces what's shown; closing keeps the last counts
   // on screen while the dialog fades out.
@@ -168,7 +171,7 @@ export function WatchlistConfirm({ ask, send, onSaved, onClose }: {
   // Focus starts on Cancel, the safe choice. It gets there by script after a click, where :focus-visible stays off,
   // so both actions ring on any focus (WCAG 2.4.7).
   return (
-    <AlertDialog open={ask !== null} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+    <AlertDialog open={ask !== null && !ended} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <AlertDialogContent initialFocus={cancel} onKeyDown={keepTabInside}>
         <AlertDialogHeader>
           <AlertDialogTitle>Move to Watchlist?</AlertDialogTitle>

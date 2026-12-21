@@ -6,6 +6,7 @@ import {
   useTransition, ViewTransition, type MouseEvent,
 } from "react";
 import { Notice, SiteFooter, SitePage } from "@/app/_site/chrome";
+import { useDemoEnded } from "@/app/_site/demo";
 import type { Entry } from "@/lib/dal";
 import {
   parseLibraryQuery, serializeLibraryQuery, type LibraryQuery, type LibrarySearchParams,
@@ -320,7 +321,8 @@ export function LibraryScreen({ library, search }: {
     router.refresh();
   }
 
-  const panelOpen = current !== null;
+  const demoEnded = useDemoEnded();
+  const panelOpen = current !== null && !demoEnded;
   const emptyLibrary = !failed && resolved?.view.total === 0 && !filtered(resolved.query);
 
   return (

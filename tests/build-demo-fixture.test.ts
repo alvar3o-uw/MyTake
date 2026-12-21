@@ -18,6 +18,8 @@ let airingStatus: string;
 
 beforeEach(() => {
   airingStatus = "Returning Series";
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-18T10:00:00Z"));
   vi.stubEnv("TMDB_READ_ACCESS_TOKEN", "fake-token");
   vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (input) => {
     const url = new URL(String(input));
@@ -35,8 +37,18 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+test("records when TMDB was read, even if the build finishes later", async () => {
+  const respond = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (...args) => {
+    vi.setSystemTime(new Date("2026-12-18T10:01:00Z"));
+    return respond(...args);
+  });
+  expect(await buildDemoFixture(makeSource())).toMatchObject({ observedAt: "2026-12-18T10:00:00.000Z" });
 });
 
 test("maps the app medium and ticks only episodes aired by the snapshot date, including unrated ticks", async () => {
