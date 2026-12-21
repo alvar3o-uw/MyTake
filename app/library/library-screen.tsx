@@ -119,6 +119,14 @@ const source = (content: PanelContent | null) => content && (content.kind === "e
 // a double click can't open it (craft.md's Ban on controls left under the pointer).
 const CARD_GUARD_MS = 400;
 
+/** The show lines a card keeps after a save here: beside a take only one, a favourite before a top-rated line (the
+ *  server's rule, showCardExtras in lib/dal.ts); the refreshed list then has its own. */
+function extrasBeside(take: string | null, extras: LibraryItem["showExtras"]) {
+  if (!take || !extras) return extras;
+  const one = extras.find(({ kind }) => kind === "favourite-episode" || kind === "favourite-season") ?? extras[0];
+  return one ? [one] : [];
+}
+
 /** "Added <title> · page N" after an add, for the view it was added from (`at`); a list change ends it. */
 type AddNotice = { name: string; placement: Placement | null; at: string };
 
@@ -277,7 +285,7 @@ export function LibraryScreen({ library, search }: {
     const before = content.kind === "edit" && content.item.status === status ? content.item : null;
     const item: LibraryItem = {
       id, mediaType, tmdbId, status, rating, take, title, progress: before?.progress ?? null,
-      progressLabel: before?.progressLabel ?? null, showExtras: before?.showExtras,
+      progressLabel: before?.progressLabel ?? null, showExtras: extrasBeside(take, before?.showExtras),
     };
     setAdded((items) => [...items.filter((other) => other.id !== id), item]);
     if (content.kind === "add") {
