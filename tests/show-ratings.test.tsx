@@ -15,7 +15,7 @@ import type { LibraryItem } from "@/app/library/types";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { libraryView, paperMaze } from "./library-fixtures";
-import { episode, finished, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, watchlist, seasonReadFields, ratedEntry as entry, favourites, rated, ratedOne, ratedTwo, rate, cell, seasonOneRead } from "./show-fixtures";
+import { episode, finished, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, watchlist, seasonReadFields, ratedEntry as entry, favourites, rated, ratedOne, ratedTwo, rate, cell, seasonOneRead, tickCoverage, readCoverage, untickCoverage } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
   tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), tickUpToHereAction: vi.fn(), untickFromHereAction: vi.fn(),
@@ -232,7 +232,7 @@ test("a cell opens the rating input: its episode, the box focused, Save pending,
   expect(within(popup).getByRole("button", { name: "Save" }).getAttribute("aria-busy")).toBe("true");
   expect(button("S2E3, not rated")).toBeTruthy();
 
-  await act(async () => save.settle({ ok: true, entry: entry({ progressRevision: 2 }) }));
+  await act(async () => save.settle({ coverage: tickCoverage([seasonTwo[2]]), ok: true, entry: entry({ progressRevision: 2 }) }));
   expect(screen.queryByRole("dialog")).toBeNull();
   const saved = button("S2E3, 8.5");
   expect(saved.getAttribute("data-band")).toBe("4");
@@ -273,7 +273,7 @@ test("a failed save keeps the input open with its value and the fix; bad input s
 });
 
 test("Clear removes the rating and keeps the tick; the favourite star toggles the episode on and off", async () => {
-  rateEpisode.mockResolvedValueOnce({ ok: true, entry: entry({ progressRevision: 4, ...favourites(seasonOne[0].id, 701) }) });
+  rateEpisode.mockResolvedValueOnce({ coverage: [], ok: true, entry: entry({ progressRevision: 4, ...favourites(seasonOne[0].id, 701) }) });
   favouriteEpisode.mockResolvedValueOnce({ ok: true, entry: { ...entry({ progressRevision: 3 }), ...favourites(seasonOne[0].id, 701) } });
   favouriteEpisode.mockResolvedValueOnce({ ok: true, entry: { ...entry({ progressRevision: 5 }), ...favourites(null, 701) } });
   loadSeason.mockResolvedValue(seasonOneRead);
@@ -334,7 +334,7 @@ test("a held Clear is busy on Clear (label kept, spinner after 200ms), Save is o
   expect(saveButton.querySelector('[data-slot="spinner"]')).toBeNull();
   expect(button("S1E1, 8.2")).toBeTruthy();
 
-  await act(async () => clear.settle({ ok: true, entry: entry({ progressRevision: 2 }) }));
+  await act(async () => clear.settle({ coverage: [], ok: true, entry: entry({ progressRevision: 2 }) }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(button("S1E1, not rated")).toBeTruthy();
 });
@@ -343,7 +343,7 @@ test("AC15 a rating cleared in the table stays cleared when a season read from b
   // Opening the input starts Season 1's read; it was taken at revision 2, before the clear (3), and still carries 8.2.
   const season = held<Awaited<ReturnType<typeof loadShowSeasonAction>>>();
   loadSeason.mockReturnValueOnce(season.promise);
-  rateEpisode.mockResolvedValueOnce({ ok: true, entry: entry({ progressRevision: 3 }) });
+  rateEpisode.mockResolvedValueOnce({ coverage: [], ok: true, entry: entry({ progressRevision: 3 }) });
   const { user, rerender } = await openRatings();
 
   await user.click(button("S1E1, 8.2"));
@@ -361,7 +361,7 @@ test("AC15 a rating cleared in the table stays cleared when a season read from b
     ] },
   };
   await act(async () => rerender(<ShowScreen show={refreshed} />));
-  await act(async () => season.settle({ ...seasonReadFields, seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 2, episodes: ratedOne }));
+  await act(async () => season.settle({ coverage: readCoverage(ratedOne, seasonFetchedAt), ...seasonReadFields, seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 2, episodes: ratedOne }));
 
   expect(button("S1E1, not rated")).toBeTruthy();
   await user.click(tab("Seasons"));
@@ -374,7 +374,7 @@ test("AC15 a rating cleared in the table stays cleared when a season read from b
 });
 
 test("AC15 a newer season read shows a rating saved in another tab in both views", async () => {
-  loadSeason.mockResolvedValue({ ...seasonReadFields,
+  loadSeason.mockResolvedValue({ coverage: readCoverage([ratedOne[0], ratedOne[1], rate(seasonOne[2], 55)], seasonFetchedAt), ...seasonReadFields,
     seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 4,
     episodes: [ratedOne[0], ratedOne[1], rate(seasonOne[2], 55)],
   });
@@ -386,7 +386,7 @@ test("AC15 a newer season read shows a rating saved in another tab in both views
 });
 
 test("an episode row opens the same input: Rate on an unrated row, the figure on a rated one", async () => {
-  rateEpisode.mockResolvedValueOnce({ ok: true, entry: entry() });
+  rateEpisode.mockResolvedValueOnce({ coverage: tickCoverage([seasonTwo[1]]), ok: true, entry: entry() });
   const { user } = await renderShow(rated);
 
   const figure = button("S2E1 Rating, 9.6. Edit Rating");
@@ -424,7 +424,7 @@ test("on touch the row's \"⋯\" menu offers Rate, which opens the same input ov
 });
 
 test("AC16 a row's figure: Escape and a keyboard Clear both leave focus on the row's rating control", async () => {
-  rateEpisode.mockResolvedValueOnce({ ok: true, entry: entry() });
+  rateEpisode.mockResolvedValueOnce({ coverage: [], ok: true, entry: entry() });
   const { user } = await renderShow(rated);
 
   const figure = button("S2E1 Rating, 9.6. Edit Rating");
@@ -515,7 +515,7 @@ test("AC4 unticking a rated episode asks first, Cancel keeps both, Untick sends 
   untick.mockReset();
   untick.mockResolvedValueOnce({ ok: false, error: "confirm-needed", confirmation, episodeLabel: "S2E1", rating: 96 });
   untick.mockResolvedValueOnce({ ok: false, error: "confirm-needed", confirmation: { ...confirmation, progressRevision: 2 }, episodeLabel: "S2E1", rating: 90 });
-  untick.mockResolvedValueOnce({ ok: true, entry: entry({ progressRevision: 3 }) });
+  untick.mockResolvedValueOnce({ coverage: untickCoverage([seasonTwo[0].id]), ok: true, entry: entry({ progressRevision: 3 }) });
   await user.click(box);
   dialog = await screen.findByRole("alertdialog", { name: "Untick S2E1?" });
   await act(() => new Promise((resolve) => setTimeout(resolve, 450))); // the confirm arms after 400 ms
@@ -632,8 +632,8 @@ test("AC8 AC15 a confirmed Watchlist reset stays reset through a partial refresh
   });
   // The refreshed page carries the move's own version, as the server's would.
   const movedAt = new Date("2026-12-16T10:00:00Z");
-  setStatus.mockResolvedValueOnce({ ok: true, entry: entry({ status: "watchlist", rating: null, take: null, progressRevision: 3, updatedAt: movedAt }) });
-  setStatus.mockResolvedValueOnce({
+  setStatus.mockResolvedValueOnce({ coverage: [], ok: true, entry: entry({ status: "watchlist", rating: null, take: null, progressRevision: 3, updatedAt: movedAt }) });
+  setStatus.mockResolvedValueOnce({ coverage: [],
     ok: true, entry: entry({ status: "watching", rating: null, take: null, progressRevision: 4, updatedAt: new Date("2026-12-16T10:01:00Z") }),
   });
   const { user, rerender } = await renderShow(rated);

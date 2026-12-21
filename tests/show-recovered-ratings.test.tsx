@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { loadShowSeasonAction, rateEpisodeAction } from "@/app/actions/entries";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { renderShow } from "./render-show";
-import { seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, seasonReadFields, ratedEntry, favourites, cell } from "./show-fixtures";
+import { seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, seasonReadFields, ratedEntry, favourites, cell, readCoverage, tickCoverage } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", async () => ({
   ...(await import("./show-action-mocks")).mockShowActions(),
@@ -30,11 +30,11 @@ test("AC3 a season recovered on demand supplies its Ratings column and saved rat
       ],
     },
   };
-  vi.mocked(loadShowSeasonAction).mockResolvedValueOnce({ ...seasonReadFields,
+  vi.mocked(loadShowSeasonAction).mockResolvedValueOnce({ coverage: readCoverage([{ ...seasonOne[0], rating: 82 }, ...seasonOne.slice(1)], new Date(+seasonFetchedAt + 1000)), ...seasonReadFields,
     seasonNumber: 1, unavailable: false, progressRevision: 1, fetchedAt: new Date(+seasonFetchedAt + 1000),
     episodes: [{ ...seasonOne[0], rating: 82 }, ...seasonOne.slice(1)],
   });
-  vi.mocked(rateEpisodeAction).mockResolvedValueOnce({
+  vi.mocked(rateEpisodeAction).mockResolvedValueOnce({ coverage: tickCoverage([seasonOne[2]], new Date(+seasonFetchedAt + 1000)),
     ok: true, entry: ratedEntry({ ...favourites(null, null), updatedAt: new Date(+watching.header.updatedAt + 1) }),
   });
 

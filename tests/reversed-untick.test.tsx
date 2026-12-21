@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { tickEpisodeAction, untickEpisodeAction, untickFromHereAction } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
-import { seasonTwo, SHOW_ID, watching } from "./show-fixtures";
+import { seasonTwo, SHOW_ID, watching, tickCoverage, untickCoverage } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
   tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), untickFromHereAction: vi.fn(),
@@ -41,7 +41,7 @@ test.each(["Untick", "Untick from Here"] as const)("%s replying last keeps the a
     expect(episode().checked).toBe(true);
 
     // Both writes have reached the server, but the newer Tick's reply arrives first.
-    await act(async () => tick.resolve({ ok: true, entry: newer }));
+    await act(async () => tick.resolve({ coverage: tickCoverage([seasonTwo[0]]), ok: true, entry: newer }));
     expect.soft(episode().checked).toBe(true);
     expect(other().checked).toBe(kind === "Untick");
 
@@ -54,8 +54,8 @@ test.each(["Untick", "Untick from Here"] as const)("%s replying last keeps the a
   } finally {
     // Settle both promises even if an assertion failed, so no transition leaks into another test.
     await act(async () => {
-      tick.resolve({ ok: true, entry: newer });
-      untick.resolve({ ok: true, entry, deletedTmdbEpisodeIds: deleted });
+      tick.resolve({ coverage: tickCoverage([seasonTwo[0]]), ok: true, entry: newer });
+      untick.resolve({ coverage: untickCoverage(deleted), ok: true, entry, deletedTmdbEpisodeIds: deleted });
     });
   }
   expect(episode().checked).toBe(true);

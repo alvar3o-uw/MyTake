@@ -11,7 +11,7 @@ import {
 } from "@/app/actions/entries";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { markWatched } from "./mark-watched";
-import { finished, seasonOne, SHOW_ID, watchedNewSeason, watching, watchlist, seasonFetchedAt, seasonReadFields } from "./show-fixtures";
+import { finished, seasonOne, SHOW_ID, watchedNewSeason, watching, watchlist, seasonFetchedAt, seasonReadFields, readCoverage } from "./show-fixtures";
 import { renderShow } from "./render-show";
 
 vi.mock("@/app/actions/entries", async () => (await import("./show-action-mocks")).mockShowActions());
@@ -273,7 +273,7 @@ test("choosing Watching on a caught-up show eases back to Watched and fades in t
 // ---------- AC11e: Next ----------
 
 test("Next opens its closed season, scrolls smoothly, outlines and focuses its row, ticks nothing", async () => {
-  loadSeason.mockResolvedValue({ ...seasonReadFields, seasonNumber: 2, fetchedAt: seasonFetchedAt, episodes: watchedNewSeason.openSeason!.episodes, progressRevision: 0, unavailable: false });
+  loadSeason.mockResolvedValue({ ...seasonReadFields, seasonNumber: 2, fetchedAt: seasonFetchedAt, episodes: watchedNewSeason.openSeason!.episodes, coverage: readCoverage(watchedNewSeason.openSeason!.episodes), progressRevision: 0, unavailable: false });
   const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
   onTestFinished(() => scroll.mockRestore());
   const show: ShowView = { ...watchedNewSeason, openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonOne } };

@@ -652,8 +652,8 @@ test("L1 AC1 failed and no-op progress writes leave the status and revision alon
   const saved = await ticks(id);
   failSecondSeason();
 
-  expect(await dal.tickEpisode({ id, ...first })).toEqual({ ok: true, entry });
-  expect(await dal.untickEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 1101 })).toEqual({ ok: true, entry });
+  expect(await dal.tickEpisode({ id, ...first })).toEqual({ ok: true, entry, coverage: [{ tmdbEpisodeId: 1100, tick: { tmdbEpisodeId: 1100, seasonNumber: 1, episodeNumber: 1 }, observedAt: saved[0].verifiedAt }] });
+  expect(await dal.untickEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 1101 })).toEqual({ ok: true, entry, coverage: [{ tmdbEpisodeId: 1101, tick: null, observedAt: null }] });
   expect(await dal.tickEpisode({ id, ...last })).toEqual(unavailable);
   expect(await dal.getEntry(id)).toMatchObject(entry);
   expect(await ticks(id)).toEqual(saved);
@@ -683,7 +683,7 @@ test("L1 AC2 a single bulk tick can finish a Watchlist show", async () => {
 test("L1 AC2 marking a season with no aired regular episodes leaves the show on Watchlist", async () => {
   const entry = await add("watchlist");
   expect(await dal.markSeasonWatched({ id: entry.id, seasonNumber: 3, tmdbSeasonId: 503 }))
-    .toEqual({ ok: true, entry });
+    .toEqual({ ok: true, entry, coverage: [] });
   expect(await ticks(entry.id)).toEqual([]);
 });
 
@@ -826,7 +826,9 @@ test("L2 AC7 Tick up to season on an unopened show saves only aired regular epis
   const result = await dal.tickUpToSeason({ id, ...seasonTwo });
   expect(result).toMatchObject({ ok: true, entry: { status: "watching", progressRevision: 1 } });
   expect(await tickNumbers(id)).toEqual(aired);
-  expect(await dal.tickUpToSeason({ id, ...seasonTwo })).toEqual(result);
+  expect(await dal.tickUpToSeason({ id, ...seasonTwo })).toEqual({ ...result, coverage: [
+    [1100, 1, 1], [1102, 1, 3], [1200, 2, 1], [1201, 2, 2],
+  ].map(([tmdbEpisodeId, seasonNumber, episodeNumber]) => ({ tmdbEpisodeId, tick: { tmdbEpisodeId, seasonNumber, episodeNumber }, observedAt: expect.any(Date) })) });
 
   expect(await actions.tickUpToSeasonAction(form({ id, seasonNumber: 3, tmdbSeasonId: 503 })))
     .toMatchObject({ ok: true, entry: { status: "watched", progressRevision: 2 } });
@@ -840,7 +842,7 @@ test("L2 AC7 an empty aired range leaves an unopened show on Watchlist", async (
   ]));
   const entry = await add("watchlist");
 
-  expect(await dal.tickUpToSeason({ id: entry.id, ...seasonTwo })).toEqual({ ok: true, entry });
+  expect(await dal.tickUpToSeason({ id: entry.id, ...seasonTwo })).toEqual({ ok: true, entry, coverage: [] });
   expect(await ticks(entry.id)).toEqual([]);
 });
 

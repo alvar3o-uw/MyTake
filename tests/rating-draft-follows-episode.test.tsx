@@ -5,7 +5,7 @@ import { expect, test, vi } from "vitest";
 import { rateEpisodeAction } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
-import { seasonFetchedAt, seasonTwo, SHOW_ID, watching } from "./show-fixtures";
+import { seasonFetchedAt, seasonTwo, SHOW_ID, watching, ratedEntry, tickCoverage, favourites } from "./show-fixtures";
 import { renderShow } from "./render-show";
 
 vi.mock("@/app/actions/entries", async () => ({
@@ -31,7 +31,7 @@ const view = (episodes: Episode[], fetchedAt: Date): ShowView => ({
   openSeason: { ...watching.openSeason!, fetchedAt, episodes },
   ratingsGrid: {
     source: "catalogue",
-    columns: [{ seasonNumber: 2, firstEpisodeNumber: 1, unavailable: false, cells: episodes.map(cell) }],
+    columns: [{ seasonNumber: 2, firstEpisodeNumber: 1, unavailable: false, fetchedAt, cells: episodes.map(cell) }],
     favouriteEpisode: null, favouriteSeason: null,
   },
 });
@@ -94,7 +94,7 @@ test("an earlier editor's late save leaves the next open editor's focus alone: i
   await act(async () => rerender(<ShowScreen show={view(moved, new Date(+seasonFetchedAt + 1000))} />));
   screen.getByRole("button", { name: "S2E1, not rated" }).focus();
   await user.keyboard("{Enter}");
-  await act(async () => save.resolve({ ok: true, entry: { ...watching.header, progressRevision: 2 } as never }));
+  await act(async () => save.resolve({ ok: true, entry: ratedEntry({ progressRevision: 2, ...favourites(null, null) }), coverage: tickCoverage([second]) }));
   expect(screen.getByRole("dialog", { name: `S2E1 · ${first.name}` })).toBeTruthy();
 
   const again = [{ ...third, episodeNumber: 1 }, { ...first, episodeNumber: 2 }, { ...second, episodeNumber: 3 }, ...rest];

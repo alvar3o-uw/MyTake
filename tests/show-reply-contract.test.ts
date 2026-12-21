@@ -199,3 +199,56 @@ test("an older catalogue's wrong position cannot make a moved saved tick disappe
   const result = reconcile(initial, state);
   expect(result.progress.ticks.get(21)).toEqual({ id: 21, seasonNumber: 2, episodeNumber: 1 });
 });
+
+test("bulk tick replies verify already ticked episodes and a no-change Watched verifies none", async () => {
+  const id = await entry();
+  catalog([season(1, [episode(11, 1, 1), episode(12, 1, 2)]), season(2, [episode(21, 2, 1)])]);
+  await dal.tickEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 11 });
+  expect(await dal.tickUpToSeason({ id, seasonNumber: 1, tmdbSeasonId: 701 })).toMatchObject({
+    ok: true, coverage: [
+      { tmdbEpisodeId: 11, tick: { tmdbEpisodeId: 11, seasonNumber: 1, episodeNumber: 1 } },
+      { tmdbEpisodeId: 12, tick: { tmdbEpisodeId: 12, seasonNumber: 1, episodeNumber: 2 } },
+    ],
+  });
+  expect(await dal.setShowStatus(id, "watched")).toMatchObject({
+    ok: true, coverage: [
+      { tmdbEpisodeId: 11, tick: { tmdbEpisodeId: 11, seasonNumber: 1, episodeNumber: 1 } },
+      { tmdbEpisodeId: 12, tick: { tmdbEpisodeId: 12, seasonNumber: 1, episodeNumber: 2 } },
+      { tmdbEpisodeId: 21, tick: { tmdbEpisodeId: 21, seasonNumber: 2, episodeNumber: 1 } },
+    ],
+  });
+  expect(await dal.setShowStatus(id, "watched")).toMatchObject({ ok: true, coverage: [] });
+  expect(await dal.untickEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 11 })).toMatchObject({
+    ok: true, coverage: [{ tmdbEpisodeId: 11, tick: null }],
+  });
+});
+
+test.each([false, true])("season read states saved visibility independently of its airing flag (saved aired: %s)", async (aired) => {
+  const id = await entry();
+  const start = Date.now();
+  catalog([season(1, [episode(11, 1, 1)])]);
+  await dal.tickEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 11 });
+  vi.setSystemTime(start + day);
+  await getCache().delete(summaryKey);
+  catalog([season(1, [episode(11, 1, 1, aired ? past : "9999-12-31")])]);
+  await dal.getShow(id);
+  vi.setSystemTime(start);
+  await getCache().delete(summaryKey);
+  catalog([season(1, [episode(11, 1, 1, aired ? "9999-12-31" : past)])]);
+  expect(await dal.getShowSeason(id, 1)).toMatchObject({
+    coverage: [{ tmdbEpisodeId: 11, tick: aired ? { tmdbEpisodeId: 11, seasonNumber: 1, episodeNumber: 1 } : null }],
+  });
+});
+
+test("a complete catalogue timestamps removed ticks and explicitly reports its season count", async () => {
+  const id = await entry();
+  catalog([season(1, [episode(11, 1, 1)])]);
+  await dal.tickEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 11 });
+  vi.setSystemTime(Date.now() + day);
+  await getCache().delete(summaryKey);
+  catalog([season(1, [episode(12, 1, 2, "9999-12-31")])]);
+  expect(await dal.getShow(id)).toMatchObject({
+    seasonCount: 1, completeAt: expect.any(Date),
+    coverage: [{ tmdbEpisodeId: 11, tick: null, observedAt: expect.any(Date) }],
+  });
+});

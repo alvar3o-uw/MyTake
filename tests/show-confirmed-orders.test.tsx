@@ -9,7 +9,7 @@ import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
 import type { ShowSeasonRead } from "@/lib/dal";
 import { renderShow } from "./render-show";
-import { episode, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, cell, ratedEntry, favourites as favouriteFields, rated, ratedTwo } from "./show-fixtures";
+import { episode, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, cell, ratedEntry, favourites as favouriteFields, rated, ratedTwo, readCoverage, tickCoverage, untickCoverage } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", async () => ({
   ...(await import("./show-action-mocks")).mockShowActions(),
@@ -55,7 +55,7 @@ function saved(revision: number, fields: NonNullable<Parameters<typeof ratedEntr
   return ratedEntry({ ...version(revision), ...favouriteFields(episodeId, seasonId), ...fields });
 }
 const read = (number: number, episodes: Episode[], progressRevision: number, fetchedAt = seasonFetchedAt): ShowSeasonRead => ({
-  seasonNumber: number, episodes, progressRevision, fetchedAt, unavailable: false,
+  seasonNumber: number, episodes, progressRevision, fetchedAt, unavailable: false, coverage: readCoverage(episodes, fetchedAt), seasonCount: 3,
   status: "watching" as const, updatedAt: stamp(progressRevision - 1), headerRevision: 0, rating: catalogue.header.rating, take: catalogue.header.take,
 });
 
@@ -175,15 +175,15 @@ test("Watched must supersede an older pending Untick from Here for a folded, unr
     await user.click(within(dialog).getByRole("button", { name: "Mark Watched" }));
     expect(setShowStatusAction).toHaveBeenCalledExactlyOnceWith(SHOW_ID, "watched");
     // Untick committed first at R2. Watched reticked every aired episode at R3, then replied first.
-    await act(async () => mark.resolve({ ok: true, entry: saved(3, { status: "watched" }, null, null) }));
+    await act(async () => mark.resolve({ coverage: tickCoverage(allAired), ok: true, entry: saved(3, { status: "watched" }, null, null) }));
     await act(async () => rerender(<ShowScreen show={watchedPage} />));
     const bar = screen.getByRole("progressbar");
     expect.soft(bar.getAttribute("aria-valuenow")).toBe("8");
     expect.soft(status("Watched").getAttribute("aria-pressed")).toBe("true");
   } finally {
     await act(async () => {
-      mark.resolve({ ok: true, entry: saved(3, { status: "watched" }, null, null) });
-      old.resolve({ ok: true, entry: saved(2, {}, null, null), deletedTmdbEpisodeIds: deleted });
+      mark.resolve({ coverage: tickCoverage(allAired), ok: true, entry: saved(3, { status: "watched" }, null, null) });
+      old.resolve({ coverage: untickCoverage(deleted), ok: true, entry: saved(2, {}, null, null), deletedTmdbEpisodeIds: deleted });
     });
   }
   expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("8");
@@ -208,7 +208,7 @@ test("a newer season read after a remote reset and retick must leave Watchlist",
 test("a late favourite reply must respect both favourite IDs in a newer tick result", async () => {
   const old = Promise.withResolvers<Awaited<ReturnType<typeof setFavouriteSeasonAction>>>();
   vi.mocked(setFavouriteSeasonAction).mockReturnValueOnce(old.promise);
-  vi.mocked(tickEpisodeAction).mockResolvedValueOnce({ ok: true, entry: saved(4, { status: "watched" }, 1201, 701) });
+  vi.mocked(tickEpisodeAction).mockResolvedValueOnce({ coverage: tickCoverage([seasonTwo[2]]), ok: true, entry: saved(4, { status: "watched" }, 1201, 701) });
   const { user } = await renderShow(catalogue);
   try {
     await user.click(button("Favourite Season 2")); // committed R2
@@ -288,7 +288,7 @@ test("status-only reset at the same progress revision must reject a held pre-res
 test("an unrelated confirmed Clear cannot cancel a still-pending Watched status click", async () => {
   const marking = Promise.withResolvers<Awaited<ReturnType<typeof setShowStatusAction>>>();
   vi.mocked(setShowStatusAction).mockReturnValueOnce(marking.promise);
-  vi.mocked(rateEpisodeAction).mockResolvedValueOnce({ ok: true, entry: saved(2) });
+  vi.mocked(rateEpisodeAction).mockResolvedValueOnce({ coverage: [], ok: true, entry: saved(2) });
   const { user } = await renderShow(catalogue);
   try {
     await user.click(status("Watched"));
@@ -303,7 +303,7 @@ test("an unrelated confirmed Clear cannot cancel a still-pending Watched status 
     await waitFor(() => expect(button("Rate S2E1")).toBeTruthy());
     expect(status("Watched").getAttribute("aria-pressed")).toBe("true");
   } finally {
-    await act(async () => marking.resolve({ ok: true, entry: saved(3, { status: "watched" }) }));
+    await act(async () => marking.resolve({ coverage: tickCoverage([...seasonOne, ...seasonTwo.filter(one => one.aired)]), ok: true, entry: saved(3, { status: "watched" }) }));
   }
 });
 

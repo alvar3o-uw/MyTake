@@ -7,7 +7,7 @@ import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { confirmWrite, emptyReconciliation, receivePage, reconcile } from "@/app/shows/[id]/reconcile";
 import { renderShow } from "./render-show";
-import { finished, SHOW_ID, watching, ratedEntry as entry, favourites, rated, ratedOne, ratedTwo, rate, cell, seasonOneRead } from "./show-fixtures";
+import { finished, SHOW_ID, watching, ratedEntry as entry, favourites, rated, ratedOne, ratedTwo, rate, cell, seasonOneRead, untickCoverage, tickCoverage } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", async () => ({
   ...(await import("./show-action-mocks")).mockShowActions(),
@@ -55,7 +55,7 @@ test("a newer acknowledged untick cannot be undone by an older pending tick", as
     expect(box().checked).toBe(false);
     expect(tickEpisode).toHaveBeenCalledOnce();
     expect(untick).toHaveBeenCalledOnce();
-    await act(async () => second.settle({ ok: true, entry: newer }));
+    await act(async () => second.settle({ coverage: untickCoverage([1203]), ok: true, entry: newer }));
     expect.soft(box().checked).toBe(false);
     await act(async () => rerender(<ShowScreen show={{
       ...watching, header: { ...watching.header, progressRevision: 3, updatedAt: newer.updatedAt },
@@ -63,8 +63,8 @@ test("a newer acknowledged untick cannot be undone by an older pending tick", as
     expect.soft(box().checked).toBe(false);
   } finally {
     await act(async () => {
-      first.settle({ ok: true, entry: older });
-      second.settle({ ok: true, entry: newer });
+      first.settle({ coverage: tickCoverage([ratedTwo[2]]), ok: true, entry: older });
+      second.settle({ coverage: untickCoverage([1203]), ok: true, entry: newer });
     });
   }
   expect(box().checked).toBe(false);
@@ -88,7 +88,7 @@ test("rating an episode can retick it while an older untick reply is pending", a
     await user.type(within(popup).getByRole("textbox"), "8.5");
     await user.click(within(popup).getByRole("button", { name: "Save" }));
     expect(rateEpisode).toHaveBeenCalledOnce();
-    await act(async () => newerRate.settle({ ok: true, entry: newer }));
+    await act(async () => newerRate.settle({ coverage: tickCoverage([ratedTwo[1]]), ok: true, entry: newer }));
     expect.soft(box().checked).toBe(true);
     const episodes = ratedTwo.map(one => one.id === 1202 ? rate(one, 85) : one);
     await act(async () => rerender(<ShowScreen show={{
@@ -103,8 +103,8 @@ test("rating an episode can retick it while an older untick reply is pending", a
     expect.soft(box().checked).toBe(true);
   } finally {
     await act(async () => {
-      newerRate.settle({ ok: true, entry: newer });
-      olderUntick.settle({ ok: true, entry: older });
+      newerRate.settle({ coverage: tickCoverage([ratedTwo[1]]), ok: true, entry: newer });
+      olderUntick.settle({ coverage: untickCoverage([1202]), ok: true, entry: older });
     });
   }
   expect(box().checked).toBe(true);
@@ -114,7 +114,7 @@ test("rating an episode can retick it while an older untick reply is pending", a
 test("an old untick reply cannot replace a newer acknowledged episode rating", async () => {
   const olderUntick = held<Awaited<ReturnType<typeof untickEpisodeAction>>>();
   untick.mockReturnValueOnce(olderUntick.promise);
-  rateEpisode.mockResolvedValueOnce({ ok: true, entry: entry({
+  rateEpisode.mockResolvedValueOnce({ coverage: tickCoverage([ratedTwo[1]]), ok: true, entry: entry({
     progressRevision: 3, updatedAt: new Date(+rated.header.updatedAt + 2),
   }) });
   const { user } = await renderShow(rated);
@@ -128,7 +128,7 @@ test("an old untick reply cannot replace a newer acknowledged episode rating", a
     expect(rateEpisode).toHaveBeenCalledOnce();
   } finally {
     // The server committed the untick first (revision 2), and then rate reticked (3).
-    await act(async () => olderUntick.settle({ ok: true, entry: entry({
+    await act(async () => olderUntick.settle({ coverage: untickCoverage([1202]), ok: true, entry: entry({
       progressRevision: 2, updatedAt: new Date(+rated.header.updatedAt + 1),
     }) }));
   }
@@ -162,7 +162,7 @@ test("a Watchlist revision received from another tab must clear old season obser
   expect(noButton(/^S1E1 Rating/)).toBeNull();
   // A status-only move to Watching keeps progressRevision, but bumps updatedAt.
   const watchingSince = new Date(+movedAt + 1);
-  setStatus.mockResolvedValueOnce({ ok: true, entry: entry({
+  setStatus.mockResolvedValueOnce({ coverage: [], ok: true, entry: entry({
     status: "watching", rating: null, take: null, progressRevision: 2, updatedAt: watchingSince,
   }) });
   await user.click(within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Watching" }));
@@ -207,7 +207,7 @@ test("a season read observing Watchlist clears the whole show even before a page
     episodes: ratedOne.map(one => ({ ...one, rating: null, ticked: false })),
   };
   loadSeason.mockResolvedValueOnce(resetRead);
-  setStatus.mockResolvedValueOnce({ ok: true, entry: entry({
+  setStatus.mockResolvedValueOnce({ coverage: [], ok: true, entry: entry({
     status: "watching", rating: null, take: null, progressRevision: 2, updatedAt: new Date(+resetAt + 1),
   }) });
   const { user } = await renderShow(rated);
@@ -236,9 +236,9 @@ test("watchlist reset also clears season header ratings while the refreshed page
   setStatus.mockResolvedValueOnce({
     ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 3,
     clearsFavourites: true, progressRevision: 1,
-  }).mockResolvedValueOnce({
+  }).mockResolvedValueOnce({ coverage: [],
     ok: true, entry: entry({ status: "watchlist", rating: null, take: null, progressRevision: 2, updatedAt: movedAt }),
-  }).mockResolvedValueOnce({
+  }).mockResolvedValueOnce({ coverage: [],
     ok: true, entry: entry({ status: "watching", rating: null, take: null, progressRevision: 2,
       updatedAt: new Date(+movedAt + 1) }),
   });

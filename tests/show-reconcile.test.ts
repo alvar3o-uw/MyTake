@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { confirmWrite, emptyReconciliation, receiveRead, reconcile } from "../app/shows/[id]/reconcile";
 import type { ShowView } from "@/app/shows/[id]/types";
-import { seasonFetchedAt, seasonOne, seasonTwo, watching, seasonReadFields } from "./show-fixtures";
+import { seasonFetchedAt, seasonOne, seasonTwo, watching, seasonReadFields, readCoverage } from "./show-fixtures";
 
 const first = seasonOne[0];
 const entry = (progressRevision: number) => ({ ...watching.header, progressRevision, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null });
@@ -21,7 +21,7 @@ const page = (progressRevision: number, rating: number | null): ShowView => ({
 });
 const read = (progressRevision: number, rating: number | null) => ({ ...seasonReadFields,
   seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision,
-  episodes: [{ ...first, rating }, ...seasonOne.slice(1)],
+  episodes: [{ ...first, rating }, ...seasonOne.slice(1)], coverage: readCoverage(seasonOne),
 });
 
 test("AC9 a held older read arriving after a Clear observed on the page cannot restore its rating", () => {
@@ -67,6 +67,7 @@ test("a verified season read corrects a bulk tick prediction at the same revisio
     kind: "progress", change: { kind: "tick", episodes: [first, second] }, entry: entry(2),
   });
   const observed = receiveRead(saved, { ...read(2, null),
+    coverage: readCoverage([first, { ...second, aired: false, ticked: false }, ...seasonOne.slice(2)]),
     episodes: [first, { ...second, aired: false, ticked: false }, ...seasonOne.slice(2)] });
   const next = seasonTwo[2];
   const result = reconcile(show, {
