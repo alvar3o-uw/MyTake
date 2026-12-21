@@ -239,11 +239,12 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
     return form;
   }
 
-  /** The confirmed move to Watchlist, sent with the revision its counts belong to; always Watchlist, whatever the
+  /** The confirmed move to Watchlist, sent with the revisions its details belong to; always Watchlist, whatever the
    * entry did meanwhile (closing verify V-1). */
-  function sendConfirmed(progressRevision: number) {
+  function sendConfirmed(progressRevision: number, headerRevision: number) {
     const form = fields("watchlist");
     form.set("progressRevision", String(progressRevision));
+    form.set("headerRevision", String(headerRevision));
     return updateEntryAction(form);
   }
 

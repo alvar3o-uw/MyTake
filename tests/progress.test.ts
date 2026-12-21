@@ -233,7 +233,7 @@ test("AC4 the route rechecks status when the entry moves to Watchlist during ref
   const run = sweep();
   await Promise.race([started.promise, run]);
   try {
-    expect(await setShowStatus(id, "watchlist", 0)).toMatchObject({ ok: true, entry: { status: "watchlist" } });
+    expect(await setShowStatus(id, "watchlist", 0, 0)).toMatchObject({ ok: true, entry: { status: "watchlist" } });
   } finally {
     saved.resolve();
   }

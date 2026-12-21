@@ -158,7 +158,10 @@ test("03 validates rating text, keeps zero distinct from blank and clears Watchl
     .toMatchObject({ ok: true, entry: { rating: null } });
   expect(await updateEntryAction(form({ id, status: "watching", rating: "8" })))
     .toMatchObject({ ok: true, entry: { rating: 80 } });
-  expect(await updateEntryAction(form({ id, status: "watchlist", rating: "8" })))
+  const ask = await updateEntryAction(form({ id, status: "watchlist", rating: "8" }));
+  expect(ask).toMatchObject({ ok: false, error: "confirm-needed", clearsRating: true });
+  if (ask.ok || ask.error !== "confirm-needed") throw new Error("Expected confirmation");
+  expect(await updateEntryAction(form({ id, status: "watchlist", rating: "8", progressRevision: ask.progressRevision, headerRevision: ask.headerRevision })))
     .toMatchObject({ ok: true, entry: { rating: null } });
   expect(await dal.getEntry(id)).toMatchObject({ status: "watchlist", rating: null });
 });
@@ -185,7 +188,9 @@ test("L3 AC9 the library add and edit discard Watchlist takes and ratings", asyn
 
   const saved = await added({ ...copper, status: "watching", rating: "7.5", take: "Existing take" });
   expect(saved).toMatchObject({ status: "watching", rating: 75, take: "Existing take" });
-  expect.soft(await updateEntryAction(form({ id: saved.id, status: "watchlist", rating: "8", take: "Edited take" })))
+  expect(await updateEntryAction(form({ id: saved.id, status: "watchlist", rating: "8", take: "Edited take" })))
+    .toMatchObject({ ok: false, error: "confirm-needed", clearsRating: true, clearsTake: true });
+  expect.soft(await updateEntryAction(form({ id: saved.id, status: "watchlist", rating: "8", take: "Edited take", progressRevision: saved.progressRevision, headerRevision: saved.headerRevision })))
     .toMatchObject({ ok: true, entry: watchlist });
   expect(await dal.getEntry(saved.id)).toMatchObject(watchlist);
 });

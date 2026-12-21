@@ -13,18 +13,18 @@ import { cn } from "@/lib/utils";
 import { useDelayedFlag } from "./hooks";
 
 type UpdateResult = Awaited<ReturnType<typeof updateEntryAction>>;
-/** What a "confirm-needed" reply said: the counts the move deletes, whether the show's rating, its take and the
- *  favourites (F6 AC8) go too, and the progress revision they belong to. */
+/** What a "confirm-needed" reply said: the counts the move deletes, whether the rating, take and
+ *  favourites (F6 AC8) go too, and the revisions they belong to. */
 export type ConfirmAsk = {
   tickCount: number; seasonRatingCount: number; episodeRatingCount?: number; clearsRating?: true; clearsTake?: true;
-  clearsFavourites?: true; progressRevision: number;
+  clearsFavourites?: true; progressRevision: number; headerRevision: number;
 };
 
 /** The confirm's fields from a "confirm-needed" reply. */
 export function confirmAsk(
-  { tickCount, seasonRatingCount, episodeRatingCount, clearsRating, clearsTake, clearsFavourites, progressRevision }: ConfirmAsk,
+  { tickCount, seasonRatingCount, episodeRatingCount, clearsRating, clearsTake, clearsFavourites, progressRevision, headerRevision }: ConfirmAsk,
 ): ConfirmAsk {
-  return { tickCount, seasonRatingCount, episodeRatingCount, clearsRating, clearsTake, clearsFavourites, progressRevision };
+  return { tickCount, seasonRatingCount, episodeRatingCount, clearsRating, clearsTake, clearsFavourites, progressRevision, headerRevision };
 }
 export type WatchedAsk = { remaining: number | null };
 
@@ -46,6 +46,11 @@ function plural(count: number, one: string, many: string, none: string) {
 function countsLine({
   tickCount, seasonRatingCount, episodeRatingCount = 0, clearsRating, clearsTake, clearsFavourites,
 }: ConfirmAsk) {
+  if (tickCount === 0 && episodeRatingCount === 0 && seasonRatingCount === 0) {
+    const fields = [clearsRating && "rating", clearsTake && "take"].filter(Boolean);
+    const messages = [fields.length && `This deletes your ${fields.join(" and ")}.`, clearsFavourites && "Favourites are cleared."].filter(Boolean);
+    return messages.join(" ") || "Nothing will be deleted.";
+  }
   const ticks = plural(tickCount, "ticked episode", "ticked episodes", "no ticked episodes");
   const ratings = plural(seasonRatingCount, "season rating", "season ratings", "no season ratings");
   const episodes = episodeRatingCount > 0 ? `, ${plural(episodeRatingCount, "episode rating", "episode ratings", "")}` : "";
@@ -113,12 +118,11 @@ export function WatchedConfirm({ ask, returnFocus, onConfirm, onClose }: {
   );
 }
 
-/** The Watchlist confirm (AC7): moving a show with ticks or season ratings to Watchlist deletes them, so the counts
- *  come first. OK sends the move again with the revision the counts belong to (`send`); if the progress moved since
- *  (a second tab), the reply asks again with the new counts. Cancel changes nothing. */
+/** The Watchlist confirm (AC7) describes the data the move deletes. OK sends the move again with both revisions
+ *  (`send`); if either changed, the reply asks again with the current details. Cancel changes nothing. */
 export function WatchlistConfirm({ ask, send, onSaved, onClose }: {
   ask: ConfirmAsk | null;
-  send: (progressRevision: number) => Promise<UpdateResult>;
+  send: (progressRevision: number, headerRevision: number) => Promise<UpdateResult>;
   onSaved: (entry: Extract<UpdateResult, { ok: true }>["entry"]) => void;
   onClose: () => void;
 }) {
@@ -143,9 +147,9 @@ export function WatchlistConfirm({ ask, send, onSaved, onClose }: {
 
   function confirm() {
     if (!shown || !armed || busy) return;
-    const { progressRevision } = shown;
+    const { progressRevision, headerRevision } = shown;
     startConfirm(async () => {
-      const result = await send(progressRevision).catch(() => null);
+      const result = await send(progressRevision, headerRevision).catch(() => null);
       startConfirm(() => {
         if (result?.ok) {
           onSaved(result.entry);

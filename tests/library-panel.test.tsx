@@ -75,7 +75,8 @@ test("Watchlist hides the rating and keeps it for a switch back", async () => {
 });
 
 test("AC15 Watchlist hides the take box, keeps the text for a switch back, and saves without it", async () => {
-  update.mockResolvedValue({ ok: true, entry: { ...copperKite, ...saved, status: "watchlist", rating: null, take: null } });
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 0, seasonRatingCount: 0, episodeRatingCount: 0, clearsRating: true, clearsTake: true, progressRevision: 0, headerRevision: 0 });
+  update.mockResolvedValueOnce({ ok: true, entry: { ...copperKite, ...saved, status: "watchlist", rating: null, take: null } });
   const { user, dialog } = await openEdit();
 
   await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
@@ -86,8 +87,12 @@ test("AC15 Watchlist hides the take box, keeps the text for a switch back, and s
 
   await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
   await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+  const confirm = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 450)));
+  await user.click(within(confirm).getByRole("button", { name: "Move to Watchlist" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(Object.fromEntries(update.mock.calls[0][0])).toEqual({ id: copperKite.id, status: "watchlist" });
+  expect(Object.fromEntries(update.mock.calls[1][0])).toEqual({ id: copperKite.id, status: "watchlist", progressRevision: "0", headerRevision: "0" });
 });
 
 test("the submit stays enabled until the save starts, then shows busy with its label kept", async () => {
@@ -409,7 +414,7 @@ test.each([
 // Watchlist confirm still moves the entry to Watchlist (it sent the refreshed status with a cleared rating).
 test("an unsaved status pick, and an open Watchlist confirm, survive a status change from elsewhere", async () => {
   const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
-  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 3 });
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 3, headerRevision: 0 });
   update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watchlist", rating: null, take: null } });
   const user = userEvent.setup();
   let view!: ReturnType<typeof render>;
@@ -431,7 +436,7 @@ test("an unsaved status pick, and an open Watchlist confirm, survive a status ch
   await act(() => new Promise((resolve) => setTimeout(resolve, 450))); // the confirm arms after 400 ms
   await user.click(within(confirm).getByRole("button", { name: "Move to Watchlist" }));
   await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
-  expect(Object.fromEntries(update.mock.calls[1][0])).toEqual({ id: paperMaze.id, status: "watchlist", progressRevision: "3" });
+  expect(Object.fromEntries(update.mock.calls[1][0])).toEqual({ id: paperMaze.id, status: "watchlist", progressRevision: "3", headerRevision: "0" });
 });
 
 // The Dec 13 closing verify (V-1) and fresh review (M5): the panel follows every field it hasn't been edited in, keeps
@@ -534,7 +539,7 @@ test("editing a movie to Watched saves directly", async () => {
 
 test("an open Watchlist confirm sends Watchlist after two status changes from elsewhere", async () => {
   const show = { ...paperMaze, status: "watched" as const, rating: 65, take: "Saved take" };
-  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 3 });
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 3, headerRevision: 0 });
   update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watchlist", rating: null, take: null } });
   const { user, dialog, refresh } = await openShow(show);
 
@@ -547,7 +552,7 @@ test("an open Watchlist confirm sends Watchlist after two status changes from el
   await act(() => new Promise((resolve) => setTimeout(resolve, 450))); // the confirm arms after 400 ms
   await user.click(within(confirm).getByRole("button", { name: "Move to Watchlist" }));
   await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
-  expect(Object.fromEntries(update.mock.calls[1][0])).toEqual({ id: paperMaze.id, status: "watchlist", progressRevision: "3" });
+  expect(Object.fromEntries(update.mock.calls[1][0])).toEqual({ id: paperMaze.id, status: "watchlist", progressRevision: "3", headerRevision: "0" });
 });
 
 test("a rating and take cleared elsewhere stay cleared in an open panel", async () => {

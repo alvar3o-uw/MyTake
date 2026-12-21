@@ -122,7 +122,7 @@ test("M1 a Save with nothing touched writes nothing and closes the panel", async
 });
 
 test("M1 Watchlist (no rating or take to send) still asks first, then moves the show with the confirm's revision", async () => {
-  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 4, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 6 });
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 4, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 6, headerRevision: 0 });
   update.mockResolvedValueOnce({ ok: true, entry: { ...show, ...saved, status: "watchlist", rating: null, take: null } });
   const { user, dialog } = await backFromShowPage(async (user, panel) => {
     await user.type(field(panel, "Rating"), "8.5");
@@ -136,7 +136,7 @@ test("M1 Watchlist (no rating or take to send) still asks first, then moves the 
   await act(() => new Promise((resolve) => setTimeout(resolve, 450))); // the confirm arms after 400 ms
   await user.click(within(confirm).getByRole("button", { name: "Move to Watchlist" }));
   await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
-  expect(Object.fromEntries(update.mock.calls[1][0])).toEqual({ id: show.id, status: "watchlist", progressRevision: "6" });
+  expect(Object.fromEntries(update.mock.calls[1][0])).toEqual({ id: show.id, status: "watchlist", progressRevision: "6", headerRevision: "0" });
 });
 
 test("M1 a show moved to Watchlist elsewhere refuses a field save with its own message", async () => {

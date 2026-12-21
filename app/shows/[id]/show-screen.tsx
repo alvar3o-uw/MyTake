@@ -564,10 +564,10 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
     };
   }
 
-  async function sendConfirmed(progressRevision: number) {
+  async function sendConfirmed(progressRevision: number, headerRevision: number) {
     const retire = beginWrite(NO_CHANGE);
     try {
-      const result = await setShowStatusAction(id, "watchlist", progressRevision);
+      const result = await setShowStatusAction(id, "watchlist", progressRevision, headerRevision);
       retire(result.ok ? statusConfirmation(result.entry).change : undefined);
       return result;
     } catch (error) {

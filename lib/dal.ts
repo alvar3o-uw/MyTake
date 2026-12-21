@@ -143,7 +143,7 @@ export type UpdateEntryResult = ProgressEntryResult
   | { ok: false; error: "caught-up" | "on-watchlist" }
   | {
     ok: false; error: "confirm-needed"; tickCount: number; seasonRatingCount: number;
-    episodeRatingCount: number; progressRevision: number; clearsRating?: true; clearsTake?: true; clearsFavourites?: true;
+    episodeRatingCount: number; progressRevision: number; headerRevision: number; clearsRating?: true; clearsTake?: true; clearsFavourites?: true;
   };
 type StatusResult = ProgressSuccess | Extract<UpdateEntryResult, { ok: false }>;
 type SaveEntryFieldResult =
@@ -1007,9 +1007,9 @@ export async function saveEntryField(id: unknown, field: unknown, value: unknown
   });
 }
 
-export async function setShowStatus(id: string, status: Entry["status"], progressRevision?: number): Promise<StatusResult> {
+export async function setShowStatus(id: string, status: Entry["status"], progressRevision?: number, headerRevision?: number): Promise<StatusResult> {
   const owner = await requireUser();
-  const parsed = showStatusInput.safeParse({ id, status, progressRevision });
+  const parsed = showStatusInput.safeParse({ id, status, progressRevision, headerRevision });
   if (!parsed.success) return { ok: false, error: "invalid-input" };
   return saveEntryChanges(owner, parsed.data);
 }
@@ -1023,7 +1023,7 @@ export async function saveShowEdits(input: unknown): Promise<UpdateEntryResult> 
 
 async function saveEntryChanges(
   owner: EntryOwner,
-  { id, status, progressRevision, rating, take }: Partial<EditableFields> & { id: string; progressRevision?: number },
+  { id, status, progressRevision, headerRevision, rating, take }: Partial<EditableFields> & { id: string; progressRevision?: number; headerRevision?: number },
   showOnly = true,
 ): Promise<StatusResult> {
   const db = getDb();
@@ -1067,7 +1067,7 @@ async function saveEntryChanges(
           return lists === null ? { ok: false, error: "title-unavailable" } : { retry: entry };
         }
         if (lists && allAiredEpisodesTicked(airedTicks(lists), await tickedEpisodeIds(tx, id))) return { ok: false, error: "caught-up" };
-      } else if (entry.mediaType === "tv" && status === "watchlist") {
+      } else if (status === "watchlist") {
         const tickMatch = eq(episodeTicks.entryId, id);
         const ratingMatch = eq(seasonRatings.entryId, id);
         const [counts] = await tx.select({
@@ -1077,12 +1077,18 @@ async function saveEntryChanges(
         }).from(entries).where(match);
         const clearsFavourites = entry.favouriteEpisodeTmdbId !== null || entry.favouriteSeasonTmdbId !== null;
         changed = counts.tickCount > 0 || counts.seasonRatingCount > 0 || clearsFavourites;
-        const stale = progressRevision !== undefined && entry.progressRevision !== progressRevision;
-        if ((changed && entry.progressRevision !== progressRevision) || (stale && entry.status !== "watchlist")) {
+        const clearsRating = entry.rating !== null;
+        const clearsTake = Boolean(entry.take);
+        const requiresConfirm = changed || clearsRating || clearsTake;
+        const matches = entry.progressRevision === progressRevision && entry.headerRevision === headerRevision;
+        const stale = (progressRevision !== undefined && entry.progressRevision !== progressRevision)
+          || (headerRevision !== undefined && entry.headerRevision !== headerRevision);
+        if ((requiresConfirm && !matches) || (stale && entry.status !== "watchlist")) {
           return {
             ok: false, error: "confirm-needed", ...counts,
-            ...(entry.rating !== null ? { clearsRating: true } : {}), ...(entry.take ? { clearsTake: true } : {}),
-            ...(clearsFavourites ? { clearsFavourites: true } : {}), progressRevision: entry.progressRevision,
+            ...(clearsRating ? { clearsRating: true } : {}), ...(clearsTake ? { clearsTake: true } : {}),
+            ...(clearsFavourites ? { clearsFavourites: true } : {}),
+            progressRevision: entry.progressRevision, headerRevision: entry.headerRevision,
           };
         }
         if (changed) {
