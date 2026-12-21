@@ -141,12 +141,12 @@ test.each(["Save", "Favourite Episode", "Clear"])("a rate-limited episode editor
 
 test("a rate-limited Watchlist confirmation gives the lookup limit", async () => {
   const send = vi.fn().mockResolvedValue(limited);
-  render(<WatchlistConfirm ask={{ tickCount: 3, seasonRatingCount: 1, progressRevision: 1 }}
+  render(<WatchlistConfirm ask={{ tickCount: 3, seasonRatingCount: 1, progressRevision: 1, headerRevision: 2 }}
     send={send} onSaved={nothing} onClose={nothing} />);
   // The confirm deliberately ignores early clicks for 400 ms.
   await act(async () => new Promise(resolve => setTimeout(resolve, 450)));
   await userEvent.setup().click(button("Move to Watchlist"));
-  expect(send).toHaveBeenCalledWith(1);
+  expect(send).toHaveBeenCalledWith(1, 2);
   await screen.findByText(limitMessage);
 });
 
