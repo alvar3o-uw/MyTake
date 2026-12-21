@@ -143,7 +143,7 @@ export type UpdateEntryResult = ProgressEntryResult
   | { ok: false; error: "caught-up" | "on-watchlist" }
   | {
     ok: false; error: "confirm-needed"; tickCount: number; seasonRatingCount: number;
-    episodeRatingCount: number; progressRevision: number; clearsFavourites?: true;
+    episodeRatingCount: number; progressRevision: number; clearsRating?: true; clearsTake?: true; clearsFavourites?: true;
   };
 type StatusResult = ProgressSuccess | Extract<UpdateEntryResult, { ok: false }>;
 type SaveEntryFieldResult =
@@ -1081,6 +1081,7 @@ async function saveEntryChanges(
         if ((changed && entry.progressRevision !== progressRevision) || (stale && entry.status !== "watchlist")) {
           return {
             ok: false, error: "confirm-needed", ...counts,
+            ...(entry.rating !== null ? { clearsRating: true } : {}), ...(entry.take ? { clearsTake: true } : {}),
             ...(clearsFavourites ? { clearsFavourites: true } : {}), progressRevision: entry.progressRevision,
           };
         }

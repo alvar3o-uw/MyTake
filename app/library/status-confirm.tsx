@@ -12,17 +12,18 @@ import { cn } from "@/lib/utils";
 import { useDelayedFlag } from "./hooks";
 
 type UpdateResult = Awaited<ReturnType<typeof updateEntryAction>>;
-/** What a "confirm-needed" reply said: the counts the move deletes, whether it clears favourites (F6 AC8) and the
- *  progress revision they belong to. */
+/** What a "confirm-needed" reply said: the counts the move deletes, whether the show's rating, its take and the
+ *  favourites (F6 AC8) go too, and the progress revision they belong to. */
 export type ConfirmAsk = {
-  tickCount: number; seasonRatingCount: number; episodeRatingCount?: number; clearsFavourites?: true; progressRevision: number;
+  tickCount: number; seasonRatingCount: number; episodeRatingCount?: number; clearsRating?: true; clearsTake?: true;
+  clearsFavourites?: true; progressRevision: number;
 };
 
 /** The confirm's fields from a "confirm-needed" reply. */
 export function confirmAsk(
-  { tickCount, seasonRatingCount, episodeRatingCount, clearsFavourites, progressRevision }: ConfirmAsk,
+  { tickCount, seasonRatingCount, episodeRatingCount, clearsRating, clearsTake, clearsFavourites, progressRevision }: ConfirmAsk,
 ): ConfirmAsk {
-  return { tickCount, seasonRatingCount, episodeRatingCount, clearsFavourites, progressRevision };
+  return { tickCount, seasonRatingCount, episodeRatingCount, clearsRating, clearsTake, clearsFavourites, progressRevision };
 }
 export type WatchedAsk = { remaining: number | null };
 
@@ -41,11 +42,15 @@ function plural(count: number, one: string, many: string, none: string) {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-function countsLine({ tickCount, seasonRatingCount, episodeRatingCount = 0, clearsFavourites }: ConfirmAsk) {
+function countsLine({
+  tickCount, seasonRatingCount, episodeRatingCount = 0, clearsRating, clearsTake, clearsFavourites,
+}: ConfirmAsk) {
   const ticks = plural(tickCount, "ticked episode", "ticked episodes", "no ticked episodes");
   const ratings = plural(seasonRatingCount, "season rating", "season ratings", "no season ratings");
   const episodes = episodeRatingCount > 0 ? `, ${plural(episodeRatingCount, "episode rating", "episode ratings", "")}` : "";
-  return `This deletes ${ticks}${episodes} and ${ratings}.${clearsFavourites ? " Favourites are cleared." : ""}`;
+  const show = [clearsRating && "overall rating", clearsTake && "take"].filter(Boolean);
+  const also = show.length ? ` Your ${show.join(" and ")} ${show.length > 1 ? "go" : "goes"} too.` : "";
+  return `This deletes ${ticks}${episodes} and ${ratings}.${also}${clearsFavourites ? " Favourites are cleared." : ""}`;
 }
 
 export function useConfirmArmed(ask: object | null) {

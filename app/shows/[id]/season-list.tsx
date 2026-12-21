@@ -130,6 +130,18 @@ export function SeasonCard({
     ? `${ticked} of ${episodeCount} watched${year ? ` · ${year}` : ""}`
     : unaired ? `Not aired yet · ${listed}` : listed;
 
+  // A header button's save can take the button away ("Mark Season Watched" gives way to "All Watched"): when the focus
+  // it had goes with it, focus moves to what took its place.
+  const tools = useRef<HTMLDivElement>(null);
+  const pressed = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!pressed.current || pressed.current.isConnected) return;
+    pressed.current = null;
+    if (document.activeElement !== document.body) return;
+    tools.current?.querySelector<HTMLElement>(".show-all-watched, .show-mark")?.focus({ preventScroll: true });
+  });
+  const press = (button: HTMLElement) => { pressed.current = document.activeElement === button ? button : null; };
+
   function closeRating() {
     setRatingEditing(false);
     rateButton.current?.focus();
@@ -162,13 +174,17 @@ export function SeasonCard({
           <p className="show-season-summary">{summary}</p>
         </div>
         {aired ? (
-          <div className="show-season-tools">
+          <div ref={tools} className="show-season-tools">
             {upToSeason && (
               <Button
                 variant="outline"
                 className="show-mark show-upto-season"
                 aria-busy={tickingUpTo || undefined}
-                onClick={(event) => { if (!blocked(event) && !tickingUpTo) onTickUpToSeason(); }}
+                onClick={(event) => {
+                  if (blocked(event) || tickingUpTo) return;
+                  press(event.currentTarget);
+                  onTickUpToSeason();
+                }}
               >
                 <PendingDot pending={tickingUpTo} />
                 <span>Tick Up to Season <span className="sr-only">{seasonNumber}</span></span>
@@ -197,7 +213,7 @@ export function SeasonCard({
               </Button>
             )}
             {complete && !marking ? (
-              <span className="show-all-watched">
+              <span className="show-all-watched" tabIndex={-1}>
                 <span className="show-dot"><Check aria-hidden="true" strokeWidth={3.2} /></span>
                 All Watched
               </span>
@@ -206,7 +222,11 @@ export function SeasonCard({
                 variant="outline"
                 className="show-mark"
                 aria-busy={marking || undefined}
-                onClick={(event) => { if (!blocked(event) && !marking) onMark(); }}
+                onClick={(event) => {
+                  if (blocked(event) || marking) return;
+                  press(event.currentTarget);
+                  onMark();
+                }}
               >
                 <PendingDot pending={marking} />
                 <span>Mark Season <span className="sr-only">{seasonNumber}</span> Watched</span>
