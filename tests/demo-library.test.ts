@@ -2,16 +2,31 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
-import { beforeAll, expect, test } from "vitest";
-import { entries, episodeTicks, seasonRatings, user } from "../lib/db/schema";
+import { eq } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import fixture from "../fixtures/demo-library.json";
+import { getShow } from "../lib/dal";
+import { entries, episodeTicks, seasonRatings, titles, user } from "../lib/db/schema";
+import { admitDemo } from "../lib/demo";
+import { getShowCatalog } from "../lib/tmdb";
 import type { DemoFixture } from "../tools/build-demo-fixture";
 
+vi.mock("server-only", () => ({}));
+vi.mock("next/cache", () => ({ cacheLife: vi.fn(), cacheTag: vi.fn() }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("../lib/session", () => ({ readSession: async () => ({ user: viewer }) }));
+vi.mock("../lib/db", () => ({ getDb: () => db }));
+vi.mock("../lib/tmdb", { spy: true });
+
+let db: ReturnType<typeof drizzle>;
+let viewer: typeof user.$inferSelect;
 let library: DemoFixture["entries"];
 const find = (tmdbId: number) => library.find(entry => entry.tmdbId === tmdbId)!;
 
 beforeAll(() => {
   const fixture: DemoFixture = JSON.parse(readFileSync(new URL("../fixtures/demo-library.json", import.meta.url), "utf8"));
-  expect(Object.keys(fixture)).toEqual(["entries"]);
+  expect(Object.keys(fixture)).toEqual(["observedAt", "entries"]);
+  expect(fixture).toMatchObject({ observedAt: "2026-12-17T17:36:28Z" });
   library = fixture.entries;
 });
 
@@ -150,3 +165,103 @@ test("every fixture row uses only approved fields and accepts verified copies un
     await pg.close();
   }
 }, 15_000);
+
+describe("demo copy freshness", () => {
+  const pg = new PGlite();
+  const tmdbId = 136315;
+
+  beforeAll(async () => {
+    db = drizzle(pg);
+    await migrate(db, { migrationsFolder: "drizzle" });
+  });
+
+  beforeEach(async () => {
+    await pg.exec('TRUNCATE "user", demo_admission, titles CASCADE');
+    vi.stubEnv("DEMO_ENABLED", "true");
+    vi.stubEnv("TMDB_READ_ACCESS_TOKEN", "fixture token");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 503 })));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-20T12:00:00Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.mocked(getShowCatalog).mockClear();
+  });
+
+  afterAll(async () => {
+    await pg.close();
+  });
+
+  function admit() {
+    return db.transaction(tx => admitDemo(tx as unknown as Parameters<typeof admitDemo>[0], "fixture-ip"));
+  }
+
+  async function startDemo() {
+    const result = await admit();
+    if (result.status !== 200) throw new Error("Demo fixture setup failed");
+    viewer = result.demo;
+    const [{ id }] = await db.select().from(entries).where(eq(entries.tmdbId, tmdbId));
+    return id;
+  }
+
+  test("accepts a catalogue observation newer than the fixture and older than the demo", async () => {
+    const cachedAt = new Date("2026-12-19T12:00:00Z");
+    const id = await startDemo();
+    await db.insert(titles).values({
+      mediaType: "tv", tmdbId, state: "ok", name: "The Bear", sortName: "the bear",
+      medium: "TV", isRomaji: false, refreshedAt: cachedAt, checkedAt: cachedAt,
+    });
+    const sample = find(tmdbId);
+    // TMDB swapped S2E1 and S2E6 after the demo fixture was recorded.
+    const lists = sample.seasonRatings.map(({ tmdbSeasonId, seasonNumber }) => ({
+      id: tmdbSeasonId, seasonNumber, fetchedAt: cachedAt,
+      episodes: sample.ticks.filter(tick => tick.seasonNumber === seasonNumber).map(tick => ({
+        id: tick.tmdbEpisodeId, seasonNumber,
+        episodeNumber: tick.tmdbEpisodeId === 4423396 ? 1 : tick.tmdbEpisodeId === 4423391 ? 6 : tick.episodeNumber,
+        airDate: "2020-01-01", name: "Episode", stillUrl: null, overview: null,
+      })).sort((a, b) => a.episodeNumber - b.episodeNumber),
+    }));
+    vi.mocked(getShowCatalog).mockResolvedValueOnce({
+      fetchedAt: cachedAt, lists,
+      seasons: lists.map(({ id, seasonNumber, episodes }) => ({
+        id, seasonNumber, name: `Season ${seasonNumber}`, airDate: "2020-01-01", episodeCount: episodes.length,
+      })),
+    });
+    const show = await getShow(id);
+    expect(show?.ratingsGrid.source).toBe("catalogue");
+    expect(show?.ratingsGrid.columns.flatMap(column => column.cells)).toContainEqual(
+      expect.objectContaining({ tmdbEpisodeId: 4423396, episodeNumber: 1 }));
+    const [tick] = await db.select().from(episodeTicks).where(eq(episodeTicks.tmdbEpisodeId, 4423396));
+    const [entry] = await db.select().from(entries).where(eq(entries.id, id));
+    expect.soft(tick).toMatchObject({ episodeNumber: 1, verifiedAt: cachedAt });
+    expect.soft(entry).toMatchObject({ favouriteEpisodeNumber: 1, favouriteEpisodeObservedAt: cachedAt });
+    expect.soft(show?.ratingsGrid.favouriteEpisode).toMatchObject({ tmdbEpisodeId: 4423396, episodeNumber: 1 });
+  });
+
+  test.each([
+    ["within 150 days", "2027-05-15T17:36:28Z", 38],
+    ["more than 150 days after the fixture", "2027-05-18T17:36:28Z", 0],
+  ])("a demo started %s shows the eligible copies during an outage", async (_period, date, visible) => {
+    vi.setSystemTime(new Date(date));
+    const show = await getShow(await startDemo());
+    expect(show?.ratingsGrid.source).toBe("copies");
+    expect(show?.ratingsGrid.columns.flatMap(column => column.cells)).toHaveLength(visible);
+  });
+
+  test.each([undefined, null, "not-a-date", "2026-02-30T00:00:00Z"])(
+    "rejects a missing or invalid fixture observation time (%s)", async (observedAt) => {
+      const original = fixture.observedAt;
+      try {
+        if (observedAt === undefined) Reflect.deleteProperty(fixture, "observedAt");
+        else Reflect.set(fixture, "observedAt", observedAt);
+        await expect(admit()).rejects.toThrow(/fixture.*observedAt/i);
+        expect(await db.$count(user)).toBe(0);
+      } finally {
+        Reflect.set(fixture, "observedAt", original);
+      }
+    },
+  );
+});

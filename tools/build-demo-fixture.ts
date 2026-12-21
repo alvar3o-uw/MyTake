@@ -36,7 +36,7 @@ type DemoEntry = EntryFields & {
   ticks: (EpisodeCopy & { rating: number | null })[];
   seasonRatings: (SeasonCopy & { rating: number })[];
 };
-export type DemoFixture = { entries: DemoEntry[] };
+export type DemoFixture = { observedAt: string; entries: DemoEntry[] };
 
 function episodeRating(tmdbId: number, tmdbEpisodeId: number, center: number) {
   const digest = createHash("sha256").update(`mytake-demo-v1/${tmdbId}/${tmdbEpisodeId}`).digest();
@@ -140,16 +140,18 @@ async function resolveEntry(source: SourceEntry, asOf: string): Promise<DemoEntr
 }
 
 export async function buildDemoFixture(source: DemoSource): Promise<DemoFixture> {
+  // Use the start of the catalogue reads as the fixture's oldest observation.
+  const observedAt = new Date().toISOString();
   const results = await Promise.allSettled(source.entries.map(row => resolveEntry(row, source.asOf).catch((error: unknown) => {
     const label = `${row.title} (${row.mediaType}/${row.tmdbId})`;
     throw new Error(`${label}: ${error instanceof Error ? error.message : "Fixture build failed."}`);
   })));
   const errors = results.flatMap(result => result.status === "rejected" ? [result.reason as Error] : []);
   if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join("\n"));
-  return { entries: results.flatMap(result => result.status === "fulfilled" ? [result.value] : []) };
+  return { observedAt, entries: results.flatMap(result => result.status === "fulfilled" ? [result.value] : []) };
 }
 
-function formatFixture({ entries }: DemoFixture) {
+function formatFixture({ observedAt, entries }: DemoFixture) {
   const rows = entries.map(({ ticks, seasonRatings, ...fields }) => {
     const lines = Object.entries(fields).map(([key, value]) => `      "${key}": ${JSON.stringify(value)}`);
     for (const [key, values] of Object.entries({ seasonRatings, ticks })) {
@@ -158,7 +160,7 @@ function formatFixture({ entries }: DemoFixture) {
     }
     return `    {\n${lines.join(",\n")}\n    }`;
   });
-  return `{\n  "entries": [\n${rows.join(",\n")}\n  ]\n}\n`;
+  return `{\n  "observedAt": ${JSON.stringify(observedAt)},\n  "entries": [\n${rows.join(",\n")}\n  ]\n}\n`;
 }
 
 if (import.meta.main) {
