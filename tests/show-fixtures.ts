@@ -1,7 +1,7 @@
 // Shared fixtures for the show page's view tests (F5 slice 5). Names, ids and dates are made up (no TMDB data in git).
 import type { entries } from "@/lib/db/schema";
 import type { RatingCell } from "@/lib/rating-columns";
-import type { ShowSeasonRead, TickObservation } from "@/lib/dal";
+import type { ShowSeasonRead, TickObservation, SeasonRatingObservation } from "@/lib/dal";
 import type { ShowView } from "@/app/shows/[id]/types";
 
 export const seasonFetchedAt = new Date("2026-12-12");
@@ -42,18 +42,21 @@ export const specialsList = [episode(0, 1, "Behind the Folds", "2021-12-15")];
 
 const tick = ({ id, seasonNumber, episodeNumber }: Episode) => ({ tmdbEpisodeId: id, seasonNumber, episodeNumber });
 
+export const pageCoverage = (ticks: ShowView["ticks"], observedAt = seasonFetchedAt): TickObservation[] =>
+  ticks.map(tick => ({ tmdbEpisodeId: tick.tmdbEpisodeId, tick, observedAt }));
 export const tickCoverage = (episodes: Episode[], observedAt = seasonFetchedAt): TickObservation[] =>
-  episodes.map(one => ({ tmdbEpisodeId: one.id, tick: tick(one), observedAt }));
+  pageCoverage(episodes.map(tick), observedAt);
 export const untickCoverage = (ids: number[]): TickObservation[] =>
   ids.map(tmdbEpisodeId => ({ tmdbEpisodeId, tick: null, observedAt: null }));
 export const readCoverage = (episodes: Episode[], observedAt: Date | null = seasonFetchedAt): TickObservation[] =>
-  episodes.map(one => ({ tmdbEpisodeId: one.id, tick: one.savedTick ?? (one.aired && one.ticked ? tick(one) : null), observedAt }));
+  episodes.map(one => ({ tmdbEpisodeId: one.id, tick: one.savedTick ?? (one.aired && one.ticked ? tick(one) : null), observedAt: one.ticked || one.savedTick ? observedAt : null }));
+export const seasonRatingObservation = (id: number, rating: number | null, observedAt = seasonFetchedAt): SeasonRatingObservation => ({ id, rating, observedAt });
 export const allAired = [...seasonOne, ...seasonTwo.filter(one => one.aired)];
 
 /** Watching, partly ticked: S1 complete (folded), S2 open with the next episode (S2E3), S3 unaired, one special. */
 export const watching: ShowView = {
   coverage: tickCoverage([...seasonOne, ...seasonTwo.slice(0, 2)]),
-  catalogueAt: seasonFetchedAt, completeAt: seasonFetchedAt, seasonCount: 3,
+  catalogueAt: seasonFetchedAt, completeAt: seasonFetchedAt, seasonCount: 3, seasonCountAt: seasonFetchedAt,
   header: {
     id: SHOW_ID, mediaType: "tv", tmdbId: 98124002, status: "watching", rating: 91, progressRevision: 1, headerRevision: 0,
     updatedAt: new Date("2026-12-12T00:00:00Z"),
@@ -62,11 +65,11 @@ export const watching: ShowView = {
       posterUrl: "https://image.tmdb.org/t/p/w500/folded-street.jpg", stillUrl: null },
   },
   seasons: [
-    { id: 701, seasonNumber: 1, name: "Season 1", episodeCount: 3, airedCount: 3, airDate: "2022-02-17", aired: true, rating: 88 },
-    { id: 702, seasonNumber: 2, name: "Season 2", episodeCount: 4, airedCount: 3, airDate: "2025-01-16", aired: true, rating: null },
-    { id: 703, seasonNumber: 3, name: "Season 3", episodeCount: 0, airedCount: 0, airDate: null, aired: false, rating: null },
+    { id: 701, seasonNumber: 1, name: "Season 1", episodeCount: 3, airedCount: 3, airDate: "2022-02-17", aired: true, rating: 88, savedRating: 88, ratingObservedAt: seasonFetchedAt },
+    { id: 702, seasonNumber: 2, name: "Season 2", episodeCount: 4, airedCount: 3, airDate: "2025-01-16", aired: true, rating: null, savedRating: null, ratingObservedAt: seasonFetchedAt },
+    { id: 703, seasonNumber: 3, name: "Season 3", episodeCount: 0, airedCount: 0, airDate: null, aired: false, rating: null, savedRating: null, ratingObservedAt: seasonFetchedAt },
   ],
-  specials: { id: 700, seasonNumber: 0, name: "Specials", episodeCount: 1, airDate: "2021-12-15", aired: true, rating: null },
+  specials: { id: 700, seasonNumber: 0, name: "Specials", episodeCount: 1, airDate: "2021-12-15", aired: true, rating: null, savedRating: null, ratingObservedAt: seasonFetchedAt },
   openSeason: { seasonNumber: 2, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonTwo },
   ticks: [...seasonOne, ...seasonTwo.slice(0, 2)].map(tick),
   progress: "S2E2",
@@ -99,7 +102,7 @@ export const watchlist: ShowView = {
   ...watching,
   coverage: [],
   header: { ...watching.header, status: "watchlist", rating: null },
-  seasons: watching.seasons.map((season) => ({ ...season, rating: null })),
+  seasons: watching.seasons.map((season) => ({ ...season, rating: null, savedRating: null, ratingObservedAt: seasonFetchedAt })),
   openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonOne.map((one) => ({ ...one, ticked: false })) },
   ticks: [],
   progress: null,
@@ -125,7 +128,7 @@ export const finished: ShowView = {
 export const oneSeason: ShowView = {
   ...watching,
   coverage: tickCoverage(seasonOne), seasonCount: 1,
-  seasons: [{ id: 801, seasonNumber: 1, name: "Season 1", episodeCount: 4, airedCount: 4, airDate: "2022-02-17", aired: true, rating: null }],
+  seasons: [{ id: 801, seasonNumber: 1, name: "Season 1", episodeCount: 4, airedCount: 4, airDate: "2022-02-17", aired: true, rating: null, savedRating: null, ratingObservedAt: seasonFetchedAt }],
   specials: null,
   openSeason: {
     seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false,
@@ -151,7 +154,7 @@ export const tmdbDown: ShowView = {
 };
 
 export const seasonReadFields = {
-  seasonCount: 3,
+  seasonCount: 3, seasonCountAt: seasonFetchedAt,
   status: watching.header.status, updatedAt: watching.header.updatedAt,
   headerRevision: watching.header.headerRevision, rating: watching.header.rating, take: watching.header.take,
 };
@@ -178,7 +181,7 @@ export const rated: ShowView = {
   },
 };
 
-export const seasonOneRead: ShowSeasonRead = { ...seasonReadFields, seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 1, episodes: ratedOne, coverage: readCoverage(ratedOne) };
+export const seasonOneRead: ShowSeasonRead = { ...seasonReadFields, seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 1, episodes: ratedOne, coverage: readCoverage(ratedOne), seasonRating: seasonRatingObservation(701, 88) };
 
 export function favourites(episodeId: number | null, seasonId: number | null) {
   const one = [...seasonOne, ...seasonTwo].find(episode => episode.id === episodeId);

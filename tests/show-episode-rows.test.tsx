@@ -9,7 +9,7 @@ import {
 } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
-import { seasonOne, seasonTwo, SHOW_ID, specialsList, watching, watchlist, seasonFetchedAt, seasonReadFields, tickCoverage, allAired, readCoverage, untickCoverage } from "./show-fixtures";
+import { seasonOne, seasonTwo, SHOW_ID, specialsList, watching, watchlist, seasonFetchedAt, seasonReadFields, tickCoverage, allAired, readCoverage, untickCoverage, pageCoverage } from "./show-fixtures";
 import { renderShow } from "./render-show";
 
 vi.mock("@/app/actions/entries", async () => (await import("./show-action-mocks")).mockShowActions());
@@ -141,7 +141,7 @@ test("AC11b: each row offers only the actions that would change something (fine 
 });
 
 test("AC11b: an unticked row before a ticked one offers both actions", async () => {
-  const gap: ShowView = { ...watching, ticks: [...seasonOne, seasonTwo[1]].map(tick) }; // S2E1 unticked, S2E2 ticked
+  const gap: ShowView = { ...watching, coverage: pageCoverage([...seasonOne, seasonTwo[1]].map(tick)), ticks: [...seasonOne, seasonTwo[1]].map(tick) }; // S2E1 unticked, S2E2 ticked
   await renderShow(gap);
 
   expect(button("Tick Up to Here, S2E1")).toBeTruthy();
@@ -216,7 +216,7 @@ test("AC11b: on touch, a \"⋯\" button opens the row's actions as a menu", asyn
 // ---------- AC11l: Tick Up to Season ----------
 
 test("Season 2 offers only Tick Up to Season if an aired Season 1 episode is unticked", async () => {
-  await renderShow({ ...watching, ticks: watching.ticks.slice(1) });
+  await renderShow({ ...watching, coverage: pageCoverage(watching.ticks.slice(1)), ticks: watching.ticks.slice(1) });
 
   expect(button("Tick Up to Season 2")).toBeTruthy();
   expect(noButton("Mark Season 2 Watched")).toBeNull();
@@ -272,9 +272,10 @@ test("AC11l: on a later season, Tick Up to Season sits first in the tools and ti
 // ---------- AC13: an open season's list stays on screen ----------
 
 test("AC13: after unticking all of an open season, its list stays when the refreshed page opens another", async () => {
-  untick.mockResolvedValue({ coverage: untickCoverage(seasonTwo.slice(0, 2).map(one => one.id)), ok: true, entry: entry() });
+  untick.mockResolvedValueOnce({ coverage: untickCoverage([seasonTwo[0].id]), ok: true, entry: entry() })
+    .mockResolvedValueOnce({ coverage: untickCoverage([seasonTwo[1].id]), ok: true, entry: entry() });
   // S1E1 ticked, S2E1–E2 ticked: Season 2 holds the next episode and is open.
-  const before: ShowView = { ...watching, ticks: [seasonOne[0], ...seasonTwo.slice(0, 2)].map(tick) };
+  const before: ShowView = { ...watching, coverage: pageCoverage([seasonOne[0], ...seasonTwo.slice(0, 2)].map(tick)), ticks: [seasonOne[0], ...seasonTwo.slice(0, 2)].map(tick) };
   const { user, rerender } = await renderShow(before);
 
   await user.click(box("S2E1 · Second Draft"));
@@ -285,7 +286,7 @@ test("AC13: after unticking all of an open season, its list stays when the refre
     ...before,
     header: { ...before.header, progressRevision: 3 },
     openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonOne.map((one, i) => ({ ...one, ticked: i === 0 })) },
-    ticks: [tick(seasonOne[0])],
+    coverage: pageCoverage([tick(seasonOne[0])]), ticks: [tick(seasonOne[0])],
     progress: "S1E1",
     nextEpisode: { id: seasonOne[1].id, seasonNumber: 1, episodeNumber: 2, name: "Folded Corners" },
     tickedCount: 1,
@@ -309,7 +310,7 @@ test("AC13: Tick Up to Here on S2E2 with Season 1 open keeps Season 1's list", a
     ...watchlist,
     header: { ...watchlist.header, status: "watching", progressRevision: 2 },
     openSeason: { seasonNumber: 2, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonTwo.map((one, i) => ({ ...one, ticked: i < 2 })) },
-    ticks: [...seasonOne, ...seasonTwo.slice(0, 2)].map(tick),
+    coverage: pageCoverage([...seasonOne, ...seasonTwo.slice(0, 2)].map(tick)), ticks: [...seasonOne, ...seasonTwo.slice(0, 2)].map(tick),
     progress: "S2E2",
     nextEpisode: { id: seasonTwo[2].id, seasonNumber: 2, episodeNumber: 3, name: "Attic Window" },
     tickedCount: 5,

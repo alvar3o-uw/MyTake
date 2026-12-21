@@ -14,8 +14,7 @@ import type { ShowView } from "@/app/shows/[id]/types";
 import { markWatched } from "./mark-watched";
 import {
   finished, oneSeason, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, specialsList, tmdbDown, watchedNewSeason, watching, watchlist,
-  seasonReadFields, tickCoverage, untickCoverage, readCoverage, allAired,
-} from "./show-fixtures";
+  seasonReadFields, tickCoverage, untickCoverage, readCoverage, allAired, pageCoverage, seasonRatingObservation } from "./show-fixtures";
 import { renderShow } from "./render-show";
 
 vi.mock("@/app/actions/entries", async () => (await import("./show-action-mocks")).mockShowActions());
@@ -220,7 +219,7 @@ test("a save that succeeds keeps the change until the refreshed page has it", as
   expect(box("S2E3 · Attic Window").checked).toBe(true);
   const refreshed: ShowView = {
     ...watching,
-    ticks: [...watching.ticks, { tmdbEpisodeId: 1203, seasonNumber: 2, episodeNumber: 3 }],
+    coverage: pageCoverage([...watching.ticks, { tmdbEpisodeId: 1203, seasonNumber: 2, episodeNumber: 3 }]), ticks: [...watching.ticks, { tmdbEpisodeId: 1203, seasonNumber: 2, episodeNumber: 3 }],
     progress: "S2E3", tickedCount: 6, nextEpisode: null,
   };
   await act(async () => rerender(<ShowScreen show={refreshed} />));
@@ -314,7 +313,7 @@ test("rating a season: the 0.0–10.0 check, then pending, then saved", async ()
   const saveButton = screen.getByRole("button", { name: "Save" });
   expect(saveButton.getAttribute("aria-busy")).toBe("true");
 
-  await act(async () => save.resolve({ ok: true, entry: entry() }));
+  await act(async () => save.resolve({ ok: true, entry: entry(), seasonRating: seasonRatingObservation(702, 87) }));
   expect(screen.getByRole("button", { name: /Season 2 Rating 8\.7/ })).toBeTruthy();
 });
 
@@ -382,7 +381,7 @@ test.each([
   { scenario: "one unticked episode", show: watching, description: "This ticks the 1 remaining aired episode." },
   {
     scenario: "one unticked episode in a folded season and one in an open season",
-    show: { ...watching, ticks: watching.ticks.slice(1) },
+    show: { ...watching, coverage: pageCoverage(watching.ticks.slice(1)), ticks: watching.ticks.slice(1) },
     description: "This ticks the 2 remaining aired episodes.",
   },
   {

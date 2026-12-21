@@ -35,7 +35,7 @@ export type RatingControls = {
   nameOf: (episode: EpisodeRef) => string | null;
   /** The input opened: the page may read the episode's season for its name. */
   onOpen: (episode: EpisodeRef) => void;
-  beginRating: (episode: EpisodeRef, rating: number | null) => (entry: SavedEntry | null) => void;
+  beginRating: (episode: EpisodeRef, rating: number | null) => (result: Extract<RateResult, { ok: true }> | null) => void;
   onFavourite: (entry: FavouriteEntry) => void;
 };
 export const RatingContext = createContext<RatingControls | null>(null);
@@ -124,7 +124,7 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
     const finish = controls.beginRating(episode, parsed.kind === "valid" ? parsed.tenths : null);
     startSave(async () => {
       const result = await rateEpisodeAction(form).catch(() => null);
-      finish(result?.ok ? result.entry : null);
+      finish(result?.ok ? result : null);
       startSave(() => {
         if (!result?.ok) return setError(result?.error === "invalid-input" ? STALE_PAGE : CANT_SAVE);
         onSaved?.();

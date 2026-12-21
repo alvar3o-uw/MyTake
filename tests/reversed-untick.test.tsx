@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { tickEpisodeAction, untickEpisodeAction, untickFromHereAction } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
-import { seasonTwo, SHOW_ID, watching, tickCoverage, untickCoverage } from "./show-fixtures";
+import { seasonTwo, SHOW_ID, watching, tickCoverage, untickCoverage, pageCoverage } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
   tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), untickFromHereAction: vi.fn(),
@@ -48,7 +48,7 @@ test.each(["Untick", "Untick from Here"] as const)("%s replying last keeps the a
     // The refreshed page can catch up even before the older Untick's reply arrives.
     await act(async () => rerender(<ShowScreen show={{
       ...watching, header: { ...watching.header, progressRevision: newer.progressRevision, updatedAt: newer.updatedAt },
-      ticks: watching.ticks.filter(({ tmdbEpisodeId }) => kind === "Untick" || tmdbEpisodeId !== seasonTwo[1].id),
+      coverage: pageCoverage(watching.ticks.filter(({ tmdbEpisodeId }) => kind === "Untick" || tmdbEpisodeId !== seasonTwo[1].id)), ticks: watching.ticks.filter(({ tmdbEpisodeId }) => kind === "Untick" || tmdbEpisodeId !== seasonTwo[1].id),
     }} />));
     expect.soft(episode().checked).toBe(true);
   } finally {

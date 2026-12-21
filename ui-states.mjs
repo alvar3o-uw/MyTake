@@ -101,7 +101,17 @@ const statusPick = (label) => `main .show-status [role="group"] button:has-text(
 // F5b slice U2's helpers: a server action's reply streamed as next dev does (as staleConfirm): the rating saved alone,
 // and Watching refused on a caught-up show. Mocked, so the seeded shows stay as they are.
 const actionReply = (body) => ['0:{"a":"$@1","q":"","i":true,"b":"development"}', `1:${JSON.stringify(body)}`, ""].join("\n");
-const fieldSaved = actionReply({ ok: true, entry: { id: "00000000-0000-4000-8000-000000000000", mediaType: "tv", status: "watching", rating: null, take: null } });
+const showEntryReply = {
+  id: "00000000-0000-4000-8000-000000000000", userId: "00000000-0000-4000-8000-000000000001",
+  mediaType: "tv", tmdbId: 1, status: "watching", rating: null, take: null,
+  progressRevision: 1, headerRevision: 1, sweepNewSeason: null,
+  createdAt: "$D2026-12-12T00:00:00.000Z", updatedAt: "$D2026-12-12T00:00:00.000Z",
+  favouriteEpisodeTmdbId: null, favouriteEpisodeSeason: null, favouriteEpisodeNumber: null,
+  favouriteEpisodeName: null, favouriteEpisodeVerifiedAt: null, favouriteEpisodeObservedAt: null, favouriteEpisodeMissing: null,
+  favouriteSeasonTmdbId: null, favouriteSeasonNumber: null, favouriteSeasonVerifiedAt: null,
+  favouriteSeasonObservedAt: null, favouriteSeasonMissing: null,
+};
+const fieldSaved = actionReply({ ok: true, entry: { ...showEntryReply, progressRevision: 0 } });
 const caughtUp = actionReply({ ok: false, error: "caught-up" });
 const ring = "main button.show-ring";
 // F6 slice 4's helpers: the Ratings tab, Severance's first rated cell (S1E1, 8.2 in the seed), S2E4's tick (rated 9.6),
@@ -117,7 +127,8 @@ const untickConfirm = actionReply({
 });
 const seasonTie = actionReply({
   ok: true,
-  entry: { id: "00000000-0000-4000-8000-000000000000", mediaType: "tv", status: "watching", rating: 91, take: null, progressRevision: 1 },
+  entry: { ...showEntryReply, rating: 91, headerRevision: 0 },
+  seasonRating: { id: 2, rating: 88, observedAt: "$D2026-12-12T00:00:00.000Z" },
   seasonTie: { progressRevision: 1, seasons: [{ seasonNumber: 1, tmdbSeasonId: 1 }, { seasonNumber: 2, tmdbSeasonId: 2 }] },
 });
 

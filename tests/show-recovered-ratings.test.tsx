@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { loadShowSeasonAction, rateEpisodeAction } from "@/app/actions/entries";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { renderShow } from "./render-show";
-import { seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, seasonReadFields, ratedEntry, favourites, cell, readCoverage, tickCoverage } from "./show-fixtures";
+import { seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, seasonReadFields, ratedEntry, favourites, cell, readCoverage, tickCoverage, pageCoverage } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", async () => ({
   ...(await import("./show-action-mocks")).mockShowActions(),
@@ -56,7 +56,7 @@ test("AC3 a season recovered on demand supplies its Ratings column and saved rat
 test("AC6 a hidden favourite copy has no star on its usable read-only rating", async () => {
   const { user } = await renderShow({
     ...tmdbDown,
-    ticks: [{ tmdbEpisodeId: 21, seasonNumber: 2, episodeNumber: 28 }],
+    coverage: pageCoverage([{ tmdbEpisodeId: 21, seasonNumber: 2, episodeNumber: 28 }]), ticks: [{ tmdbEpisodeId: 21, seasonNumber: 2, episodeNumber: 28 }],
     tickedCount: 1,
     ratingsGrid: {
       source: "copies",

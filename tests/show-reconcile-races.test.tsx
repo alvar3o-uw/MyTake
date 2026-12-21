@@ -7,7 +7,7 @@ import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { confirmWrite, emptyReconciliation, receivePage, reconcile } from "@/app/shows/[id]/reconcile";
 import { renderShow } from "./render-show";
-import { finished, SHOW_ID, watching, ratedEntry as entry, favourites, rated, ratedOne, ratedTwo, rate, cell, seasonOneRead, untickCoverage, tickCoverage } from "./show-fixtures";
+import { finished, SHOW_ID, watching, ratedEntry as entry, favourites, rated, ratedOne, ratedTwo, rate, cell, seasonOneRead, untickCoverage, tickCoverage, pageCoverage, seasonRatingObservation } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", async () => ({
   ...(await import("./show-action-mocks")).mockShowActions(),
@@ -147,8 +147,8 @@ test("a Watchlist revision received from another tab must clear old season obser
   const reset: ShowView = {
     ...rated,
     header: { ...rated.header, headerRevision: 1, status: "watchlist", rating: null, take: null, progressRevision: 2, updatedAt: movedAt },
-    ticks: [], progress: null, tickedCount: 0, airedCount: null,
-    seasons: rated.seasons.map(season => ({ ...season, rating: null,
+    coverage: pageCoverage([]), ticks: [], progress: null, tickedCount: 0, airedCount: null,
+    seasons: rated.seasons.map(season => ({ ...season, rating: null, savedRating: null,
       ...(season.seasonNumber === 1 ? { aired: false, airedCount: null } : {}) })),
     nextEpisode: { id: 1201, seasonNumber: 2, episodeNumber: 1, name: ratedTwo[0].name },
     openSeason: { ...rated.openSeason!, episodes: resetEpisodes },
@@ -205,6 +205,7 @@ test("a season read observing Watchlist clears the whole show even before a page
   const resetRead = {
     ...seasonOneRead, progressRevision: 2, watchlistAt: resetAt, status: "watchlist" as const, updatedAt: resetAt, headerRevision: 1, rating: null, take: null,
     episodes: ratedOne.map(one => ({ ...one, rating: null, ticked: false })),
+    coverage: untickCoverage(ratedOne.map(one => one.id)), seasonRating: seasonRatingObservation(701, null, resetAt),
   };
   loadSeason.mockResolvedValueOnce(resetRead);
   setStatus.mockResolvedValueOnce({ coverage: [], ok: true, entry: entry({
@@ -223,10 +224,10 @@ test("a season read observing Watchlist clears the whole show even before a page
 
 test("AC1 an older season-rating confirmation cannot overwrite a newer page observation", () => {
   const newer = { ...rated, header: { ...rated.header, ...entry({ progressRevision: 4 }) },
-    seasons: rated.seasons.map(season => season.id === 701 ? { ...season, rating: 75 } : season) };
+    seasons: rated.seasons.map(season => season.id === 701 ? { ...season, rating: 75, savedRating: 75 } : season) };
   const observed = receivePage(emptyReconciliation, newer);
   const late = confirmWrite(observed, {
-    kind: "season-rating", id: 701, value: 82, entry: entry({ progressRevision: 3 }),
+    kind: "season-rating", id: 701, value: 82, entry: entry({ progressRevision: 3 }), observation: seasonRatingObservation(701, 82),
   });
   expect(reconcile(newer, late).seasonRating(newer.seasons[0])).toBe(75);
 });

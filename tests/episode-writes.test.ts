@@ -652,7 +652,7 @@ test("L1 AC1 failed and no-op progress writes leave the status and revision alon
   const saved = await ticks(id);
   failSecondSeason();
 
-  expect(await dal.tickEpisode({ id, ...first })).toEqual({ ok: true, entry, coverage: [{ tmdbEpisodeId: 1100, tick: { tmdbEpisodeId: 1100, seasonNumber: 1, episodeNumber: 1 }, observedAt: saved[0].verifiedAt }] });
+  expect(await dal.tickEpisode({ id, ...first })).toEqual({ ok: true, entry, coverage: [{ tmdbEpisodeId: 1100, tick: { tmdbEpisodeId: 1100, seasonNumber: 1, episodeNumber: 1 }, observedAt: expect.any(Date) }] });
   expect(await dal.untickEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 1101 })).toEqual({ ok: true, entry, coverage: [{ tmdbEpisodeId: 1101, tick: null, observedAt: null }] });
   expect(await dal.tickEpisode({ id, ...last })).toEqual(unavailable);
   expect(await dal.getEntry(id)).toMatchObject(entry);
@@ -994,7 +994,7 @@ test.each(["watching", "watched"] as const)("F6 AC1 saves integer tenths on a %s
   expect(after).toHaveLength(status === "watching" ? 1 : before.length);
   expect(after[0]).toMatchObject({ entryId: id, userId: entry.userId, tmdbEpisodeId: 1100, rating: 85 });
   if (before.length) expect(after[0]).toEqual({ ...before[0], rating: 85 });
-  expect(await dal.rateEpisode(fields)).toEqual(saved);
+  expect(await dal.rateEpisode(fields)).toEqual({ ...saved, coverage: [{ tmdbEpisodeId: 1100, tick: { tmdbEpisodeId: 1100, seasonNumber: 1, episodeNumber: 1 }, observedAt: expect.any(Date) }] });
   expect(await ticks(id)).toEqual(after);
   expect(revalidatePath.mock.calls).toEqual([["/library"], [`/shows/${id}`]]);
 });

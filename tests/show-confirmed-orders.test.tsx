@@ -2,14 +2,14 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import {
   loadShowSeasonAction, rateEpisodeAction, rateSeasonAction, saveEntryFieldAction,
-  setFavouriteSeasonAction, setShowStatusAction, tickEpisodeAction, untickFromHereAction,
+  setFavouriteSeasonAction, setShowStatusAction, tickEpisodeAction, tickUpToSeasonAction, untickFromHereAction,
 } from "@/app/actions/entries";
 import { confirmWrite, emptyReconciliation, receivePage, receiveRead, reconcile, retirePending, type Confirmation, type Change } from "@/app/shows/[id]/reconcile";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
 import type { ShowSeasonRead } from "@/lib/dal";
 import { renderShow } from "./render-show";
-import { episode, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, cell, ratedEntry, favourites as favouriteFields, rated, ratedTwo, readCoverage, tickCoverage, untickCoverage } from "./show-fixtures";
+import { episode, oneSeason, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, cell, ratedEntry, favourites as favouriteFields, rated, ratedTwo, readCoverage, tickCoverage, untickCoverage, pageCoverage, seasonRatingObservation } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", async () => ({
   ...(await import("./show-action-mocks")).mockShowActions(),
@@ -43,10 +43,10 @@ const blank = (ones: Episode[]) => ones.map(one => ({ ...one, rating: null, tick
 const resetPage: ShowView = {
   ...catalogue,
   header: { ...catalogue.header, ...version(2), headerRevision: 2, status: "watchlist", rating: null, take: null },
-  ticks: [], tickedCount: 0, progress: null,
+  coverage: pageCoverage([]), ticks: [], tickedCount: 0, progress: null,
   nextEpisode: seasonOne[0],
   openSeason: { seasonNumber: 1, unavailable: false, fetchedAt: seasonFetchedAt, episodes: blank(seasonOne) },
-  seasons: catalogue.seasons.map(one => ({ ...one, rating: null })),
+  seasons: catalogue.seasons.map(one => ({ ...one, rating: null, savedRating: null })),
   ratingsGrid: { source: "catalogue", columns: [column(1, blank(seasonOne)), column(2, blank(seasonTwo))],
     favouriteEpisode: null, favouriteSeason: null },
 };
@@ -55,7 +55,7 @@ function saved(revision: number, fields: NonNullable<Parameters<typeof ratedEntr
   return ratedEntry({ ...version(revision), ...favouriteFields(episodeId, seasonId), ...fields });
 }
 const read = (number: number, episodes: Episode[], progressRevision: number, fetchedAt = seasonFetchedAt): ShowSeasonRead => ({
-  seasonNumber: number, episodes, progressRevision, fetchedAt, unavailable: false, coverage: readCoverage(episodes, fetchedAt), seasonCount: 3,
+  seasonNumber: number, episodes, progressRevision, fetchedAt, unavailable: false, coverage: readCoverage(episodes, fetchedAt), seasonCount: 3, seasonCountAt: fetchedAt,
   status: "watching" as const, updatedAt: stamp(progressRevision - 1), headerRevision: 0, rating: catalogue.header.rating, take: catalogue.header.take,
 });
 
@@ -82,6 +82,9 @@ test("a confirmed Clear cannot resurrect from an old read on a later partial pag
   await user.click(tab("Ratings"));
   const onRatings = screen.queryByRole("button", { name: "S1E1, 8.2" }) !== null;
   expect({ onSeasons, onRatings }).toEqual({ onSeasons: false, onRatings: false });
+  expect(button("S1E1, not rated")).toBeTruthy();
+  await user.click(tab("Seasons"));
+  expect(button("Rate S1E1")).toBeTruthy();
 });
 
 test.each(["rating", "take"] as const)("a held old header %s save must stay cleared after Watchlist and Watching", async field => {
@@ -128,7 +131,7 @@ test("the older outage page must not restore reset progress in the summary", asy
   await act(async () => rerender(<ShowScreen show={restarted} />));
   expect(screen.getByRole("heading", { name: "Not Started Yet" })).toBeTruthy();
   const oldOutage: ShowView = {
-    ...tmdbDown, header: catalogue.header, ticks: catalogue.ticks, tickedCount: 5, progress: catalogue.progress,
+    ...tmdbDown, header: catalogue.header, coverage: pageCoverage(catalogue.ticks), ticks: catalogue.ticks, tickedCount: 5, progress: catalogue.progress,
     ratingsGrid: { ...catalogue.ratingsGrid, source: "copies", columns: [
       column(1, [ratedOne[0]]), column(2, [ratedTwo[0]]),
     ] },
@@ -151,7 +154,7 @@ test("Watched must supersede an older pending Untick from Here for a folded, unr
   const initial: ShowView = {
     ...watching, seasons: [...watching.seasons.slice(0, 2), seasonThreeSummary],
     openSeason: { seasonNumber: 3, unavailable: false, fetchedAt: seasonFetchedAt, episodes: thirdSeason },
-    ticks: [...watching.ticks, tick(thirdSeason[0])], nextEpisode: thirdSeason[1], progress: "S3E1",
+    coverage: pageCoverage([...watching.ticks, tick(thirdSeason[0])]), ticks: [...watching.ticks, tick(thirdSeason[0])], nextEpisode: thirdSeason[1], progress: "S3E1",
     airedCount: 8, tickedCount: 6,
     ratingsGrid: { ...watching.ratingsGrid, columns: [column(1, seasonOne), column(2, seasonTwo), column(3, thirdSeason)] },
   };
@@ -159,7 +162,7 @@ test("Watched must supersede an older pending Untick from Here for a folded, unr
   const deleted = initial.ticks.filter(one => one.tmdbEpisodeId !== seasonOne[0].id).map(one => one.tmdbEpisodeId);
   const watchedPage: ShowView = {
     ...initial, header: { ...initial.header, ...version(3), status: "watched" },
-    ticks: allAired.map(tick), progress: "S3E2", tickedCount: 8, nextEpisode: null,
+    coverage: pageCoverage(allAired.map(tick)), ticks: allAired.map(tick), progress: "S3E2", tickedCount: 8, nextEpisode: null,
     openSeason: { ...initial.openSeason!, episodes: thirdSeason.map(one => ({ ...one, ticked: true })) },
   };
   const { user, rerender } = await renderShow(initial);
@@ -255,7 +258,7 @@ test("an older season rating must not reopen a superseded tie choice", async () 
     await user.click(button("Favourite Season 1"));
     await waitFor(() => expect(pressed("Favourite Season 1")).toBe("true"));
   } finally {
-    await act(async () => hold.resolve({ ok: true, entry: saved(2, {}, 1201, null),
+    await act(async () => hold.resolve({ ok: true, entry: saved(2, {}, 1201, null), seasonRating: seasonRatingObservation(702, 88),
       seasonTie: { progressRevision: 2, seasons: [{ seasonNumber: 1, tmdbSeasonId: 701 }, { seasonNumber: 2, tmdbSeasonId: 702 }] },
     }));
   }
@@ -308,7 +311,7 @@ test("an unrelated confirmed Clear cannot cancel a still-pending Watched status 
 });
 
 test("a displayed tie choice refused by the server closes with the save failure", async () => {
-  vi.mocked(rateSeasonAction).mockResolvedValueOnce({ ok: true, entry: saved(2, {}, 1201, null),
+  vi.mocked(rateSeasonAction).mockResolvedValueOnce({ ok: true, entry: saved(2, {}, 1201, null), seasonRating: seasonRatingObservation(702, 88),
     seasonTie: { progressRevision: 2, seasons: [{ seasonNumber: 1, tmdbSeasonId: 701 }, { seasonNumber: 2, tmdbSeasonId: 702 }] },
   });
   vi.mocked(setFavouriteSeasonAction).mockResolvedValueOnce({ ok: false, error: "stale-progress" });
@@ -359,7 +362,7 @@ test.each([false, true])("an older catalogue position cannot erase the saved tic
 
 test.each([false, true])("a successful tick observes both favourite IDs (newer first: %s)", newerFirst => {
   const older: Confirmation = { kind: "favourites", entry: saved(2, {}, 1201, 702) };
-  const newer: Confirmation = { kind: "progress", entry: saved(4, { status: "watched" }, 1202, 701),
+  const newer: Confirmation = { kind: "progress", coverage: tickCoverage([seasonTwo[2]]), entry: saved(4, { status: "watched" }, 1202, 701),
     change: { kind: "tick", episodes: [seasonTwo[2]] } };
   let state = receivePage(emptyReconciliation, catalogue);
   for (const write of newerFirst ? [newer, older] : [older, newer]) state = confirmWrite(state, write);
@@ -379,7 +382,7 @@ test.each([false, true])("a restart read wins over a reset read (newer first: %s
 });
 
 test("a newer page supersedes a displayed tie before another choice can be made", async () => {
-  vi.mocked(rateSeasonAction).mockResolvedValueOnce({ ok: true, entry: saved(2, {}, 1201, null),
+  vi.mocked(rateSeasonAction).mockResolvedValueOnce({ ok: true, entry: saved(2, {}, 1201, null), seasonRating: seasonRatingObservation(702, 88),
     seasonTie: { progressRevision: 2, seasons: [{ seasonNumber: 1, tmdbSeasonId: 701 }, { seasonNumber: 2, tmdbSeasonId: 702 }] },
   });
   const initial = { ...catalogue, ratingsGrid: { ...catalogue.ratingsGrid, favouriteSeason: null } };
@@ -398,12 +401,12 @@ test("an earlier confirmed Untick followed by Watched leaves all ticks checked",
   const before = receivePage(emptyReconciliation, catalogue);
   let state = { ...before, pending: new Map<symbol, Change>([[old, untick], [mark, watched]]) } as typeof before;
   const removed: Change = { kind: "untick", ids: catalogue.ticks.slice(1).map(one => one.tmdbEpisodeId) };
-  state = retirePending(state, old, removed);
-  state = confirmWrite(state, { kind: "progress", change: removed, entry: saved(2) });
-  state = retirePending(state, mark, watched);
-  state = confirmWrite(state, { kind: "progress", change: watched, entry: saved(3, { status: "watched" }) });
+  state = retirePending(state, old, removed, untickCoverage(removed.ids));
+  state = confirmWrite(state, { kind: "progress", change: removed, entry: saved(2), coverage: untickCoverage(removed.ids) });
+  state = retirePending(state, mark, watched, tickCoverage([...seasonOne, ...seasonTwo.filter(one => one.aired)]));
+  state = confirmWrite(state, { kind: "progress", change: watched, entry: saved(3, { status: "watched" }), coverage: tickCoverage([...seasonOne, ...seasonTwo.filter(one => one.aired)]) });
   const page = { ...catalogue, header: { ...catalogue.header, ...version(3), status: "watched" as const },
-    ticks: [...seasonOne, ...seasonTwo.filter(one => one.aired)].map(tick) };
+    coverage: pageCoverage([...seasonOne, ...seasonTwo.filter(one => one.aired)].map(tick)), ticks: [...seasonOne, ...seasonTwo.filter(one => one.aired)].map(tick) };
   expect(reconcile(page, receivePage(state, page)).progress.ticks.size).toBe(6);
   expect(reconcile(page, receivePage(state, page)).progress.status).toBe("watched");
 });
@@ -429,8 +432,8 @@ test("a Watchlist reset clears a header save received before the reset", () => {
 test("a rating Clear arriving after Watched still clears the rating without undoing status", () => {
   let state = receivePage(emptyReconciliation, catalogue);
   const mark: Confirmation = { kind: "progress", change: { kind: "status", status: "watched", episodes: [...seasonOne, ...seasonTwo.filter(one => one.aired)] },
-    entry: saved(3, { status: "watched" }) };
-  const clear: Confirmation = { kind: "episode-rating", episode: ratedTwo[0], value: null, entry: saved(2) };
+    entry: saved(3, { status: "watched" }), coverage: tickCoverage([...seasonOne, ...seasonTwo.filter(one => one.aired)]) };
+  const clear: Confirmation = { kind: "episode-rating", episode: ratedTwo[0], value: null, entry: saved(2), coverage: [] };
   state = confirmWrite(state, mark);
   state = confirmWrite(state, clear);
   const result = reconcile(catalogue, state);
@@ -446,7 +449,7 @@ test.each([false, true])("Ratings keeps the freshest page catalogue when replies
     ...catalogue,
     header: { ...catalogue.header, ...version(2) },
     openSeason: { seasonNumber: 1, unavailable: false, fetchedAt: freshAt, episodes: [...ratedOne, moved] },
-    ticks: catalogue.ticks.map(one => one.tmdbEpisodeId === moved.id ? tick(moved) : one),
+    coverage: pageCoverage(catalogue.ticks.map(one => one.tmdbEpisodeId === moved.id ? tick(moved) : one), freshAt), ticks: catalogue.ticks.map(one => one.tmdbEpisodeId === moved.id ? tick(moved) : one),
     ratingsGrid: { ...catalogue.ratingsGrid, favouriteEpisode: { ...catalogue.ratingsGrid.favouriteEpisode!, seasonNumber: 1, episodeNumber: 4 }, columns: [
       { ...column(1, [...ratedOne, moved]), fetchedAt: freshAt },
       { ...column(2, ratedTwo.slice(1)), fetchedAt: freshAt },
@@ -458,4 +461,161 @@ test.each([false, true])("Ratings keeps the freshest page catalogue when replies
   expect(screen.getAllByRole("button", { name: /9\.6, favourite episode/ }).map(one => one.getAttribute("aria-label")))
     .toEqual(["S1E4, 9.6, favourite episode"]);
   expect(screen.getByText("2 of 6 aired episodes rated")).toBeTruthy();
+});
+
+
+const initialThreeSeasons: ShowView = {
+  ...watching, seasons: [...watching.seasons.slice(0, 2), seasonThreeSummary],
+  openSeason: { seasonNumber: 3, unavailable: false, fetchedAt: seasonFetchedAt, episodes: thirdSeason },
+  coverage: pageCoverage([...watching.ticks, tick(thirdSeason[0])]), ticks: [...watching.ticks, tick(thirdSeason[0])], nextEpisode: thirdSeason[1], progress: "S3E1",
+  airedCount: 8, tickedCount: 6,
+  ratingsGrid: { ...watching.ratingsGrid, columns: [column(1, seasonOne), column(2, seasonTwo), column(3, thirdSeason)] },
+};
+
+test.each([false, true])("Tick Up to Season covers unread episodes across overlapping range Untick replies (newer first: %s)", async newerFirst => {
+  const old = Promise.withResolvers<Awaited<ReturnType<typeof untickFromHereAction>>>();
+  const bulk = Promise.withResolvers<Awaited<ReturnType<typeof tickUpToSeasonAction>>>();
+  vi.mocked(untickFromHereAction).mockReturnValueOnce(old.promise);
+  vi.mocked(tickUpToSeasonAction).mockReturnValueOnce(bulk.promise);
+  vi.mocked(loadShowSeasonAction).mockResolvedValueOnce(read(1, seasonOne, 1));
+  const allAired = [...seasonOne, ...seasonTwo.filter(one => one.aired)];
+  const before = initialThreeSeasons;
+  const confirmed: ShowView = {
+    ...before, header: { ...before.header, progressRevision: 3, updatedAt: stamp(2) },
+    coverage: pageCoverage(allAired.map(tick)), ticks: allAired.map(tick), progress: "S2E3", tickedCount: 6, nextEpisode: thirdSeason[0],
+    openSeason: { ...before.openSeason!, episodes: thirdSeason.map(one => ({ ...one, ticked: false })) },
+  };
+  const { user, rerender } = await renderShow(before);
+  try {
+    await user.click(button("Season 1"));
+    expect(loadShowSeasonAction).toHaveBeenCalledExactlyOnceWith(SHOW_ID, 1);
+    await user.click(button("Untick from Here, S1E2"));
+    expect(untickFromHereAction).toHaveBeenCalledOnce();
+    await user.click(button("Tick Up to Season 2"));
+    expect(tickUpToSeasonAction).toHaveBeenCalledOnce();
+    if (!newerFirst) await act(async () => old.resolve({ ok: true, entry: saved(2, {}, null, null), deletedTmdbEpisodeIds: before.ticks.slice(1).map(t => t.tmdbEpisodeId), coverage: untickCoverage(before.ticks.slice(1).map(t => t.tmdbEpisodeId)) }));
+    await act(async () => bulk.resolve({ ok: true, entry: saved(3, {}, null, null), coverage: tickCoverage(allAired) }));
+    await act(async () => rerender(<ShowScreen show={confirmed} />));
+    const bar = screen.getByRole("progressbar");
+    console.log("R3 bulk tick plus page, with old range reply held", {
+      tickCount: bar.getAttribute("aria-valuenow"), summary: document.querySelector(".show-progress-line")?.textContent,
+    });
+    expect.soft(bar.getAttribute("aria-valuenow")).toBe("6");
+    expect.soft(screen.queryByText("3 of 4 watched · 2025")).toBeTruthy();
+  } finally {
+    await act(async () => {
+      bulk.resolve({ ok: true, entry: saved(3, {}, null, null), coverage: tickCoverage(allAired) });
+      old.resolve({ ok: true, entry: saved(2, {}, null, null), deletedTmdbEpisodeIds: before.ticks.slice(1).map(t => t.tmdbEpisodeId), coverage: untickCoverage(before.ticks.slice(1).map(t => t.tmdbEpisodeId)) });
+    });
+  }
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("6");
+});
+
+test("a newly aired and rated episode read from a folded season updates both summary and Ratings", async () => {
+  const future = episode(3, 1, "Premiere", "2027-02-06");
+  const newlyAired = { ...future, aired: true, airDate: "2026-12-12", ticked: true, rating: 82 };
+  const two = seasonTwo.map(one => ({ ...one, ticked: one.aired }));
+  const fullTicks = [...seasonOne, ...two.filter(one => one.aired)].map(tick);
+  const before: ShowView = {
+    ...watching, header: { ...watching.header, status: "watched" },
+    seasons: [...watching.seasons.slice(0, 2), { ...watching.seasons[2], episodeCount: 1, airedCount: 0, aired: false, airDate: future.airDate }],
+    openSeason: { ...watching.openSeason!, episodes: two }, coverage: pageCoverage(fullTicks), ticks: fullTicks,
+    progress: "S2E3", tickedCount: 6, nextEpisode: null,
+    ratingsGrid: { ...watching.ratingsGrid, columns: [column(1, seasonOne), column(2, two)] },
+  };
+  vi.mocked(loadShowSeasonAction).mockResolvedValueOnce({ ...read(3, [newlyAired], 2, new Date(+seasonFetchedAt + 1000)), status: "watched" });
+  const { user } = await renderShow(before);
+  await user.click(button("Season 3"));
+  expect((await screen.findByRole<HTMLInputElement>("checkbox", { name: "S3E1 · Premiere" })).checked).toBe(true);
+  expect(button("S3E1 Rating, 8.2. Edit Rating")).toBeTruthy();
+  const bar = screen.queryByRole("progressbar");
+  const summary = document.querySelector(".show-progress-line")?.textContent;
+  const count = bar ? Number(bar.getAttribute("aria-valuenow")) : null;
+  const total = bar ? Number(bar.getAttribute("aria-valuemax")) : null;
+  console.log("a newer read added an aired episode", { summary, count,total });
+  expect.soft(summary).toMatch(/^7 (of 7 aired episodes|episodes ticked)/);
+  if (count !== null && total !== null) expect.soft(count).toBeLessThanOrEqual(total);
+  await user.click(tab("Ratings"));
+  const cellControl = screen.queryByRole("button", { name: "S3E1, 8.2" });
+  console.log("newly aired rated cell", cellControl?.getAttribute("aria-label"), screen.queryByText(/of .* aired episodes rated/)?.textContent);
+  expect(cellControl).toBeTruthy();
+});
+
+
+test.each([false, true])("the progress notation follows the current catalogue when a new season is visible (new catalogue first: %s)", async catalogueFirst => {
+  // A fresher catalogue is carried by an older progress revision, as can happen with independent cache versions.
+  const single:ShowView={...oneSeason,header:{...oneSeason.header,progressRevision:3,updatedAt:stamp(3)}};
+  const newEpisode=episode(2,1,"New season premiere","2026-12-12",true);
+  const olderWithNewCatalogue:ShowView={
+    ...single,header:{...single.header,progressRevision:2,updatedAt:stamp(2)},
+    seasons:[...single.seasons,{...watching.seasons[1],episodeCount:1,airedCount:1,airDate:"2026-12-12"}],
+    airedCount:5,seasonCount:2,seasonCountAt:stamp(1000),catalogueAt:stamp(1000),completeAt:stamp(1000),ratingsGrid:{...single.ratingsGrid,columns:[{...column(1,single.openSeason!.episodes),fetchedAt:stamp(1000)},{...column(2,[{...newEpisode,ticked:false}]),fetchedAt:stamp(1000)}]},
+  };
+  vi.mocked(loadShowSeasonAction).mockResolvedValueOnce({ ...read(2,[newEpisode],4,stamp(1000)), seasonCount: 2 });
+  const {user,rerender}=await renderShow(catalogueFirst ? olderWithNewCatalogue : single);
+  await act(async()=>rerender(<ShowScreen show={catalogueFirst ? single : olderWithNewCatalogue}/>));
+  await user.click(button("Season 2"));
+  expect((await screen.findByRole<HTMLInputElement>("checkbox",{name:"S2E1 · New season premiere"})).checked).toBe(true);
+  const heading=document.querySelector(".show-progress-title")?.textContent;
+  console.log("newer season list with retained older one-season progress snapshot",{heading});
+  expect(heading).toBe("Watched Up to S2E1");
+});
+
+
+test("the screenshot recipe can clear the rating", async () => {
+  const {default:states}=await import("../ui-states.mjs");
+  const recipe=states.find(state=>state.name==="show-empty-rating-take")!;
+  const mock = recipe.mock![0];
+  if (!("body" in mock)) throw new Error("Expected a streamed action reply");
+  const reply = JSON.parse(mock.body.split("\n")[1].slice(2));
+  vi.mocked(saveEntryFieldAction).mockResolvedValueOnce(reply);
+  const page:ShowView={...oneSeason,header:{...oneSeason.header,take:null,progressRevision:0,headerRevision:0}};
+  const {user}=await renderShow(page);
+  await user.click(button("Your Rating, 9.1. Edit Rating"));
+  await user.clear(screen.getByRole("textbox",{name:"Your Rating"}));
+  await user.keyboard("{Enter}");
+  await waitFor(()=>expect(saveEntryFieldAction).toHaveBeenCalledOnce());
+  const displayed=screen.queryByRole("button",{name:/^Your Rating,/})?.getAttribute("aria-label");
+  console.log("actual screenshot mock body after changing contract",{displayed,ready:recipe.ready});
+  expect(button("Rate")).toBeTruthy();
+});
+
+test.each([false, true])("Next follows the freshest catalogue even when progress is newer than that page (catalogue first: %s)", async catalogueFirst => {
+  const later = stamp(1000);
+  const remaining = { ...seasonTwo[3], aired: true, airDate: "2026-12-12" };
+  const corrected = [...seasonTwo.slice(0, 2), remaining];
+  const progressPage: ShowView = { ...catalogue, header: { ...catalogue.header, ...version(3) } };
+  const freshCatalogue: ShowView = {
+    ...catalogue, header: { ...catalogue.header, ...version(2) },
+    catalogueAt: later, completeAt: later,
+    coverage: pageCoverage([tick(seasonOne[0])], later), ticks: [tick(seasonOne[0])], tickedCount: 1, progress: "S1E1", nextEpisode: seasonOne[1],
+    openSeason: { ...catalogue.openSeason!, seasonNumber: 1, fetchedAt: later, episodes: [seasonOne[0], ...blank(seasonOne.slice(1))] },
+    seasons: catalogue.seasons.map(season => season.seasonNumber === 2
+      ? { ...season, fetchedAt: later, episodeCount: 3, catalogueEpisodes: corrected.map(({ id, episodeNumber, name, airDate, aired }) => ({ id, episodeNumber, name, airDate, aired })) }
+      : season),
+    ratingsGrid: { ...catalogue.ratingsGrid, columns: [column(1, seasonOne), { ...column(2, corrected), fetchedAt: later }] },
+  };
+  const { rerender } = await renderShow(catalogueFirst ? freshCatalogue : progressPage);
+  await act(async () => rerender(<ShowScreen show={catalogueFirst ? progressPage : freshCatalogue} />));
+  expect(button("Next: S2E4 Margins")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Next: S2E3 Attic Window" })).toBeNull();
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuemax")).toBe("6");
+});
+
+test.each([false, true])("a season removed by a complete catalogue cannot supply Next (new catalogue first: %s)", async catalogueFirst => {
+  const later = stamp(1000);
+  const fresh: ShowView = {
+    ...catalogue, catalogueAt: later, completeAt: later, seasonCount: 1, seasonCountAt: later,
+    seasons: catalogue.seasons.slice(0, 1), airedCount: 3, tickedCount: 3, progress: "Ep 3",
+    ticks: seasonOne.map(tick),
+    coverage: [...tickCoverage(seasonOne, later), ...seasonTwo.slice(0, 2).map(one => ({ tmdbEpisodeId: one.id, tick: null, observedAt: later }))],
+    nextEpisode: null,
+    openSeason: { seasonNumber: 1, fetchedAt: later, unavailable: false, episodes: seasonOne },
+    ratingsGrid: { ...catalogue.ratingsGrid, columns: [{ ...column(1, ratedOne), fetchedAt: later }], favouriteEpisode: null },
+  };
+  const { rerender } = await renderShow(catalogueFirst ? fresh : catalogue);
+  await act(async () => rerender(<ShowScreen show={catalogueFirst ? catalogue : fresh} />));
+  expect(screen.queryByRole("button", { name: /^Next:/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Season 2" })).toBeNull();
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("3");
 });

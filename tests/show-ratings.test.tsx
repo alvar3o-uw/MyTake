@@ -15,7 +15,7 @@ import type { LibraryItem } from "@/app/library/types";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { libraryView, paperMaze } from "./library-fixtures";
-import { episode, finished, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, watchlist, seasonReadFields, ratedEntry as entry, favourites, rated, ratedOne, ratedTwo, rate, cell, seasonOneRead, tickCoverage, readCoverage, untickCoverage } from "./show-fixtures";
+import { episode, finished, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, watchlist, seasonReadFields, ratedEntry as entry, favourites, rated, ratedOne, ratedTwo, rate, cell, seasonOneRead, tickCoverage, readCoverage, untickCoverage, pageCoverage, seasonRatingObservation } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
   tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), tickUpToHereAction: vi.fn(), untickFromHereAction: vi.fn(),
@@ -180,8 +180,8 @@ test("AC9 continuing numbering: a season from E63 over 3 columns and one from E1
     ...rated,
     seasons: [
       { ...watching.seasons[0], seasonNumber: 1, episodeCount: 62, airedCount: 62 },
-      { ...watching.seasons[1], seasonNumber: 2, episodeCount: 74, airedCount: 74, rating: 84 },
-      { ...watching.seasons[2], seasonNumber: 3, episodeCount: 12, airedCount: 12, aired: true, rating: null },
+      { ...watching.seasons[1], seasonNumber: 2, episodeCount: 74, airedCount: 74, rating: 84, savedRating: 84 },
+      { ...watching.seasons[2], seasonNumber: 3, episodeCount: 12, airedCount: 12, aired: true, rating: null, savedRating: null },
     ],
     ratingsGrid: {
       ...rated.ratingsGrid,
@@ -561,7 +561,7 @@ test("AC10 a stale Untick confirmation reads Couldn't save without blaming the c
 test("AC7 a season rating that ties the top asks which is the favourite; the pick carries the revision", async () => {
   const noFavourite: ShowView = { ...rated, ratingsGrid: { ...rated.ratingsGrid, favouriteSeason: null } };
   rateSeason.mockResolvedValue({
-    ok: true, entry: entry({ progressRevision: 4, ...favourites(1201, null) }),
+    ok: true, entry: entry({ progressRevision: 4, ...favourites(1201, null) }), seasonRating: seasonRatingObservation(702, 88),
     seasonTie: { progressRevision: 4, seasons: [{ seasonNumber: 1, tmdbSeasonId: 701 }, { seasonNumber: 2, tmdbSeasonId: 702 }] },
   });
   favouriteSeason.mockResolvedValueOnce({ ok: false, error: "stale-progress" });
@@ -588,7 +588,7 @@ test("AC7 a season rating that ties the top asks which is the favourite; the pic
 
 test("AC7 Not Now saves nothing", async () => {
   rateSeason.mockResolvedValue({
-    ok: true, entry: entry({ progressRevision: 4, ...favourites(1201, null) }),
+    ok: true, entry: entry({ progressRevision: 4, ...favourites(1201, null) }), seasonRating: seasonRatingObservation(702, 88),
     seasonTie: { progressRevision: 4, seasons: [{ seasonNumber: 1, tmdbSeasonId: 701 }, { seasonNumber: 2, tmdbSeasonId: 702 }] },
   });
   const { user } = await renderShow({ ...rated, ratingsGrid: { ...rated.ratingsGrid, favouriteSeason: null } });
@@ -652,7 +652,7 @@ test("AC8 AC15 a confirmed Watchlist reset stays reset through a partial refresh
   const reset: ShowView = {
     ...rated,
     header: { ...rated.header, headerRevision: 1, status: "watchlist", rating: null, take: null, progressRevision: 3, updatedAt: movedAt },
-    ticks: [], progress: null, tickedCount: 0,
+    coverage: pageCoverage([]), ticks: [], progress: null, tickedCount: 0,
     openSeason: { ...rated.openSeason!, episodes: unticked },
     ratingsGrid: {
       source: "catalogue", favouriteEpisode: null, favouriteSeason: null,
