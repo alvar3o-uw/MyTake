@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createHmac } from "node:crypto";
+import type { GenericEndpointContext } from "@better-auth/core";
 import { runWithAdapter, runWithTransaction } from "@better-auth/core/context";
 import { BASE_ERROR_CODES, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
@@ -17,8 +18,8 @@ import { getDb } from "./db";
 import { databaseErrorCode } from "./db/errors";
 import * as schema from "./db/schema";
 import { inTransaction } from "./db/transaction";
-import { admitDemo, demoCanAct, demoClientIp, isDemoEmail, readDemoDeadline } from "./demo";
-import { demoEndpoint, demoMethod } from "./demo-path";
+import { admitDemo, demoCanAct, demoClientIp, readDemoDeadline } from "./demo";
+import { demoEndpoint, demoMethod, isDemoEmail } from "./demo-path";
 import { sendAccountExistsEmail, sendPasswordChangedEmail, sendPasswordResetEmail, sendVerificationEmail } from "./mail";
 import { countAccountOperation } from "./rate-limit";
 
@@ -35,6 +36,12 @@ export function authOrigin(baseURL = process.env.BETTER_AUTH_URL) {
 
 function demoDeadline(user: Record<string, unknown> | null | undefined) {
   return user?.demoExpiresAt instanceof Date ? user.demoExpiresAt : null;
+}
+
+async function sessionDemoDeadline(userId: string, ctx: GenericEndpointContext | null) {
+  if (ctx) return demoDeadline(await ctx.context.internalAdapter.findUserById(userId));
+  // Cap demo sessions even if Better Auth creates one outside an endpoint context.
+  return readDemoDeadline(getDb(), userId);
 }
 
 function isDemoAccount(user: MailRecipient) {
@@ -152,23 +159,15 @@ export function createAuth(schedule: Scheduler = after) {
       session: {
         create: {
           async before(session, ctx) {
-            const deadline = ctx
-              ? demoDeadline(await ctx.context.internalAdapter.findUserById(session.userId))
-              : await readDemoDeadline(getDb(), session.userId);
+            const deadline = await sessionDemoDeadline(session.userId, ctx);
             if (!deadline) return;
             if (!demoCanAct(deadline)) return false;
             return { data: { expiresAt: session.expiresAt < deadline ? session.expiresAt : deadline, ipAddress: "" } };
           },
         },
         update: {
-          async before(session, ctx) {
+          async before(_session, ctx) {
             if (demoDeadline(ctx?.context.session?.user)) return false;
-            if (session.userId) {
-              const deadline = ctx
-                ? demoDeadline(await ctx.context.internalAdapter.findUserById(session.userId))
-                : await readDemoDeadline(getDb(), session.userId);
-              if (deadline) return false;
-            }
           },
         },
       },
@@ -384,9 +383,10 @@ export function createAuth(schedule: Scheduler = after) {
           const { internalAdapter, password } = context;
           const { minPasswordLength, maxPasswordLength } = password.config;
           if (newPassword.length < minPasswordLength) throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.PASSWORD_TOO_SHORT);
-          if (newPassword.length > maxPasswordLength || currentPassword.length > maxPasswordLength) {
+          if (newPassword.length > maxPasswordLength) {
             throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.PASSWORD_TOO_LONG);
           }
+          if (currentPassword.length > maxPasswordLength) throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.INVALID_PASSWORD);
           const passwordHash = await password.hash(newPassword);
 
           // Give Better Auth's helpers the same transaction that owns the per-user lock.

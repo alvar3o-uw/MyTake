@@ -162,7 +162,7 @@ test.each([
   ["AC3 wrong current password", { ...body, currentPassword: "fixture wrong password" }, "INVALID_PASSWORD"],
   ["AC4 short new password", { ...body, newPassword: "short" }, "PASSWORD_TOO_SHORT"],
   ["AC4 long new password", { ...body, newPassword: "a".repeat(129) }, "PASSWORD_TOO_LONG"],
-  ["AC4 long current password", { ...body, currentPassword: "a".repeat(129) }, "PASSWORD_TOO_LONG"],
+  ["AC4 long current password", { ...body, currentPassword: "a".repeat(129) }, "INVALID_PASSWORD"],
 ])("%s leaves credentials and sessions working and queues no notice", async (_label, payload, code) => {
   const fixture = await twoSessions();
   const response = await change(fixture.cookie, payload);
