@@ -1,4 +1,7 @@
 // Shared fixtures for the show page's view tests (F5 slice 5). Names, ids and dates are made up (no TMDB data in git).
+import type { entries } from "@/lib/db/schema";
+import type { RatingCell } from "@/lib/rating-columns";
+import type { ShowSeasonRead } from "@/lib/dal";
 import type { ShowView } from "@/app/shows/[id]/types";
 
 export const seasonFetchedAt = new Date("2026-12-12");
@@ -136,3 +139,57 @@ export const seasonReadFields = {
   status: watching.header.status, updatedAt: watching.header.updatedAt,
   headerRevision: watching.header.headerRevision, rating: watching.header.rating, take: watching.header.take,
 };
+
+// S1E1 8.2, S1E2 7.4, S1E3 ticked and unrated; S2E1 9.6 (the favourite episode), S2E2 ticked and unrated, S2E3 aired
+// and unticked, S2E4 not aired. Season 1 (8.8) is the favourite season.
+export const rate = <E extends { rating: number | null }>(one: E, rating: number | null) => ({ ...one, rating });
+export const ratedOne = [rate(seasonOne[0], 82), rate(seasonOne[1], 74), seasonOne[2]];
+export const ratedTwo = [rate(seasonTwo[0], 96), ...seasonTwo.slice(1)];
+export const cell = (one: Episode): RatingCell => one.aired && one.rating !== null
+  ? { tmdbEpisodeId: one.id, episodeNumber: one.episodeNumber, state: "rated" as const, rating: one.rating }
+  : { tmdbEpisodeId: one.id, episodeNumber: one.episodeNumber, state: one.aired ? "unrated" as const : "unaired" as const, rating: null };
+export const rated: ShowView = {
+  ...watching,
+  openSeason: { ...watching.openSeason!, episodes: ratedTwo },
+  ratingsGrid: {
+    source: "catalogue",
+    columns: [
+      { seasonNumber: 1, firstEpisodeNumber: 1, unavailable: false, fetchedAt: seasonFetchedAt, cells: ratedOne.map(cell) },
+      { seasonNumber: 2, firstEpisodeNumber: 1, unavailable: false, fetchedAt: seasonFetchedAt, cells: ratedTwo.map(cell) },
+    ],
+    favouriteEpisode: { tmdbEpisodeId: ratedTwo[0].id, seasonNumber: 2, episodeNumber: 1, name: "Second Draft" },
+    favouriteSeason: { tmdbSeasonId: 701, seasonNumber: 1 },
+  },
+};
+
+export const seasonOneRead: ShowSeasonRead = { ...seasonReadFields, seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 1, episodes: ratedOne };
+
+export function favourites(episodeId: number | null, seasonId: number | null) {
+  const one = [...seasonOne, ...seasonTwo].find(episode => episode.id === episodeId);
+  const season = watching.seasons.find(season => season.id === seasonId);
+  return {
+    favouriteEpisodeTmdbId: episodeId, favouriteSeasonTmdbId: seasonId,
+    favouriteEpisodeSeason: one?.seasonNumber ?? null,
+    favouriteEpisodeNumber: one?.episodeNumber ?? null,
+    favouriteEpisodeName: one?.name ?? null,
+    favouriteEpisodeVerifiedAt: episodeId === null ? null : seasonFetchedAt,
+    favouriteEpisodeObservedAt: episodeId === null ? null : seasonFetchedAt,
+    favouriteEpisodeMissing: null,
+    favouriteSeasonNumber: season?.seasonNumber ?? null,
+    favouriteSeasonVerifiedAt: seasonId === null ? null : seasonFetchedAt,
+    favouriteSeasonObservedAt: seasonId === null ? null : seasonFetchedAt,
+    favouriteSeasonMissing: null,
+  };
+}
+
+export function ratedEntry(fields: Partial<typeof entries.$inferSelect> = {}): typeof entries.$inferSelect {
+  const { title: _title, ...header } = watching.header;
+  void _title;
+  const cleared = fields.status === "watchlist" || (fields.rating === null && fields.take === null);
+  return {
+    ...header, userId: "u1", createdAt: watching.header.updatedAt, progressRevision: 2, sweepNewSeason: null,
+    headerRevision: (fields.rating !== undefined && fields.rating !== header.rating)
+      || (fields.take !== undefined && fields.take !== header.take) ? 1 : 0,
+    ...favourites(cleared ? null : 1201, cleared ? null : 701), ...fields,
+  };
+}

@@ -1,26 +1,26 @@
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { getCache } from "@vercel/functions";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import * as dal from "../lib/dal";
-import { entries, titles, user } from "../lib/db/schema";
+import { entries, episodeTicks, titles, user } from "../lib/db/schema";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ cacheTag: vi.fn(), cacheLife: vi.fn(), revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
-vi.mock("../lib/session", () => ({ readSession: async () => ({ user: { id: viewer } }) }));
+vi.mock("../lib/session", () => ({ readSession: async () => ({ user: { id: owner } }) }));
 vi.mock("../lib/db", () => ({ getDb: () => db }));
 
 const pg = new PGlite();
-const logQuery = vi.fn<(query: string) => void>();
-const db = drizzle(pg, { logger: { logQuery } });
+const db = drizzle(pg);
 const owner = randomUUID();
-const other = randomUUID();
-let viewer = owner;
+
 const tmdbId = 603;
 const past = "2001-01-01";
+const day = 86_400_000;
 const fetchTmdb = vi.fn<typeof fetch>();
 const summaryKey = `mytake-show-seasons:${tmdbId}`;
 
@@ -82,12 +82,10 @@ beforeAll(async () => {
   await migrate(db, { migrationsFolder: "drizzle" });
   await db.insert(user).values([
     { id: owner, name: "Owner", email: "owner@example.test" },
-    { id: other, name: "Other", email: "other@example.test" },
   ]);
 });
 
 beforeEach(async () => {
-  viewer = owner;
   fetchTmdb.mockReset();
   outage();
   await getCache().delete(summaryKey);
@@ -141,4 +139,63 @@ test("usable and unavailable season reads convey the locked reset revision, time
   const restart = await dal.setShowStatus(id, "watching");
   if (!restart.ok) throw new Error("Expected restart");
   expect(await dal.getShowSeason(id, 2)).toMatchObject({ status: "watching", progressRevision: 2, updatedAt: restart.entry.updatedAt });
+});
+
+test("a previously observed Clear survives a later unavailable grid season", async () => {
+  const { emptyReconciliation, receivePage, receiveRead, reconcile } = await import("../app/shows/[id]/reconcile");
+  const id = await entry();
+  const lists = [season(1, [episode(11, 1, 1)]), season(2, [episode(21, 2, 1), episode(22, 2, 2)])];
+  catalog(lists);
+  expect(await dal.rateEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 11, rating: "8.2" }))
+    .toMatchObject({ ok: true, entry: { progressRevision: 1 } });
+  const initial = (await dal.getShow(id))!;
+  const oldRead = (await dal.getShowSeason(id, 1))!;
+  let state = receiveRead(receivePage(emptyReconciliation, initial), oldRead);
+  expect(reconcile(initial, state).ratingOf(11)).toBe(82);
+
+  expect(await dal.rateEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 11, rating: "" }))
+    .toMatchObject({ ok: true, entry: { progressRevision: 2 } });
+  const cleared = (await dal.getShow(id))!;
+  state = receivePage(state, cleared);
+  expect(reconcile(cleared, state).ratingOf(11)).toBeNull();
+
+  expect(await dal.setFavouriteSeason({ id, seasonNumber: 2, tmdbSeasonId: 702 }))
+    .toMatchObject({ ok: true, entry: { progressRevision: 3 } });
+  vi.setSystemTime(Date.now() + day);
+  catalog(lists, 1);
+  const partial = (await dal.getShow(id))!;
+  expect(partial).toMatchObject({ header: { progressRevision: 3 },
+    ratingsGrid: { columns: [{ seasonNumber: 1, unavailable: true, cells: [] }, { seasonNumber: 2, unavailable: false }] } });
+  state = receivePage(state, partial);
+  expect(reconcile(partial, state).ratingOf(11)).toBeNull();
+});
+
+test("an older catalogue's wrong position cannot make a moved saved tick disappear", async () => {
+  const { emptyReconciliation, receivePage, receiveRead, reconcile } = await import("../app/shows/[id]/reconcile");
+  const id = await entry({ progressRevision: 1 });
+  const current = [season(1, [episode(11, 1, 1)]), season(2, [episode(21, 2, 1), episode(22, 2, 2)])];
+  catalog(current);
+  const freshTime = new Date();
+  // Episode 21 has a verified tick in S2E1 in the newer catalogue.
+  await db.insert(episodeTicks).values({ entryId: id, userId: owner, tmdbEpisodeId: 21, seasonNumber: 2,
+    episodeNumber: 1, rating: 82, verifiedAt: freshTime });
+  const initial = (await dal.getShow(id))!;
+  expect(initial).toMatchObject({ header: { progressRevision: 1 },
+    ticks: [{ tmdbEpisodeId: 21, seasonNumber: 2, episodeNumber: 1 }] });
+  expect(await dal.setFavouriteSeason({ id, seasonNumber: 2, tmdbSeasonId: 702 }))
+    .toMatchObject({ ok: true, entry: { progressRevision: 2 } });
+  // Reproduce an old catalogue payload with its earlier fetchedAt but a read taken under the newer progress revision.
+  vi.setSystemTime(+freshTime - day);
+  await getCache().delete(summaryKey);
+  catalog([season(1, [episode(11, 1, 1), episode(21, 1, 2)]), season(2, [episode(22, 2, 2)])]);
+  const oldPosition = (await dal.getShowSeason(id, 1))!;
+  expect(oldPosition).toMatchObject({ progressRevision: 2, episodes: [
+    { id: 11, ticked: false }, { id: 21, seasonNumber: 1, episodeNumber: 2, ticked: false, rating: 82,
+      savedTick: { tmdbEpisodeId: 21, seasonNumber: 2, episodeNumber: 1 } },
+  ] });
+  const currentRow = (await db.select().from(episodeTicks).where(eq(episodeTicks.entryId, id)))[0];
+  expect(currentRow).toMatchObject({ tmdbEpisodeId: 21, seasonNumber: 2, episodeNumber: 1, rating: 82 });
+  const state = receiveRead(receivePage(emptyReconciliation, initial), oldPosition);
+  const result = reconcile(initial, state);
+  expect(result.progress.ticks.get(21)).toEqual({ id: 21, seasonNumber: 2, episodeNumber: 1 });
 });

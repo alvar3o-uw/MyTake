@@ -132,7 +132,7 @@ test("M3: a take save finishing doesn't take focus from the rating box opened me
   await user.click(ring());
   await user.clear(ratingBox());
   await user.type(ratingBox(), "7");
-  await act(async () => save.resolve({ ok: true, entry: { ...entry(), take: "x" } }));
+  await act(async () => save.resolve({ ok: true, entry: { ...entry(), headerRevision: 1, take: "x" } }));
 
   expect(ratingBox().value).toBe("7");
   expect(document.activeElement).toBe(ratingBox());
@@ -265,7 +265,7 @@ test("M7: a save whose revision the page already has is retired, so the page's s
 // ---------- M8: the rating's tappable Save, comma decimals, Escape anywhere in the take ----------
 
 test("M8: the rating box has a tappable Save and reads a comma decimal", async () => {
-  saveField.mockResolvedValueOnce({ ok: true, entry: { ...entry(), rating: 85 } });
+  saveField.mockResolvedValueOnce({ ok: true, entry: { ...entry(), headerRevision: 1, rating: 85 } });
   const { user } = await renderShow(watching);
 
   await user.click(ring());
@@ -547,7 +547,7 @@ test.each(["rating", "take"] as const)("R6 untouched %s Save shows the refreshed
   const { user, rerender } = await renderShow(watching);
   await user.click(field === "rating" ? ring() : takeButton());
   await act(async () => rerender(<ShowScreen show={{
-    ...watching, header: { ...watching.header, rating: 75, take: "Newer take" },
+    ...watching, header: { ...watching.header, headerRevision: 1, rating: 75, take: "Newer take" },
   }} />));
   await user.click(button(field === "rating" ? "Save Rating" : "Save"));
 
@@ -556,7 +556,7 @@ test.each(["rating", "take"] as const)("R6 untouched %s Save shows the refreshed
 });
 
 test.each(["rating", "take"] as const)("R6 clearing %s still saves", async (field) => {
-  saveField.mockResolvedValue({ ok: true, entry: { ...entry(), [field]: null } });
+  saveField.mockResolvedValue({ ok: true, entry: { ...entry(), headerRevision: 1, [field]: null } });
   const { user } = await renderShow(watching);
   await user.click(field === "rating" ? ring() : takeButton());
   await user.clear(field === "rating" ? ratingBox() : takeBox());
@@ -691,7 +691,7 @@ test("Watched still asks when the last aired episode's tick has yet to save", as
 test("N3 Watchlist followed by Watching must keep the cleared fields before refresh", async () => {
   const initial = { ...watchlist, header: watching.header };
   const time = +initial.header.updatedAt;
-  const cleared = { ...entry("watchlist", 1), rating: null, take: null, updatedAt: new Date(time + 1) };
+  const cleared = { ...entry("watchlist", 1), headerRevision: 1, rating: null, take: null, updatedAt: new Date(time + 1) };
   const restarted = { ...cleared, status: "watching" as const, updatedAt: new Date(time + 2) };
   setStatus.mockResolvedValueOnce({ ok: true, entry: cleared });
   setStatus.mockResolvedValueOnce({ ok: true, entry: restarted });
@@ -710,7 +710,7 @@ test("N3 Watchlist followed by Watching must keep the cleared fields before refr
   expect(button("Rate")).toBeTruthy();
   expect(button("Add Your Take")).toBeTruthy();
   await act(async () => rerender(<ShowScreen show={{
-    ...initial, header: { ...initial.header, updatedAt: restarted.updatedAt, rating: 75, take: "New take" },
+    ...initial, header: { ...initial.header, headerRevision: 2, updatedAt: restarted.updatedAt, rating: 75, take: "New take" },
   }} />));
   expect(button("Your Rating, 7.5. Edit Rating")).toBeTruthy();
   expect(button("Your Take: New take Edit Take")).toBeTruthy();

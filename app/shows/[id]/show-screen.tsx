@@ -125,24 +125,24 @@ function seasonRows(lists: Catalogue["lists"]): Catalogue["lists"] {
 }
 
 /** The show page (F5): your place in a show. Tick what you've watched, see where you are and what's next. */
-export function ShowScreen({ show }: { show: ShowView }) {
-  const { header } = show;
+export function ShowScreen({ show: incoming }: { show: ShowView }) {
+  const { header } = incoming;
   const id = header.id;
   const title = header.title;
   const [, startWrite] = useTransition();
   const [view, setView] = useState<View>("seasons");
   const [tie, setTie] = useState<SeasonTie | null>(null);
   const [untickAsk, setUntickAsk] = useState<UntickAsk | null>(null);
-  const [seen, setSeen] = useState(show);
+  const [seen, setSeen] = useState(incoming);
   const [data, setData] = useState(() => ({
-    reconciliation: receivePage(emptyReconciliation, show),
-    catalogue: withOpenSeason({ order: 0, lists: {}, requests: {} }, show),
+    reconciliation: receivePage(emptyReconciliation, incoming),
+    catalogue: withOpenSeason({ order: 0, lists: {}, requests: {} }, incoming),
   }));
-  if (show !== seen) {
-    setSeen(show);
+  if (incoming !== seen) {
+    setSeen(incoming);
     setData((all) => ({
-      reconciliation: receivePage(all.reconciliation, show),
-      catalogue: withOpenSeason(all.catalogue, show),
+      reconciliation: receivePage(all.reconciliation, incoming),
+      catalogue: withOpenSeason(all.catalogue, incoming),
     }));
   }
   const updateReconciliation = (update: (state: Reconciliation) => Reconciliation) =>
@@ -150,11 +150,13 @@ export function ShowScreen({ show }: { show: ShowView }) {
   const confirm = (write: Confirmation) => updateReconciliation((all) => confirmWrite(all, write));
   const { catalogue, reconciliation } = data;
   const loaded = useMemo(() => seasonRows(catalogue.lists), [catalogue.lists]);
-  const { base, progress, ratingOf, seasonRating, favourites, headerRating, headerTake, statusSaving } = useMemo(
-    () => reconcile(show, reconciliation), [show, reconciliation],
+  const { page: progressPage, revision, base, progress, ratingOf, seasonRating, favourites, headerRating, headerTake, statusSaving } = useMemo(
+    () => reconcile(incoming, reconciliation), [incoming, reconciliation],
   );
+  const show = incoming.unavailable ? progressPage : incoming;
   const grid = useMemo(
-    () => recoverRatingsGrid(show.ratingsGrid, loaded, reconciliation.reads), [show.ratingsGrid, loaded, reconciliation.reads],
+    () => recoverRatingsGrid(show.ratingsGrid, catalogue.lists, reconciliation),
+    [show.ratingsGrid, catalogue.lists, reconciliation],
   );
   const seasonIdOf = (seasonNumber: number) => show.seasons.find((season) => season.seasonNumber === seasonNumber)?.id
     ?? (grid.favouriteSeason?.seasonNumber === seasonNumber ? grid.favouriteSeason.tmdbSeasonId : undefined);
@@ -207,18 +209,16 @@ export function ShowScreen({ show }: { show: ShowView }) {
     .sort(byAiring), [loaded]);
 
   const ticks = [...progress.ticks.values()].sort(byAiring);
-  const latest = show.unavailable ? null : ticks.at(-1) ?? null;
-  const oneSeason = show.seasons.length === 1;
-  const progressText = show.unavailable
-    ? show.progress
-    : latest && (oneSeason ? `Ep ${latest.episodeNumber}` : code(latest));
-  const tickedCount = show.unavailable ? show.tickedCount : progress.ticks.size;
+  const latest = ticks.at(-1) ?? null;
+  const oneSeason = progressPage.seasons.length === 1 || (progressPage.unavailable && progressPage.progress?.startsWith("Ep "));
+  const progressText = latest && (oneSeason ? `Ep ${latest.episodeNumber}` : code(latest));
+  const tickedCount = progress.ticks.size;
   const after = (episode: Tick) => !latest || byAiring(episode, latest) > 0;
-  const pageNext = show.nextEpisode;
+  const pageNext = progressPage.nextEpisode;
   const nextList = pageNext && listOf(pageNext.seasonNumber);
   const canUsePageNext = pageNext && (nextList?.state !== "ready" || nextList.list.unavailable)
     && !known.some(({ id }) => id === pageNext.id) && !progress.ticks.has(pageNext.id) && after(pageNext);
-  const next = show.unavailable ? null
+  const next = progressPage.unavailable ? null
     : known.find((episode) => episode.aired && !progress.ticks.has(episode.id) && after(episode))
       ?? (canUsePageNext ? pageNext : null);
 
@@ -354,8 +354,13 @@ export function ShowScreen({ show }: { show: ShowView }) {
   // Guard the pointer click before the label or tick slot forwards it as a click with detail 0.
   const blocked = (event: Click) => event.detail > 0 && Date.now() < ticksIgnoredUntil.current;
 
+  function isTickedAt(episode: Episode) {
+    const tick = progress.ticks.get(episode.id);
+    return tick !== undefined && byAiring(tick, episode) === 0;
+  }
+
   function tickOne(episode: Episode) {
-    if (progress.ticks.has(episode.id)) return untick(episode);
+    if (isTickedAt(episode)) return untick(episode);
     write(`ep-${episode.id}`, `Couldn't save ${code(episode)}.`, { kind: "tick", episodes: [asTick(episode)] },
       tickEpisodeAction, { id, seasonNumber: episode.seasonNumber, tmdbEpisodeId: episode.id });
   }
@@ -468,9 +473,9 @@ export function ShowScreen({ show }: { show: ShowView }) {
   }
 
   function remainingAired() {
-    if (show.unavailable) return null;
+    if (progressPage.unavailable) return null;
     let remaining = 0;
-    for (const season of show.seasons) {
+    for (const season of progressPage.seasons) {
       const list = listOf(season.seasonNumber);
       if (list?.state === "ready" && !list.list.unavailable) {
         remaining += list.list.episodes.filter(isUnticked).length;
@@ -512,7 +517,14 @@ export function ShowScreen({ show }: { show: ShowView }) {
     startWrite(async () => {
       const result = await setShowStatusAction(id, status).catch(() => null);
       if (result?.ok) {
-        const write = statusConfirmation(result.entry, episodes);
+        const covered = status === "watched" ? new Map([
+          ...base.ticks,
+          ...grid.columns.flatMap(column => column.cells.filter(cell => cell.state !== "unaired").map(cell => [
+            cell.tmdbEpisodeId, { id: cell.tmdbEpisodeId, seasonNumber: column.seasonNumber, episodeNumber: cell.episodeNumber },
+          ] as const)),
+          ...episodes.map(episode => [episode.id, episode] as const),
+        ]) : new Map<number, Tick>();
+        const write = statusConfirmation(result.entry, [...covered.values()]);
         retire(write.change);
         confirm(write);
       } else if (result?.error === "confirm-needed") {
@@ -604,9 +616,9 @@ export function ShowScreen({ show }: { show: ShowView }) {
 
   // The label getShow derived (P4), while this page still agrees with it: Caught Up while Watched; New Episode and
   // New Season while Watching, until the next tick change.
-  const ticksChanged = progress.ticks.size !== show.ticks.length
-    || show.ticks.some(({ tmdbEpisodeId }) => !progress.ticks.has(tmdbEpisodeId));
-  const serverLabel = show.progressLabel;
+  const ticksChanged = progress.ticks.size !== progressPage.ticks.length
+    || progressPage.ticks.some(({ tmdbEpisodeId }) => !progress.ticks.has(tmdbEpisodeId));
+  const serverLabel = progressPage.progressLabel;
   const label = serverLabel === "Caught up"
     ? (progress.status === "watched" ? serverLabel : null)
     : progress.status === "watching" && !ticksChanged ? serverLabel : null;
@@ -693,9 +705,9 @@ export function ShowScreen({ show }: { show: ShowView }) {
                 <ProgressLabel label={label} className="show-label" />
               </div>
               <p className="show-progress-line">
-                {show.unavailable || show.airedCount === null
+                {progressPage.unavailable || progressPage.airedCount === null
                   ? plural(tickedCount, "episode ticked", "episodes ticked")
-                  : `${tickedCount} of ${show.airedCount} aired episodes${show.specials ? " · specials not counted" : ""}`}
+                  : `${tickedCount} of ${progressPage.airedCount} aired episodes${progressPage.specials ? " · specials not counted" : ""}`}
               </p>
             </div>
             {next && (
@@ -704,16 +716,16 @@ export function ShowScreen({ show }: { show: ShowView }) {
                 <ArrowDown aria-hidden="true" strokeWidth={2.4} />
               </Button>
             )}
-            {!show.unavailable && show.airedCount !== null && show.airedCount > 0 && (
+            {!progressPage.unavailable && progressPage.airedCount !== null && progressPage.airedCount > 0 && (
               <div
                 className="show-track"
                 role="progressbar"
                 aria-label="Episodes watched"
                 aria-valuemin={0}
-                aria-valuemax={show.airedCount}
+                aria-valuemax={progressPage.airedCount}
                 aria-valuenow={tickedCount}
               >
-                <i style={{ transform: `scaleX(${Math.min(1, tickedCount / show.airedCount)})` }} />
+                <i style={{ transform: `scaleX(${Math.min(1, tickedCount / progressPage.airedCount)})` }} />
               </div>
             )}
           </section>
@@ -730,7 +742,7 @@ export function ShowScreen({ show }: { show: ShowView }) {
                 ticked={tickedIn(season.seasonNumber)}
                 list={listOf(season.seasonNumber)}
                 expanded={expanded.has(season.seasonNumber)}
-                isTicked={(episode) => progress.ticks.has(episode.id)}
+                isTicked={isTickedAt}
                 nextId={next?.id ?? null}
                 outlinedId={outlined}
                 popDelay={(episode) => popping?.get(episode.id)}
@@ -800,9 +812,10 @@ export function ShowScreen({ show }: { show: ShowView }) {
       />
       <UntickConfirm ask={untickAsk} onClose={() => setUntickAsk(null)} />
       <TiePrompt
-        tie={tie}
+        tie={tie && tie.progressRevision >= revision ? tie : null}
         pick={(season, progressRevision) => setFavouriteSeasonAction(favouriteSeasonForm(season, progressRevision))}
         onSaved={rememberFavourites}
+        onFailed={(result) => setError("status", failure("Couldn't save the favourite season.", result))}
         onClose={() => setTie(null)}
       />
     </ShowFrame>

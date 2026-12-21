@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { loadShowSeasonAction, rateEpisodeAction } from "@/app/actions/entries";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { renderShow } from "./render-show";
-import { seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, seasonReadFields } from "./show-fixtures";
+import { seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, seasonReadFields, ratedEntry, favourites, cell } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", async () => ({
   ...(await import("./show-action-mocks")).mockShowActions(),
@@ -26,9 +26,7 @@ test("AC3 a season recovered on demand supplies its Ratings column and saved rat
       ...watching.ratingsGrid,
       columns: [
         { seasonNumber: 1, firstEpisodeNumber: 1, unavailable: true, cells: [] },
-        { seasonNumber: 2, firstEpisodeNumber: 1, unavailable: false, cells: seasonTwo.map(episode => ({
-          tmdbEpisodeId: episode.id, episodeNumber: episode.episodeNumber, state: episode.aired ? "unrated" : "unaired", rating: null,
-        })) },
+        { seasonNumber: 2, firstEpisodeNumber: 1, unavailable: false, cells: seasonTwo.map(cell) },
       ],
     },
   };
@@ -37,11 +35,7 @@ test("AC3 a season recovered on demand supplies its Ratings column and saved rat
     episodes: [{ ...seasonOne[0], rating: 82 }, ...seasonOne.slice(1)],
   });
   vi.mocked(rateEpisodeAction).mockResolvedValueOnce({
-    ok: true, entry: {
-      id: SHOW_ID, userId: "u1", mediaType: "tv", tmdbId: watching.header.tmdbId, status: "watching",
-      rating: watching.header.rating, take: watching.header.take, progressRevision: 2, headerRevision: 0, favouriteEpisodeTmdbId: 1201, favouriteSeasonTmdbId: null,
-      createdAt: watching.header.updatedAt, updatedAt: new Date(+watching.header.updatedAt + 1),
-    },
+    ok: true, entry: ratedEntry({ ...favourites(null, null), updatedAt: new Date(+watching.header.updatedAt + 1) }),
   });
 
   const { user } = await renderShow(partial);

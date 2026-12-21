@@ -7,7 +7,7 @@ import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { confirmWrite, emptyReconciliation, receivePage, reconcile } from "@/app/shows/[id]/reconcile";
 import { renderShow } from "./render-show";
-import { finished, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, watching, seasonReadFields } from "./show-fixtures";
+import { finished, SHOW_ID, watching, ratedEntry as entry, favourites, rated, ratedOne, ratedTwo, rate, cell, seasonOneRead } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", async () => ({
   ...(await import("./show-action-mocks")).mockShowActions(),
@@ -32,45 +32,6 @@ const held = <T,>() => {
   return { promise, settle: resolve };
 };
 
-const entry = (fields: Partial<Omit<ShowView["header"], "title">> = {}) => ({
-  id: SHOW_ID, userId: "u1", headerRevision: 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, mediaType: "tv" as const, tmdbId: watching.header.tmdbId,
-  status: "watching" as const, rating: 91, take: watching.header.take,
-  createdAt: watching.header.updatedAt, updatedAt: watching.header.updatedAt, progressRevision: 2, ...fields,
-});
-const favourites = (episodeId: number | null, seasonId: number | null) => ({
-  favouriteEpisodeTmdbId: episodeId, favouriteSeasonTmdbId: seasonId,
-  favouriteEpisodeSeason: episodeId === null ? null : 2,
-  favouriteEpisodeNumber: episodeId === null ? null : 1,
-  favouriteEpisodeName: episodeId === null ? null : "Second Draft",
-  favouriteEpisodeVerifiedAt: episodeId === null ? null : seasonFetchedAt,
-  favouriteEpisodeObservedAt: episodeId === null ? null : seasonFetchedAt,
-  favouriteEpisodeMissing: null,
-  favouriteSeasonNumber: seasonId === null ? null : seasonId - 700,
-  favouriteSeasonVerifiedAt: seasonId === null ? null : seasonFetchedAt,
-  favouriteSeasonObservedAt: seasonId === null ? null : seasonFetchedAt,
-  favouriteSeasonMissing: null,
-});
-const rate = <E extends { rating: number | null }>(one: E, rating: number | null) => ({ ...one, rating });
-const ratedOne = [rate(seasonOne[0], 82), rate(seasonOne[1], 74), seasonOne[2]];
-const ratedTwo = [rate(seasonTwo[0], 96), ...seasonTwo.slice(1)];
-const cell = (one: (typeof seasonOne)[number]) => one.rating !== null
-  ? { tmdbEpisodeId: one.id, episodeNumber: one.episodeNumber, state: "rated" as const, rating: one.rating }
-  : { tmdbEpisodeId: one.id, episodeNumber: one.episodeNumber, state: one.aired ? "unrated" as const : "unaired" as const, rating: null };
-const rated: ShowView = {
-  ...watching,
-  openSeason: { ...watching.openSeason!, episodes: ratedTwo },
-  ratingsGrid: {
-    source: "catalogue",
-    columns: [
-      { seasonNumber: 1, firstEpisodeNumber: 1, unavailable: false, cells: ratedOne.map(cell) },
-      { seasonNumber: 2, firstEpisodeNumber: 1, unavailable: false, cells: ratedTwo.map(cell) },
-    ],
-    favouriteEpisode: { tmdbEpisodeId: ratedTwo[0].id, seasonNumber: 2, episodeNumber: 1, name: "Second Draft" },
-    favouriteSeason: { tmdbSeasonId: 701, seasonNumber: 1 },
-  },
-};
-
-const seasonOneRead = { ...seasonReadFields, seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 1, episodes: ratedOne };
 
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -185,7 +146,7 @@ test("a Watchlist revision received from another tab must clear old season obser
   // The other tab reset progress; the catalogue now has a missing Season 1.
   const reset: ShowView = {
     ...rated,
-    header: { ...rated.header, status: "watchlist", rating: null, take: null, progressRevision: 2, updatedAt: movedAt },
+    header: { ...rated.header, headerRevision: 1, status: "watchlist", rating: null, take: null, progressRevision: 2, updatedAt: movedAt },
     ticks: [], progress: null, tickedCount: 0, airedCount: null,
     seasons: rated.seasons.map(season => ({ ...season, rating: null,
       ...(season.seasonNumber === 1 ? { aired: false, airedCount: null } : {}) })),

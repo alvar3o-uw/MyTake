@@ -15,7 +15,7 @@ import type { LibraryItem } from "@/app/library/types";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { libraryView, paperMaze } from "./library-fixtures";
-import { episode, finished, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, watchlist, seasonReadFields } from "./show-fixtures";
+import { episode, finished, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, watchlist, seasonReadFields, ratedEntry as entry, favourites, rated, ratedOne, ratedTwo, rate, cell, seasonOneRead } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
   tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), tickUpToHereAction: vi.fn(), untickFromHereAction: vi.fn(),
@@ -52,39 +52,6 @@ const held = <T,>() => {
   return { promise, settle };
 };
 
-// A saved write: the server's entry after it, its progress revision past the page's (1).
-const entry = (fields: Record<string, unknown> = {}) => ({
-  id: SHOW_ID, userId: "u1", headerRevision: 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, mediaType: "tv" as const, tmdbId: 98124002, status: "watching" as const, rating: 91,
-  take: "Office satire that turns into a thriller.", progressRevision: 2, createdAt: new Date(), updatedAt: new Date(),
-  sweepNewSeason: null, ...fields,
-});
-const favourites = (episodeId: number | null, seasonId: number | null) => ({
-  favouriteEpisodeTmdbId: episodeId, favouriteSeasonTmdbId: seasonId,
-});
-
-// S1E1 8.2, S1E2 7.4, S1E3 ticked and unrated; S2E1 9.6 (the favourite episode), S2E2 ticked and unrated, S2E3 aired
-// and unticked, S2E4 not aired. Season 1 (8.8) is the favourite season.
-const rate = <E extends { rating: number | null }>(one: E, rating: number | null) => ({ ...one, rating });
-const ratedOne = [rate(seasonOne[0], 82), rate(seasonOne[1], 74), seasonOne[2]];
-const ratedTwo = [rate(seasonTwo[0], 96), ...seasonTwo.slice(1)];
-const cell = (one: (typeof seasonOne)[number]) => one.rating !== null
-  ? { tmdbEpisodeId: one.id, episodeNumber: one.episodeNumber, state: "rated" as const, rating: one.rating }
-  : { tmdbEpisodeId: one.id, episodeNumber: one.episodeNumber, state: one.aired ? "unrated" as const : "unaired" as const, rating: null };
-const rated: ShowView = {
-  ...watching,
-  openSeason: { ...watching.openSeason!, episodes: ratedTwo },
-  ratingsGrid: {
-    source: "catalogue",
-    columns: [
-      { seasonNumber: 1, firstEpisodeNumber: 1, unavailable: false, cells: ratedOne.map(cell) },
-      { seasonNumber: 2, firstEpisodeNumber: 1, unavailable: false, cells: ratedTwo.map(cell) },
-    ],
-    favouriteEpisode: { tmdbEpisodeId: ratedTwo[0].id, seasonNumber: 2, episodeNumber: 1, name: "Second Draft" },
-    favouriteSeason: { tmdbSeasonId: 701, seasonNumber: 1 },
-  },
-};
-
-const seasonOneRead = { ...seasonReadFields, seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 1, episodes: ratedOne };
 
 async function renderShow(show: ShowView) {
   const user = userEvent.setup();
@@ -306,9 +273,9 @@ test("a failed save keeps the input open with its value and the fix; bad input s
 });
 
 test("Clear removes the rating and keeps the tick; the favourite star toggles the episode on and off", async () => {
-  rateEpisode.mockResolvedValueOnce({ ok: true, entry: entry({ progressRevision: 4 }) });
-  favouriteEpisode.mockResolvedValueOnce({ ok: true, entry: { ...entry({ progressRevision: 3 }), ...favourites(seasonOne[0].id, 701) } as never });
-  favouriteEpisode.mockResolvedValueOnce({ ok: true, entry: { ...entry({ progressRevision: 5 }), ...favourites(null, 701) } as never });
+  rateEpisode.mockResolvedValueOnce({ ok: true, entry: entry({ progressRevision: 4, ...favourites(seasonOne[0].id, 701) }) });
+  favouriteEpisode.mockResolvedValueOnce({ ok: true, entry: { ...entry({ progressRevision: 3 }), ...favourites(seasonOne[0].id, 701) } });
+  favouriteEpisode.mockResolvedValueOnce({ ok: true, entry: { ...entry({ progressRevision: 5 }), ...favourites(null, 701) } });
   loadSeason.mockResolvedValue(seasonOneRead);
   const { user } = await openRatings();
 
@@ -479,7 +446,7 @@ test("AC16 a row's figure: Escape and a keyboard Clear both leave focus on the r
 });
 
 test("the season header's star sets the favourite season; on Watchlist neither it nor Rate shows", async () => {
-  favouriteSeason.mockResolvedValueOnce({ ok: true, entry: { ...entry(), ...favourites(ratedTwo[0].id, 702) } as never });
+  favouriteSeason.mockResolvedValueOnce({ ok: true, entry: { ...entry(), ...favourites(ratedTwo[0].id, 702) } });
   const { user, unmount } = await renderShow(rated);
 
   const star = button("Favourite Season 2");
@@ -594,11 +561,11 @@ test("AC10 a stale Untick confirmation reads Couldn't save without blaming the c
 test("AC7 a season rating that ties the top asks which is the favourite; the pick carries the revision", async () => {
   const noFavourite: ShowView = { ...rated, ratingsGrid: { ...rated.ratingsGrid, favouriteSeason: null } };
   rateSeason.mockResolvedValue({
-    ok: true, entry: entry({ progressRevision: 4 }),
+    ok: true, entry: entry({ progressRevision: 4, ...favourites(1201, null) }),
     seasonTie: { progressRevision: 4, seasons: [{ seasonNumber: 1, tmdbSeasonId: 701 }, { seasonNumber: 2, tmdbSeasonId: 702 }] },
   });
   favouriteSeason.mockResolvedValueOnce({ ok: false, error: "stale-progress" });
-  favouriteSeason.mockResolvedValueOnce({ ok: true, entry: { ...entry({ progressRevision: 6 }), ...favourites(null, 702) } as never });
+  favouriteSeason.mockResolvedValueOnce({ ok: true, entry: { ...entry({ progressRevision: 6 }), ...favourites(null, 702) } });
   const { user } = await renderShow(noFavourite);
 
   await user.click(button("Rate Season 2"));
@@ -621,7 +588,7 @@ test("AC7 a season rating that ties the top asks which is the favourite; the pic
 
 test("AC7 Not Now saves nothing", async () => {
   rateSeason.mockResolvedValue({
-    ok: true, entry: entry({ progressRevision: 4 }),
+    ok: true, entry: entry({ progressRevision: 4, ...favourites(1201, null) }),
     seasonTie: { progressRevision: 4, seasons: [{ seasonNumber: 1, tmdbSeasonId: 701 }, { seasonNumber: 2, tmdbSeasonId: 702 }] },
   });
   const { user } = await renderShow({ ...rated, ratingsGrid: { ...rated.ratingsGrid, favouriteSeason: null } });
@@ -684,7 +651,7 @@ test("AC8 AC15 a confirmed Watchlist reset stays reset through a partial refresh
   const unticked = ratedTwo.map((one) => ({ ...one, ticked: false, rating: null }));
   const reset: ShowView = {
     ...rated,
-    header: { ...rated.header, status: "watchlist", rating: null, take: null, progressRevision: 3, updatedAt: movedAt },
+    header: { ...rated.header, headerRevision: 1, status: "watchlist", rating: null, take: null, progressRevision: 3, updatedAt: movedAt },
     ticks: [], progress: null, tickedCount: 0,
     openSeason: { ...rated.openSeason!, episodes: unticked },
     ratingsGrid: {

@@ -29,7 +29,7 @@ const untick = vi.mocked(untickEpisodeAction);
 const loadSeason = vi.mocked(loadShowSeasonAction);
 
 const entry = (fields: Partial<{ status: "watching" | "watched"; rating: number | null; take: string | null }> = {}) => ({
-  id: SHOW_ID, userId: "u1", headerRevision: 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, mediaType: "tv" as const, tmdbId: 98124002, status: "watching" as const, rating: 91,
+  id: SHOW_ID, userId: "u1", headerRevision: fields.rating !== undefined || fields.take !== undefined ? 1 : 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, mediaType: "tv" as const, tmdbId: 98124002, status: "watching" as const, rating: 91,
   take: "Office satire that turns into a thriller.", progressRevision: 1, createdAt: new Date(), updatedAt: new Date(),
   sweepNewSeason: null, ...fields,
 });

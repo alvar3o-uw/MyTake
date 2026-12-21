@@ -58,10 +58,11 @@ const seasonList = (numbers: number[]) =>
 /** The tie prompt (AC7): a season rating that ties the top one with no favourite season set asks which is the
  *  favourite, a button per season and "Not Now" (which saves nothing). The pick carries the tie's progress revision;
  *  if that revision is stale, the prompt closes and the season stars remain available. */
-export function TiePrompt({ tie, pick, onSaved, onClose }: {
+export function TiePrompt({ tie, pick, onSaved, onFailed, onClose }: {
   tie: SeasonTie | null;
   pick: (season: SeasonTie["seasons"][number], progressRevision: number) => Promise<PickResult | null>;
   onSaved: (entry: FavouriteEntry) => void;
+  onFailed: (result: Extract<PickResult, { ok: false }>) => void;
   onClose: () => void;
 }) {
   const notNow = useRef<HTMLButtonElement>(null);
@@ -82,7 +83,8 @@ export function TiePrompt({ tie, pick, onSaved, onClose }: {
         if (result?.ok) {
           onSaved(result.entry);
           onClose();
-        } else if (result?.error === "stale-progress") {
+        } else if (result) {
+          onFailed(result);
           onClose();
         } else setError("Couldn't save. Check your connection and try again.");
       });

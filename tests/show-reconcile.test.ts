@@ -4,7 +4,7 @@ import type { ShowView } from "@/app/shows/[id]/types";
 import { seasonFetchedAt, seasonOne, seasonTwo, watching, seasonReadFields } from "./show-fixtures";
 
 const first = seasonOne[0];
-const entry = (progressRevision: number) => ({ ...watching.header, progressRevision });
+const entry = (progressRevision: number) => ({ ...watching.header, progressRevision, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null });
 const page = (progressRevision: number, rating: number | null): ShowView => ({
   ...watching,
   header: entry(progressRevision),
@@ -59,17 +59,22 @@ test("a local Clear keeps the tick when a held older read arrives", () => {
   expect(result.progress.ticks.has(first.id)).toBe(true);
 });
 
-test("a season read wins over a tick patch at the same revision, with pending clicks replayed on top", () => {
+test("a verified season read corrects a bulk tick prediction at the same revision, with pending clicks replayed on top", () => {
+  // The client predicted both episodes had aired; the server verified that the second has not.
+  const second = seasonOne[1];
+  const show = { ...watching, ticks: watching.ticks.filter(tick => tick.tmdbEpisodeId !== second.id) };
   const saved = confirmWrite(emptyReconciliation, {
-    kind: "progress", change: { kind: "untick", ids: [first.id] }, entry: entry(2),
+    kind: "progress", change: { kind: "tick", episodes: [first, second] }, entry: entry(2),
   });
-  const observed = receiveRead(saved, read(2, null));
+  const observed = receiveRead(saved, { ...read(2, null),
+    episodes: [first, { ...second, aired: false, ticked: false }, ...seasonOne.slice(2)] });
   const next = seasonTwo[2];
-  const result = reconcile(watching, {
+  const result = reconcile(show, {
     ...observed,
     pending: new Map([[Symbol(), { kind: "tick", episodes: [next] }]]),
   });
   expect(result.base.ticks.has(first.id)).toBe(true);
+  expect(result.base.ticks.has(second.id)).toBe(false);
   expect(result.base.ticks.has(next.id)).toBe(false);
   expect(result.progress.ticks.has(first.id)).toBe(true);
   expect(result.progress.ticks.has(next.id)).toBe(true);
