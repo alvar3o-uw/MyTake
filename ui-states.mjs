@@ -19,20 +19,24 @@ const results = json({
 });
 // The edit panel's server action posts to the page URL, which holds the open entry.
 const saveAction = "**/library?entry=*";
-const openFirst = [{ click: card }];
-// The panel slides (or, with reduced motion, fades) in over --mt-state; capture it once it has finished opening.
-// The main state waits too, so the streamed list has settled before the probe locates its card.
-const settle = { wait: 600 };
+// The count appears after the library's client-side read resolves.
+const libraryReady = { waitFor: "main .lib-count" };
+const panel = '[data-slot="drawer-popup"]';
+const panelReady = { waitFor: `${panel}[data-open]:not([data-starting-style])` };
+const openFirst = [libraryReady, { click: card }, panelReady];
 
 // Slice 5's helpers. Better Auth's client posts to /api/auth/<sign-up|sign-in>/email; its refusals are mocked.
 // Page down through the landing so each row and poster plays its entrance, then back to the top for the capture.
+// The 150 ms steps pace the scroll; the two 1000 ms pauses let the reveal and return scroll animations finish.
 const scrollThrough = [
   ...Array.from({ length: 12 }, () => [{ press: "PageDown" }, { wait: 150 }]).flat(),
   { wait: 1000 }, { press: "Home" }, { wait: 1000 },
 ];
+// Next's AppRouterAnnouncer appends its host in a client effect, giving the static pages a hydration signal.
+const appReady = { waitFor: "body:has(> next-route-announcer)" };
 const submitButton = 'main button[type="submit"]';
 const submit = { click: submitButton };
-const spinner = { wait: 400 }; // the spinner shows after 200 ms
+const spinner = { wait: 400 }; // capture the deliberately delayed busy cue (appears after 200 ms)
 const fillIn = (email, password) => [{ fill: ['input[name="email"]', email] }, { fill: ['input[name="password"]', password] }];
 const auth = (form, status, body) => ({
   url: `**/api/auth/${form}/email`, status, body: JSON.stringify(body), contentType: "application/json",
@@ -51,6 +55,12 @@ const fillPassword = { fill: ['input[name="password"]', "not the password"] };
 // F7 slice 3's helpers: Account has two forms, so each submit is named by its section; the switch's Film tab (a
 // plain CSS selector: the feedback probe runs it in the page too); Change Password's three fields.
 const deleteSubmit = { click: 'main .acct-delete button[type="submit"]' };
+// Email, stats and form availability stream independently on Account.
+const accountReady = [
+  { waitFor: "main dd.acct-value:not([aria-busy])" },
+  { waitFor: "main .acct-stats > :is(.acct-card:not([aria-busy]), .acct-line)" },
+  { waitGone: "main .acct-locked" },
+];
 const changeSubmit = { click: 'main .acct-password button[type="submit"]' };
 const filmTab = 'main .acct-switch [role="tab"]:nth-child(2)';
 const fillChange = (current, password, confirm) => [
@@ -70,13 +80,16 @@ const madeUpToken = [
 const confirmLink = `/confirm-email#token=${madeUpToken}`;
 const confirmPost = "**/api/auth/confirm-email";
 const holdConfirm = { url: confirmPost, hold: true };
+// The form appears only after the fragment has been read and the session check resolves.
+const confirmReady = { waitFor: submitButton };
 
 // F4 slice 4's helper: search, pick and add a title (Enter in the rating field submits; at 375 next dev's badge sits
 // over the sheet's "Add to Library"), then wait out the save and the panel's exit. The add clears the Add field, so
 // its results stay closed when focus returns to it.
 const addAndWait = (name) => [
-  settle, { fill: [addField, name.toLowerCase()] }, { click: `[role=option]:has-text("${name}")` }, settle,
-  { click: 'role=textbox[name="Rating"]' }, { press: "Enter" }, { wait: 3000 },
+  libraryReady, { fill: [addField, name.toLowerCase()] }, { click: `[role=option]:has-text("${name}")` }, panelReady,
+  { click: 'role=textbox[name="Rating"]' }, { press: "Enter" },
+  { waitFor: `main .lib-notice:has-text("Added ${name}")` }, { waitGone: panel },
 ];
 
 // F5 slice 5's helpers: the show page, reached the way a person does: a show's card, its panel, then the "Open Show"
@@ -87,7 +100,11 @@ const addAndWait = (name) => [
 // to /shows/<entry id> (no query), its route loads with a query (?_rsc=…), so a pattern on the bare path catches only
 // the writes.
 const showCard = (name) => `main li > [data-slot="entry-card"]:has-text("${name}")`;
-const openShow = (name) => [settle, { click: showCard(name) }, settle, { click: "a.lib-handle" }, { wait: 1200 }];
+const openShowPanel = (name) => [libraryReady, { click: showCard(name) }, panelReady];
+const openShow = (name) => [
+  ...openShowPanel(name), { click: "a.lib-handle" },
+  { waitFor: "main .show-page:not([aria-busy]) .show-head" }, { waitGone: ".show-arriving" },
+];
 const showWrites = /\/shows\/[0-9a-f-]{36}$/;
 const showRoute = /\/shows\/[0-9a-f-]{36}\?/;
 const nextTick = "main li.show-ep-next input.show-tick";
@@ -118,7 +135,9 @@ const ring = "main button.show-ring";
 // and the server's replies the prompts need, mocked so the seeded shows stay as they are: an untick of a rated
 // episode answered "confirm-needed", and a season rating that ties the top one.
 const ratingsTab = 'main [role="tablist"] [role="tab"]:has-text("Ratings")';
-const openRatings = (name) => [...openShow(name), { click: ratingsTab }, { wait: 300 }];
+const openRatings = (name) => [
+  ...openShow(name), { click: ratingsTab }, { waitFor: `${ratingsTab}[aria-selected="true"]` },
+];
 const firstRatedCell = "main .show-rt tbody tr:first-child td:nth-child(2) button.show-cell[data-band]";
 const ratedTick = 'main .show-eps li:has(.show-ep-code:text-is("S2E4")) input.show-tick';
 const untickConfirm = actionReply({
@@ -144,7 +163,7 @@ const states = [
   {
     name: "library",
     route: "/library",
-    steps: [settle],
+    steps: [libraryReady],
     ready: { selector: card },
     probe: { selector: card, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },
@@ -181,15 +200,15 @@ const states = [
     name: "add-panel",
     route: "/library",
     mock: [results],
-    steps: [{ fill: [addField, "frost"] }, { click: '[role=option]:has-text("Frost Garden")' }, settle],
+    steps: [{ fill: [addField, "frost"] }, { click: '[role=option]:has-text("Frost Garden")' }, panelReady],
     ready: { text: "Add to Library" },
   },
-  { name: "edit-panel", route: "/library", steps: [...openFirst, settle], ready: { text: "Save Changes" } },
+  { name: "edit-panel", route: "/library", steps: openFirst, ready: { text: "Save Changes" } },
   // F5b AC15: Watchlist picked in the edit panel hides the rating and the take box (nothing saved).
   {
     name: "edit-panel-watchlist",
     route: "/library",
-    steps: [...openFirst, settle, { click: 'role=button[name="Watchlist"]' }],
+    steps: [...openFirst, { click: 'role=button[name="Watchlist"]' }],
     ready: { text: "Save Changes" },
   },
   {
@@ -217,7 +236,7 @@ const states = [
     name: "sign-out-failed",
     route: "/library",
     mock: [{ url: "**/api/auth/sign-out", status: 500, body: "Internal Server Error", contentType: "text/plain" }],
-    steps: [settle, { click: 'role=button[name="Sign Out"]' }],
+    steps: [libraryReady, { click: 'role=button[name="Sign Out"]' }],
     ready: { text: "Couldn't sign out. Try again." },
   },
 
@@ -226,9 +245,8 @@ const states = [
   // them shown. landing-tmdb-down runs against an app started with a wrong TMDB key.
   { name: "landing", route: "/", steps: scrollThrough, ready: { selector: "ol.land-wall > li:last-child" } },
   { name: "landing-tmdb-down", route: "/", steps: scrollThrough, ready: { text: "Title unavailable right now" } },
-  // settle: let hydration finish before the capture, whose caret hiding writes an inline style on the fields that a
-  // hydration in progress reads as a mismatch.
-  { name: "sign-up", route: "/sign-up", steps: [settle], ready: { text: "Sign Up for MyTake" } },
+  // The static pages wait for the router's client effect before ui-check touches the fields and images.
+  { name: "sign-up", route: "/sign-up", steps: [appReady], ready: { text: "Sign Up for MyTake" } },
   {
     name: "sign-up-field-errors",
     route: "/sign-up",
@@ -259,7 +277,7 @@ const states = [
   {
     name: "sign-in",
     route: "/sign-in",
-    steps: [settle], // let hydration finish before the probe locates the submit
+    steps: [appReady],
     ready: { text: "Sign In to MyTake" },
     probe: { selector: submitButton, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },
@@ -284,16 +302,14 @@ const states = [
     steps: [...fillIn("someone@example.test", "a password"), submit, spinner],
     ready: { selector: 'main button[aria-busy="true"]' },
   },
-  // Static pages show their text before the dev build hydrates; ui-check's eager images and hidden caret then trip a
-  // hydration mismatch, so wait for hydration first.
-  { name: "about", route: "/about", steps: [settle], ready: { text: "About MyTake" } },
-  { name: "not-found", route: "/no-such-page", steps: [settle], ready: { text: "Page Not Found" } },
+  { name: "about", route: "/about", steps: [appReady], ready: { text: "About MyTake" } },
+  { name: "not-found", route: "/no-such-page", steps: [appReady], ready: { text: "Page Not Found" } },
 
   // ---- F3 slice 4, signed out, straight on the app's port (http://127.0.0.1:3000): forgot password, set a new
   // password, sign-in after a reset, the landing after a delete. Better Auth's client posts to
   // /api/auth/request-password-reset and /api/auth/reset-password and reads /api/auth/get-session; those are mocked,
   // and the token in the reset link is made up. ----
-  { name: "forgot-password", route: "/forgot-password", steps: [settle], ready: { text: "Reset Your Password" } },
+  { name: "forgot-password", route: "/forgot-password", steps: [appReady], ready: { text: "Reset Your Password" } },
   {
     name: "forgot-password-sent",
     route: "/forgot-password",
@@ -325,7 +341,7 @@ const states = [
   {
     name: "reset-password",
     route: resetLink,
-    steps: [settle], // let hydration read the fragment before the probe locates the submit
+    steps: [{ waitFor: submitButton }], // the form appears after the fragment is read
     ready: { text: "Save New Password" },
     probe: { selector: submitButton, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },
@@ -349,7 +365,7 @@ const states = [
     steps: [...fillNew("long enough", "long enough"), submit],
     ready: { text: "Password changed. Sign out to sign in with the new password." },
   },
-  { name: "sign-in-reset-done", route: "/sign-in?reset=done", steps: [settle], ready: { text: "Password changed. Sign in with your new password." } },
+  { name: "sign-in-reset-done", route: "/sign-in?reset=done", steps: [appReady], ready: { text: "Password changed. Sign in with your new password." } },
   { name: "landing-account-deleted", route: "/?account=deleted", steps: scrollThrough, ready: { text: "Your account was deleted." } },
 
   // ---- F3b slice 5, signed out, straight on the app's port (http://127.0.0.1:3000): sign-up's "Check Your Email"
@@ -379,14 +395,14 @@ const states = [
   {
     name: "sign-in-verified",
     route: "/sign-in?verified=1",
-    steps: [settle], // as sign-up's
+    steps: [appReady],
     ready: { text: "Email confirmed. Sign in." },
   },
   {
     name: "confirm-email",
     route: confirmLink,
     mock: [holdConfirm], // the probe's click
-    steps: [settle], // let hydration read the fragment before the probe locates the button
+    steps: [confirmReady],
     ready: { text: "to finish signing up." },
     probe: { selector: submitButton, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },
@@ -394,7 +410,7 @@ const states = [
     name: "confirm-email-confirming",
     route: confirmLink,
     mock: [holdConfirm],
-    steps: [settle, submit, spinner],
+    steps: [confirmReady, submit, spinner],
     ready: { selector: 'main button[aria-busy="true"]' },
   },
   { name: "confirm-email-broken", route: "/confirm-email", ready: { text: "This link is broken or has expired" } },
@@ -402,34 +418,33 @@ const states = [
     name: "confirm-email-expired",
     route: confirmLink,
     mock: [authAt("confirm-email", 401, { code: "TOKEN_EXPIRED", message: "Token expired" })],
-    steps: [settle, submit],
+    steps: [confirmReady, submit],
     ready: { text: "This link is broken or has expired" },
   },
   {
     name: "confirm-email-failed",
     route: confirmLink,
     mock: [{ url: confirmPost, status: 500, body: "Internal Server Error", contentType: "text/plain" }],
-    steps: [settle, submit],
+    steps: [confirmReady, submit],
     ready: { text: "Couldn't confirm your email. Check your connection and try again." },
   },
 
   // ---- F3 slice 4, signed in, through tools/ui-session.mjs's proxy (http://127.0.0.1:3100, like the library's):
   // the Account page. Delete is always mocked, and its password is never the session account's (a real delete
   // would be refused). ----
-  // settle: the stats stream in and hydrate before ui-check's image pass touches them (F7).
-  { name: "account", route: "/account", steps: [settle], ready: { selector: "main dd.acct-value:not([aria-busy])" } },
+  { name: "account", route: "/account", steps: accountReady, ready: { selector: "main dd.acct-value:not([aria-busy])" } },
   {
     name: "account-wrong-password",
     route: "/account",
     mock: [authAt("delete-user", 400, { code: "INVALID_PASSWORD", message: "Invalid password" })],
-    steps: [settle, fillPassword, deleteSubmit], // settle: the email streams in after the session check
+    steps: [...accountReady, fillPassword, deleteSubmit],
     ready: { text: "Password is wrong" },
   },
   {
     name: "account-deleting",
     route: "/account",
     mock: [{ url: "**/api/auth/delete-user", hold: true }],
-    steps: [settle, fillPassword, deleteSubmit, spinner],
+    steps: [...accountReady, fillPassword, deleteSubmit, spinner],
     ready: { selector: 'main .acct-delete button[aria-busy="true"]' },
   },
 
@@ -441,59 +456,59 @@ const states = [
   {
     name: "account-stats",
     route: "/account",
-    steps: [settle],
+    steps: [...accountReady, { waitFor: 'main .acct-top-eps li:first-child .acct-sub-line:has-text("·")' }],
     ready: { selector: "main .acct-top-eps li:first-child .acct-name a" }, // a show row: the whole row is its link
     probe: { selector: filmTab, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },
   {
     name: "account-film",
     route: "/account",
-    steps: [settle, { click: filmTab }],
+    steps: [...accountReady, { click: filmTab }],
     ready: { selector: `${filmTab}[aria-selected="true"]` },
   },
-  { name: "account-empty", route: "/account", steps: [settle], ready: { selector: 'main .acct-stats .acct-line a[href="/library"]' } },
-  { name: "account-no-ratings", route: "/account", steps: [settle], ready: { text: "No rated episodes yet." } },
+  { name: "account-empty", route: "/account", steps: accountReady, ready: { selector: 'main .acct-stats .acct-line a[href="/library"]' } },
+  { name: "account-no-ratings", route: "/account", steps: accountReady, ready: { text: "No rated episodes yet." } },
   // account-stats-error (a failed stats read: "Couldn't load your stats…" and Try Again) has no recipe: the read
   // happens on the server, and no browser mock reaches it (as library-load-failed); view test only.
   {
     name: "account-names-missing",
     route: "/account",
-    steps: [settle],
+    steps: accountReady,
     ready: { selector: "main .acct-top-eps li:first-child span.acct-still" },
   },
   {
     name: "account-password-success",
     route: "/account",
     mock: [authAt("change-password", 200, { token: null, user: { id: "ui-user" } })],
-    steps: [settle, ...fillChange("the current one", "a new password", "a new password"), changeSubmit],
+    steps: [...accountReady, ...fillChange("the current one", "a new password", "a new password"), changeSubmit],
     ready: { text: "Password changed. Other devices are signed out." },
   },
   {
     name: "account-password-wrong",
     route: "/account",
     mock: [authAt("change-password", 400, { code: "INVALID_PASSWORD", message: "Invalid password" })],
-    steps: [settle, ...fillChange("not the password", "a new password", "a new password"), changeSubmit],
+    steps: [...accountReady, ...fillChange("not the password", "a new password", "a new password"), changeSubmit],
     ready: { text: "That's not your current password." },
   },
   {
     name: "account-password-mismatch",
     route: "/account",
     mock: [{ url: "**/api/auth/change-password", hold: true }], // refused before sending; never sent
-    steps: [settle, ...fillChange("the current one", "a new password", "another password"), changeSubmit],
+    steps: [...accountReady, ...fillChange("the current one", "a new password", "another password"), changeSubmit],
     ready: { text: "Passwords don't match" },
   },
   {
     name: "account-password-too-many",
     route: "/account",
     mock: [authAt("change-password", 429, { message: "Too many requests. Please try again later." })],
-    steps: [settle, ...fillChange("the current one", "a new password", "a new password"), changeSubmit],
+    steps: [...accountReady, ...fillChange("the current one", "a new password", "a new password"), changeSubmit],
     ready: { text: "Too many attempts. Wait a few seconds and try again." },
   },
   {
     name: "account-password-busy",
     route: "/account",
     mock: [{ url: "**/api/auth/change-password", hold: true }],
-    steps: [settle, ...fillChange("the current one", "a new password", "a new password"), changeSubmit, spinner],
+    steps: [...accountReady, ...fillChange("the current one", "a new password", "a new password"), changeSubmit, spinner],
     ready: { selector: 'main .acct-password button[aria-busy="true"] [data-slot="spinner"]' },
   },
 
@@ -504,18 +519,18 @@ const states = [
     name: "confirm-email-switch",
     route: confirmLink,
     mock: [holdConfirm],
-    steps: [settle],
+    steps: [confirmReady],
     ready: { text: "You're signed in as" },
   },
-  { name: "library-verified", route: "/library?verified=1", steps: [settle], ready: { text: "Email confirmed." } },
+  { name: "library-verified", route: "/library?verified=1", steps: [libraryReady], ready: { text: "Email confirmed." } },
 
   // ---- F4 slice 4, signed in through tools/ui-session.mjs's proxy started with --seed many (60 entries; port 3100):
   // the controls row, the filtered-empty state, the pager and the after-add notices. The add recipes really add a
   // title the seed doesn't hold to the session's throwaway account (a real TMDB id, so the server's check passes);
   // a second run finds it there and answers the same. Its search reply is mocked. ----
-  { name: "library-filtered", route: "/library?medium=film&status=watched&sort=title", steps: [settle], ready: { selector: card } },
-  { name: "library-filtered-empty", route: "/library?status=watchlist&unrated=1", steps: [settle], ready: { text: "No titles match these filters" } },
-  { name: "library-paged", route: "/library?page=2", steps: [settle], ready: { selector: 'main nav[aria-label="Pages"] a[aria-current="page"]' } },
+  { name: "library-filtered", route: "/library?medium=film&status=watched&sort=title", steps: [libraryReady], ready: { selector: card } },
+  { name: "library-filtered-empty", route: "/library?status=watchlist&unrated=1", steps: [libraryReady], ready: { text: "No titles match these filters" } },
+  { name: "library-paged", route: "/library?page=2", steps: [libraryReady], ready: { selector: 'main nav[aria-label="Pages"] a[aria-current="page"]' } },
   {
     name: "library-added",
     route: "/library",
@@ -545,7 +560,7 @@ const states = [
     name: "show-loading",
     route: "/library",
     mock: [{ url: showRoute, hold: true }], // the page never arrives: its loading state stays in place
-    steps: [settle, { click: showCard("Severance") }, settle, { click: "a.lib-handle" }, { wait: 800 }],
+    steps: [...openShowPanel("Severance"), { click: "a.lib-handle" }],
     ready: { selector: ".show-arriving .show-skeleton-row:first-child" },
   },
   {
@@ -600,14 +615,14 @@ const states = [
     name: "show-empty-rating-take",
     route: "/library",
     mock: [{ url: showWrites, status: 200, body: fieldSaved, contentType: "text/x-component" }],
-    steps: [...openShow("Chernobyl"), { click: ring }, { fill: ["main input.show-ring-input", ""] }, { press: "Enter" }, { wait: 400 }],
+    steps: [...openShow("Chernobyl"), { click: ring }, { fill: ["main input.show-ring-input", ""] }, { press: "Enter" }, { waitGone: "main input.show-ring-input" }],
     ready: { selector: "main .show-head:has(button.show-take-empty) button.show-ring-empty" },
   },
   {
     name: "show-refusal",
     route: "/library",
     mock: [{ url: showWrites, status: 200, body: caughtUp, contentType: "text/x-component" }],
-    steps: [...openShow("Breaking Bad"), { click: statusPick("Watching") }, { wait: 400 }],
+    steps: [...openShow("Breaking Bad"), { click: statusPick("Watching") }],
     ready: { selector: 'main .show-refusal:has-text("Untick an episode to move back to Watching")' },
   },
   {
@@ -629,7 +644,7 @@ const states = [
     route: "/library",
     // Every move to Watchlist answers "confirm-needed" (as when a second tab ticked meanwhile), so OK asks again.
     mock: [{ url: showWrites, status: 200, body: staleConfirm, contentType: "text/x-component" }],
-    steps: [...openShow("Severance"), { click: statusPick("Watchlist") }, { wait: 600 },
+    steps: [...openShow("Severance"), { click: statusPick("Watchlist") }, { waitFor: '[role="alertdialog"] button:has-text("Move to Watchlist")' },
       { click: '[role="alertdialog"] button:has-text("Move to Watchlist")' }],
     ready: { text: "Your progress changed. Check the numbers and confirm again." },
   },
@@ -673,8 +688,7 @@ const states = [
     name: "show-row-menu",
     route: "/library",
     steps: [...openShow("Severance"),
-      { click: "main li.show-ep-next button.show-ep-more, main li.show-ep-next:not(:has(.show-ep-more)) .show-ep-date" },
-      { wait: 300 }],
+      { click: "main li.show-ep-next button.show-ep-more, main li.show-ep-next:not(:has(.show-ep-more)) .show-ep-date" }],
     ready: { selector: '[role="menu"], main li.show-ep-next:hover .show-upto' },
   },
   // ---- F6 slice 4, the same session (--seed shows): Seasons | Ratings, the ratings table, the rating input, the untick
@@ -690,7 +704,7 @@ const states = [
     name: "show-ratings-popover",
     route: "/library",
     // Its season is read for the episode's name as the input opens.
-    steps: [...openRatings("Severance"), { click: firstRatedCell }, { wait: 1500 }],
+    steps: [...openRatings("Severance"), { click: firstRatedCell }, { waitFor: '.show-rate-pop-title:has-text("S1E1 ·")' }],
     ready: { selector: ".show-rate-pop input.show-rate-input:focus" },
   },
   {
@@ -716,7 +730,7 @@ const states = [
     name: "show-untick-confirm",
     route: "/library",
     mock: [{ url: showWrites, status: 200, body: untickConfirm, contentType: "text/x-component" }],
-    steps: [...openShow("Severance"), { click: ratedTick }, { wait: 600 }],
+    steps: [...openShow("Severance"), { click: ratedTick }],
     ready: { selector: '[role="alertdialog"]:has-text("Its rating 9.6 goes too.") [data-slot="alert-dialog-cancel"]:focus' },
   },
   {
@@ -724,7 +738,7 @@ const states = [
     route: "/library",
     mock: [{ url: showWrites, status: 200, body: seasonTie, contentType: "text/x-component" }],
     steps: [...openShow("Severance"), { click: 'role=button[name="Rate Season 2"]' },
-      { fill: ['role=textbox[name="Season 2 Rating"]', "8.8"] }, { press: "Enter" }, { wait: 600 }],
+      { fill: ['role=textbox[name="Season 2 Rating"]', "8.8"] }, { press: "Enter" }],
     ready: { selector: '[role="alertdialog"]:has-text("share your top rating")' },
   },
   {
@@ -732,32 +746,32 @@ const states = [
     // episode, then its top-rated season.
     name: "library-show-extras",
     route: "/library",
-    steps: [settle],
+    steps: [libraryReady],
     ready: { selector: `${showCard("Hunter x Hunter")} .lib-extra:has-text("Season 1 · 9.1")` },
   },
-  { name: "library-show-progress", route: "/library", steps: [settle], ready: { text: "Watched Up to S2E5" } },
-  { name: "library-show-one-season", route: "/library", steps: [settle], ready: { text: "Watched Up to Ep 3" } },
+  { name: "library-show-progress", route: "/library", steps: [libraryReady], ready: { text: "Watched Up to S2E5" } },
+  { name: "library-show-one-season", route: "/library", steps: [libraryReady], ready: { text: "Watched Up to Ep 3" } },
   // F5b AC11i: Arcane's card (Watching, the seed's New Season flag) carries the New Season label under its progress.
   {
     name: "library-show-new-season",
     route: "/library",
-    steps: [settle],
+    steps: [libraryReady],
     ready: { selector: `${showCard("Arcane")} .lib-details .lib-card-label-new:has-text("New Season")` },
   },
   // F5b AC11i, the contract's "library labels on cards" state: whichever cards carry a label (with --seed shows,
   // Arcane's New Season; Caught Up and New Episode need the nightly job, so view tests cover them).
-  { name: "library-labels", route: "/library", steps: [settle], ready: { selector: "main li:has(.lib-card-label) .lib-card-label" } },
+  { name: "library-labels", route: "/library", steps: [libraryReady], ready: { selector: "main li:has(.lib-card-label) .lib-card-label" } },
   // F5b AC11a: a show's edit panel open, 40% wide from 768px (576px at 1440), with the thinner Open Show handle.
   {
     name: "library-panel-open",
     route: "/library",
-    steps: [settle, { click: showCard("Severance") }, settle],
+    steps: openShowPanel("Severance"),
     ready: { selector: '[data-slot="drawer-popup"][data-open] a.lib-handle' },
   },
   {
     name: "edit-panel-show",
     route: "/library",
-    steps: [settle, { click: showCard("Severance") }, settle],
+    steps: openShowPanel("Severance"),
     ready: { selector: "a.lib-handle" },
   },
 
@@ -765,7 +779,7 @@ const states = [
   {
     name: "sort-open",
     route: "/library",
-    steps: [settle, { click: "main .lib-sort-trigger" }],
+    steps: [libraryReady, { click: "main .lib-sort-trigger" }],
     ready: { selector: '[data-slot="select-content"]' }, // no probe: the open list is modal (the library recipe's probes)
   },
 
@@ -784,18 +798,18 @@ const states = [
     name: "demo-busy",
     route: "/sign-in",
     mock: [botIdChallenge, { url: demoPost, hold: true }],
-    steps: [settle, { click: signInDemo }, spinner],
+    steps: [appReady, { waitFor: signInDemo }, { click: signInDemo }, spinner],
     ready: { selector: `${signInDemo}[aria-busy="true"]` },
   },
   {
     name: "demo-error",
     route: "/sign-in",
     mock: [botIdChallenge, { url: demoPost, status: 503, body: JSON.stringify({ message: "Demo is busy, try again later" }), contentType: "application/json" }],
-    steps: [settle, { click: signInDemo }, { wait: 300 }],
+    steps: [appReady, { waitFor: signInDemo }, { click: signInDemo }],
     ready: { selector: 'main .demo-alert:has-text("Demo is busy, try again later")' },
   },
-  { name: "demo-library", route: "/library", steps: [settle], ready: { selector: '.demo-bar:has-text("adds left")' } },
-  { name: "demo-account", route: "/account", steps: [settle], ready: { selector: "main .acct-delete .acct-unavailable" } },
+  { name: "demo-library", route: "/library", steps: [libraryReady], ready: { selector: '.demo-bar:has-text("adds left")' } },
+  { name: "demo-account", route: "/account", steps: accountReady, ready: { selector: "main .acct-delete .acct-unavailable" } },
 ];
 
 export default states;
