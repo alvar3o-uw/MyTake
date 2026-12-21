@@ -117,19 +117,22 @@ type StoredTitle = typeof titles.$inferSelect;
 type SampleEntry = Pick<Entry, "mediaType" | "tmdbId" | "status" | "rating" | "take">;
 export type SearchResult = CatalogTitle & { logged: boolean; entryId: string | null };
 export type SavedEntry = Entry & Pick<FavouriteFields, "favouriteEpisodeTmdbId" | "favouriteSeasonTmdbId">;
+export type EntryObservation = Pick<Entry, "progressRevision" | "status" | "updatedAt" | "headerRevision" | "rating" | "take">;
+export type ProgressEntry = EntryObservation & Pick<SavedEntry, "favouriteEpisodeTmdbId" | "favouriteSeasonTmdbId">;
+type EntrySuccess = { ok: true; entry: SavedEntry };
 export type EntryResult =
-  | { ok: true; entry: SavedEntry }
+  | EntrySuccess
   | { ok: false; error: "invalid-input" | "entry-not-found" | "title-not-found" | "title-unavailable" };
 type ProgressEntryResult = EntryResult | DemoLookupLimited;
-type ProgressSuccess = { ok: true; entry: SavedEntry; coverage: TickObservation[] };
+type ProgressSuccess = EntrySuccess & { coverage: TickObservation[] };
 type ProgressWriteResult = ProgressSuccess | Extract<ProgressEntryResult, { ok: false }>;
 type FavouriteResult =
-  | { ok: true; entry: Entry & FavouriteFields }
+  | (EntrySuccess & { entry: FavouriteFields })
   | Extract<ProgressEntryResult, { ok: false }>
   | { ok: false; error: "stale-progress" };
 type SeasonTie = { seasons: { seasonNumber: number; tmdbSeasonId: number }[]; progressRevision: number };
 export type SeasonRatingObservation = { id: number; rating: number | null; hidden?: true; observedAt: Date };
-type RateSeasonResult = Extract<ProgressEntryResult, { ok: false }> | { ok: true; entry: SavedEntry; seasonRating: SeasonRatingObservation; seasonTie?: SeasonTie };
+type RateSeasonResult = Extract<ProgressEntryResult, { ok: false }> | (EntrySuccess & { seasonRating: SeasonRatingObservation; seasonTie?: SeasonTie });
 type UntickConfirmationNeeded = { ok: false; error: "confirm-needed"; confirmation: UntickConfirmation };
 type UntickResult = ProgressWriteResult
   | { ok: false; error: "stale-progress" }
@@ -147,7 +150,7 @@ export type UpdateEntryResult = ProgressEntryResult
   };
 type StatusResult = ProgressSuccess | Extract<UpdateEntryResult, { ok: false }>;
 type SaveEntryFieldResult =
-  | { ok: true; entry: SavedEntry }
+  | EntrySuccess
   | { ok: false; error: "invalid-input" | "entry-not-found" | "on-watchlist" };
 
 function ownedEntry(userId: string, id: string) {
@@ -228,7 +231,7 @@ type VisibleTick = { tmdbEpisodeId: number; seasonNumber: number; episodeNumber:
 export type TickObservation = { tmdbEpisodeId: number; tick: VisibleTick | null; observedAt: Date | null };
 
 type ShowSeasonList = { seasonNumber: number; episodes: ShowEpisode[]; unavailable: boolean; fetchedAt: Date | null };
-export type ShowSeasonRead = ShowSeasonList & Pick<Entry, "progressRevision" | "status" | "updatedAt" | "headerRevision" | "rating" | "take"> & { watchlistAt?: Date; coverage: TickObservation[]; seasonCount: number | null; seasonCountAt: Date | null; seasonRating?: SeasonRatingObservation };
+export type ShowSeasonRead = ShowSeasonList & EntryObservation & { watchlistAt?: Date; coverage: TickObservation[]; seasonCount: number | null; seasonCountAt: Date | null; seasonRating?: SeasonRatingObservation };
 export type ShowRead = {
   header: LibraryEntry;
   seasons: (RatedShowSeason & { airedCount: number | null })[];

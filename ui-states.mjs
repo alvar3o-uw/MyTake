@@ -104,14 +104,16 @@ const actionReply = (body) => ['0:{"a":"$@1","q":"","i":true,"b":"development"}'
 const showEntryReply = {
   id: "00000000-0000-4000-8000-000000000000", userId: "00000000-0000-4000-8000-000000000001",
   mediaType: "tv", tmdbId: 1, status: "watching", rating: null, take: null,
-  progressRevision: 1, headerRevision: 1, sweepNewSeason: null,
+  progressRevision: 1, headerRevision: 0, sweepNewSeason: null,
   createdAt: "$D2026-12-12T00:00:00.000Z", updatedAt: "$D2026-12-12T00:00:00.000Z",
   favouriteEpisodeTmdbId: null, favouriteEpisodeSeason: null, favouriteEpisodeNumber: null,
   favouriteEpisodeName: null, favouriteEpisodeVerifiedAt: null, favouriteEpisodeObservedAt: null, favouriteEpisodeMissing: null,
   favouriteSeasonTmdbId: null, favouriteSeasonNumber: null, favouriteSeasonVerifiedAt: null,
   favouriteSeasonObservedAt: null, favouriteSeasonMissing: null,
 };
-const fieldSaved = actionReply({ ok: true, entry: { ...showEntryReply, progressRevision: 0 } });
+// The Chernobyl seed starts at revision 0 for both progress and header. Clearing only
+// its rating changes the header revision, with its existing null take and favourites.
+const fieldSaved = actionReply({ ok: true, entry: { ...showEntryReply, tmdbId: 87108, progressRevision: 0, headerRevision: 1 } });
 const caughtUp = actionReply({ ok: false, error: "caught-up" });
 const ring = "main button.show-ring";
 // F6 slice 4's helpers: the Ratings tab, Severance's first rated cell (S1E1, 8.2 in the seed), S2E4's tick (rated 9.6),
@@ -127,7 +129,7 @@ const untickConfirm = actionReply({
 });
 const seasonTie = actionReply({
   ok: true,
-  entry: { ...showEntryReply, rating: 91, headerRevision: 0 },
+  entry: { ...showEntryReply, rating: 91 },
   seasonRating: { id: 2, rating: 88, observedAt: "$D2026-12-12T00:00:00.000Z" },
   seasonTie: { progressRevision: 1, seasons: [{ seasonNumber: 1, tmdbSeasonId: 1 }, { seasonNumber: 2, tmdbSeasonId: 2 }] },
 });

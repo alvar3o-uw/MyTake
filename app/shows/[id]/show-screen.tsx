@@ -31,13 +31,13 @@ import { cn } from "@/lib/utils";
 import { ShowFrame } from "./frame";
 import { TiePrompt, UntickConfirm, type SeasonTie, type UntickAsk } from "./prompts";
 import {
-  RatingContext, RatingsPanel, type EpisodeRef, type FavouriteEntry, type RatingControls,
+  RatingContext, RatingsPanel, type EpisodeRef, type RatingControls,
 } from "./ratings";
 import {
   code, plural, SeasonCard, Specials, type Click, type Episode, type Loaded, type Season, type SeasonList,
 } from "./season-list";
 import {
-  asTick, byAiring, catalogueEpisodes, confirmWrite, emptyReconciliation, fetchedAt, receivePage, receiveRead, reconcile,
+  asTick, byAiring, catalogueEpisodes, confirmWrite, emptyReconciliation, fetchedAt, needsSeasonRead, receivePage, receiveRead, reconcile,
   recoverRatingsGrid, retirePending,
   SPECIALS, type Change, type Confirmation, type ProgressEntry, type Reconciliation, type Tick,
 } from "./reconcile";
@@ -50,7 +50,7 @@ type WriteFailure = Extract<WriteResult, { ok: false }>;
 type Catalogue = {
   order: number;
   lists: Record<number, Loaded>;
-  requests: Record<number, { token: symbol; order: number }>;
+  requests: Record<number, { token: symbol; order: number; catalogueAt: number }>;
 };
 
 // After "Next" scrolls the page or "Tick Up to Season" moves the tools, pointer clicks on the ticks and actions are
@@ -185,7 +185,7 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
   const isFavouriteSeason = (seasonNumber: number) =>
     favourites.season !== null && seasonIdOf(seasonNumber) === favourites.season;
 
-  function rememberFavourites(entry: FavouriteEntry) {
+  function rememberFavourites(entry: ProgressEntry) {
     confirm({ kind: "favourites", entry });
   }
 
@@ -307,12 +307,13 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
     setData((all) => {
       const { catalogue } = all;
       const order = catalogue.order + 1;
+      const catalogueAt = all.reconciliation.catalogueColumns.get(seasonNumber)?.at ?? 0;
       const current = catalogue.lists[seasonNumber];
       const lists: Catalogue["lists"] = current?.state === "ready" && !current.list.unavailable
         ? catalogue.lists : { ...catalogue.lists, [seasonNumber]: { state: "loading" } };
       return {
         ...all,
-        catalogue: { order, lists, requests: { ...catalogue.requests, [seasonNumber]: { token, order } } },
+        catalogue: { order, lists, requests: { ...catalogue.requests, [seasonNumber]: { token, order, catalogueAt } } },
       };
     });
     const list = await loadShowSeasonAction(id, seasonNumber).catch(() => null);
@@ -331,8 +332,8 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
 
   function open(seasonNumber: number) {
     setExpanded((all) => new Set(all).add(seasonNumber));
-    const current = listOf(seasonNumber);
-    if (!current || current.state === "failed" || (current.state === "ready" && (reconciliation.catalogueColumns.get(seasonNumber)?.at ?? 0) > fetchedAt(current.list))) void load(seasonNumber);
+    const at = reconciliation.catalogueColumns.get(seasonNumber)?.at ?? 0;
+    if (needsSeasonRead(listOf(seasonNumber), at, catalogue.requests[seasonNumber]?.catalogueAt)) void load(seasonNumber);
   }
 
   function toggle(seasonNumber: number, byPointer: boolean) {
@@ -620,8 +621,7 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
   const openRef = useRef<(episode: EpisodeRef) => void>(() => {});
   useEffect(() => {
     openRef.current = ({ seasonNumber }) => {
-      const list = listOf(seasonNumber);
-      if (!list || list.state === "failed") void load(seasonNumber);
+      if (needsSeasonRead(listOf(seasonNumber), 0, catalogue.requests[seasonNumber]?.catalogueAt)) void load(seasonNumber);
     };
   });
   const onOpen = useCallback((episode: EpisodeRef) => openRef.current(episode), []);
@@ -659,7 +659,7 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
               <HeaderRating
                 rating={rated ? headerRating : undefined}
                 showId={id}
-                onSaved={(value, entry) => confirm({ kind: "header-rating", value, entry })}
+                onSaved={(entry) => confirm({ kind: "header-rating", value: entry.rating, entry })}
               >
                 <div>
                   <h1 id="show-title" className="show-title">{title?.name ?? UNAVAILABLE}</h1>
@@ -704,7 +704,7 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
             </div>
           </div>
           {rated && (
-            <HeaderTake take={headerTake} showId={id} onSaved={(value, entry) => confirm({ kind: "header-take", value, entry })} />
+            <HeaderTake take={headerTake} showId={id} onSaved={(entry) => confirm({ kind: "header-take", value: entry.take, entry })} />
           )}
         </section>
 
@@ -878,7 +878,7 @@ function useFocusBack(open: boolean) {
 function HeaderRating({ rating, showId, onSaved, children }: {
   rating: number | null | undefined;
   showId: string;
-  onSaved: (rating: number | null, entry: ProgressEntry) => void;
+  onSaved: (entry: ProgressEntry) => void;
   children: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
@@ -919,7 +919,7 @@ function HeaderRating({ rating, showId, onSaved, children }: {
       const result = await saveEntryFieldAction(showId, "rating", value || null).catch(() => null);
       startSave(() => {
         if (!result?.ok) return setError(fieldFailure(result, RATING_ERROR));
-        onSaved(parsed.kind === "valid" ? parsed.tenths : null, result.entry);
+        onSaved(result.entry);
         close(true);
       });
     });
@@ -1003,7 +1003,7 @@ function HeaderRating({ rating, showId, onSaved, children }: {
 function HeaderTake({ take, showId, onSaved }: {
   take: string | null;
   showId: string;
-  onSaved: (take: string | null, entry: ProgressEntry) => void;
+  onSaved: (entry: ProgressEntry) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
@@ -1049,7 +1049,7 @@ function HeaderTake({ take, showId, onSaved }: {
       const result = await saveEntryFieldAction(showId, "take", text).catch(() => null);
       startSave(() => {
         if (!result?.ok) return setError(fieldFailure(result, tooLong));
-        onSaved(text.trim() ? text : null, result.entry);
+        onSaved(result.entry);
         close();
       });
     });

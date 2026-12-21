@@ -1,7 +1,7 @@
 import type { Status } from "@/app/library/badges";
-import type { CatalogueEpisode, SavedEntry, SeasonRatingObservation, ShowSeasonRead, TickObservation as ServerTick } from "@/lib/dal";
+import type { CatalogueEpisode, EntryObservation, ProgressEntry, SeasonRatingObservation, ShowSeasonRead, TickObservation as ServerTick } from "@/lib/dal";
 import { wrapColumns, type RatingCell, type RatingColumn } from "../../../lib/rating-columns";
-import type { Episode, Season, SeasonList } from "./season-list";
+import type { Episode, Loaded, Season, SeasonList } from "./season-list";
 import type { ShowView } from "./types";
 
 export type Tick = { id: number; seasonNumber: number; episodeNumber: number };
@@ -13,10 +13,10 @@ export type Change =
   | { kind: "status"; status?: Status; cleared?: boolean; episodes?: Tick[] };
 
 
-type Version = Pick<ShowView["header"], "progressRevision" | "updatedAt">;
-type StatusEntry = Version & { status: Status };
-type HeaderFields = Pick<SavedEntry, "headerRevision" | "rating" | "take">;
-export type ProgressEntry = StatusEntry & HeaderFields & Pick<SavedEntry, "favouriteEpisodeTmdbId" | "favouriteSeasonTmdbId">;
+type Version = Pick<EntryObservation, "progressRevision" | "updatedAt">;
+type StatusEntry = Pick<EntryObservation, keyof Version | "status">;
+type HeaderFields = Pick<EntryObservation, "headerRevision" | "rating" | "take">;
+export type { ProgressEntry } from "@/lib/dal";
 type Observed<T> = { value: T; revision: number; at?: number };
 type TickObservation = Observed<Tick | null>;
 type Favourites = { episode: number | null; season: number | null };
@@ -68,20 +68,39 @@ const compareVersion = (a: Version, b: Version) =>
 export const fetchedAt = (list: SeasonList) => list.fetchedAt?.getTime() ?? 0;
 export const SPECIALS = 0;
 
+export function needsSeasonRead(list: Loaded | undefined, at: number, requestedAt?: number) {
+  if (requestedAt !== undefined && requestedAt >= at) return false;
+  return !list || list.state === "failed" || (list.state === "ready" && at > fetchedAt(list.list));
+}
+
 function observe<T>(kept: Observed<T> | null | undefined, value: T, revision: number, at?: number): Observed<T> {
   return kept && (kept.revision > revision || (kept.revision === revision && (kept.at ?? -1) > (at ?? -1))) ? kept : { value, revision, at };
 }
 
-function rememberEntry(confirmed: Confirmed, entry: StatusEntry & HeaderFields): Confirmed {
+function sinceReset<T>(observations: ReadonlyMap<number, Observed<T>>, revision: number) {
+  return new Map([...observations].filter(([, seen]) => seen.revision >= revision));
+}
+
+function rememberEntry(confirmed: Confirmed, entry: EntryObservation): Confirmed {
   const { status, progressRevision, updatedAt, headerRevision, rating, take } = entry;
   const version = { status, progressRevision, updatedAt };
+  const reset = status === "watchlist" && (!confirmed.reset || compareVersion(version, confirmed.reset) > 0)
+    ? version : confirmed.reset;
+  if (reset && reset.progressRevision > (confirmed.reset?.progressRevision ?? -1)) {
+    confirmed = {
+      ...confirmed,
+      ticks: sinceReset(confirmed.ticks, reset.progressRevision),
+      episodeRatings: sinceReset(confirmed.episodeRatings, reset.progressRevision),
+      seasonRatings: sinceReset(confirmed.seasonRatings, reset.progressRevision),
+      favourites: confirmed.favourites && confirmed.favourites.revision >= reset.progressRevision ? confirmed.favourites : null,
+    };
+  }
   return {
     ...confirmed,
     status: !confirmed.status || compareVersion(version, confirmed.status) >= 0 ? version : confirmed.status,
     header: !confirmed.header || headerRevision > confirmed.header.headerRevision
       ? { headerRevision, rating, take } : confirmed.header,
-    reset: status === "watchlist" && (!confirmed.reset || compareVersion(version, confirmed.reset) > 0)
-      ? version : confirmed.reset,
+    reset,
   };
 }
 
@@ -113,13 +132,19 @@ export function receivePage(state: Reconciliation, show: ShowView): Reconciliati
   const { header, ratingsGrid: grid } = show;
   const revision = header.progressRevision;
   const confirmed = rememberEntry(state.confirmed, header);
+  const observesProgress = revision >= (confirmed.reset?.progressRevision ?? -1);
   const episodeRatings = new Map(confirmed.episodeRatings);
+  const columnsBySeason = new Map<number, RatingColumn[]>();
   for (const column of grid.columns) {
-    for (const cell of column.cells) if (cell.state !== "unaired") {
+    const number = column.seasonNumber;
+    const columns = columnsBySeason.get(number);
+    if (columns) columns.push(column);
+    else columnsBySeason.set(number, [column]);
+    for (const cell of column.cells) if (observesProgress && cell.state !== "unaired") {
       episodeRatings.set(cell.tmdbEpisodeId, observe(episodeRatings.get(cell.tmdbEpisodeId), cell.rating, revision));
     }
   }
-  for (const one of show.openSeason?.episodes ?? []) {
+  for (const one of observesProgress ? show.openSeason?.episodes ?? [] : []) {
     episodeRatings.set(one.id, observe(episodeRatings.get(one.id), one.rating, revision));
   }
   const seasonRatings = new Map(confirmed.seasonRatings);
@@ -127,17 +152,18 @@ export function receivePage(state: Reconciliation, show: ShowView): Reconciliati
   const complete = show.completeAt !== null && +show.completeAt >= state.completeAt;
   const completeAt = complete ? +show.completeAt! : state.completeAt;
   const completeSeasons = complete ? new Set(show.seasons.map(season => season.seasonNumber)) : state.completeSeasons;
+  const incomingSeasons = new Map(show.seasons.map(season => [season.seasonNumber, season]));
   const cataloguePage = !show.unavailable && (!state.cataloguePage || +(show.catalogueAt ?? 0) >= +(state.cataloguePage.catalogueAt ?? 0))
     ? { ...show, seasons: show.completeAt || !state.cataloguePage ? show.seasons : [
-      ...show.seasons, ...state.cataloguePage.seasons.filter(kept => !show.seasons.some(season => season.seasonNumber === kept.seasonNumber)),
+      ...show.seasons, ...state.cataloguePage.seasons.filter(kept => !incomingSeasons.has(kept.seasonNumber)),
     ].sort((a, b) => a.seasonNumber - b.seasonNumber) } : state.cataloguePage;
   for (const [number, group] of catalogueColumns) {
     if (group.at <= completeAt && !completeSeasons.has(number)) catalogueColumns.delete(number);
   }
   for (const season of show.seasons) {
     const observation = { id: season.id, rating: season.savedRating, hidden: season.ratingHidden, observedAt: season.ratingObservedAt };
-    seasonRatings.set(season.id, observe(seasonRatings.get(season.id), observation, revision, +observation.observedAt));
-    const columns = grid.columns.filter(column => column.seasonNumber === season.seasonNumber);
+    if (observesProgress) seasonRatings.set(season.id, observe(seasonRatings.get(season.id), observation, revision, +observation.observedAt));
+    const columns = columnsBySeason.get(season.seasonNumber) ?? [];
     if (grid.source !== "catalogue") continue;
     if (season.catalogueEpisodes || (columns.length && !columns[0].unavailable) || (season.fetchedAt && season.airedCount === 0)) {
       rememberColumns(catalogueColumns, season.seasonNumber, {
@@ -147,13 +173,13 @@ export function receivePage(state: Reconciliation, show: ShowView): Reconciliati
     }
   }
   const open = show.openSeason;
-  if (open && !open.unavailable && !grid.columns.some(column => column.seasonNumber === open.seasonNumber)
-    && !show.seasons.find(season => season.seasonNumber === open.seasonNumber)?.catalogueEpisodes) {
+  if (open && !open.unavailable && !columnsBySeason.has(open.seasonNumber)
+    && !incomingSeasons.get(open.seasonNumber)?.catalogueEpisodes) {
     rememberColumns(catalogueColumns, open.seasonNumber, { at: fetchedAt(open), order, columns: listColumns(open), episodes: open.episodes }, completeAt, completeSeasons);
   }
-  const favourites = observe(confirmed.favourites, {
+  const favourites = observesProgress ? observe(confirmed.favourites, {
     episode: grid.favouriteEpisode?.tmdbEpisodeId ?? null, season: grid.favouriteSeason?.tmdbSeasonId ?? null,
-  }, revision);
+  }, revision) : confirmed.favourites;
   const ticks = new Map(confirmed.ticks);
   // A page observes the complete set of visible saved ticks. Copy stamps order changes
   // in visibility at the same progress revision, including a saved copy marked missing.
@@ -163,7 +189,7 @@ export function receivePage(state: Reconciliation, show: ShowView): Reconciliati
       ticks.set(id, observe(ticks.get(id), null, revision, show.completeAt?.getTime()));
     }
   }
-  receiveTicks(ticks, show.coverage, revision);
+  if (observesProgress) receiveTicks(ticks, show.coverage, revision);
   const accept = !state.page || compareVersion(header, state.page.header) >= 0;
   const at = +(show.seasonCountAt ?? 0);
   const seasonCountObservation = show.seasonCount !== null && at >= state.seasonCountObservation.at
@@ -181,11 +207,13 @@ export function receiveRead(state: Reconciliation, list: ShowSeasonRead, order =
   const ticks = new Map(confirmed.ticks);
   const catalogueColumns = new Map(state.catalogueColumns);
   if (list.seasonNumber !== SPECIALS && !list.unavailable) {
-    for (const one of list.episodes) episodeRatings.set(one.id, observe(episodeRatings.get(one.id), one.rating, revision));
-    if (revision >= (state.page?.header.progressRevision ?? -1)) receiveTicks(ticks, list.coverage, revision);
-    if (list.seasonRating) {
-      const { id, observedAt } = list.seasonRating;
-      seasonRatings.set(id, observe(seasonRatings.get(id), list.seasonRating, revision, +observedAt));
+    if (revision >= (confirmed.reset?.progressRevision ?? -1)) {
+      for (const one of list.episodes) episodeRatings.set(one.id, observe(episodeRatings.get(one.id), one.rating, revision));
+      if (revision >= (state.page?.header.progressRevision ?? -1)) receiveTicks(ticks, list.coverage, revision);
+      if (list.seasonRating) {
+        const { id, observedAt } = list.seasonRating;
+        seasonRatings.set(id, observe(seasonRatings.get(id), list.seasonRating, revision, +observedAt));
+      }
     }
     rememberColumns(catalogueColumns, list.seasonNumber, { at: fetchedAt(list), order, columns: listColumns(list), episodes: list.episodes }, state.completeAt, state.completeSeasons);
   }
@@ -200,6 +228,7 @@ export function confirmWrite(state: Reconciliation, write: Confirmation): Reconc
   const { entry } = write;
   const revision = entry.progressRevision;
   const confirmed = rememberEntry(state.confirmed, entry);
+  if (revision < (confirmed.reset?.progressRevision ?? -1)) return { ...state, confirmed };
   const favourites = observe(confirmed.favourites, {
     episode: entry.favouriteEpisodeTmdbId, season: entry.favouriteSeasonTmdbId,
   }, revision);
