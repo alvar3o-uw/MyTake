@@ -1677,8 +1677,9 @@ button.show-cell {
     width: 100%;
   }
 
-  /* "Tick Up to Season" takes its own line above the others. */
-  .show-season-tools > .show-upto-season {
+  /* "Tick Up to Season" takes its own line above the others, "Mark Season Watched" its own under them: beside the
+     rating and the star it broke into three lines. */
+  .show-season-tools > .show-mark {
     flex-basis: 100%;
   }
 

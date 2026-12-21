@@ -441,7 +441,7 @@ test("F6 AC8 a favourite-only show requires confirmation and a favourite change 
   await dal.setFavouriteEpisode?.({ id, ...first });
   const prompt = {
     ok: false, error: "confirm-needed", tickCount: 0, episodeRatingCount: 0, seasonRatingCount: 0,
-    clearsFavourites: true, progressRevision: 1,
+    clearsRating: true, clearsFavourites: true, progressRevision: 1,
   };
   expect.soft(await actions.setShowStatusAction(id, "watchlist")).toEqual(prompt);
   await dal.setFavouriteSeason?.({ id, ...firstSeason });
@@ -449,6 +449,21 @@ test("F6 AC8 a favourite-only show requires confirmation and a favourite change 
   expect.soft(await actions.setShowStatusAction(id, "watchlist", 2)).toMatchObject({
     ok: true, entry: { status: "watchlist", favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, progressRevision: 3 },
   });
+});
+
+test("the Watchlist confirm says when the show's rating and take go too", async () => {
+  const { id } = await add();
+  await dal.setFavouriteEpisode?.({ id, ...first });
+  const move = () => dal.setShowStatus(id, "watchlist");
+  expect(await move()).toMatchObject({ ok: false, error: "confirm-needed", clearsRating: true }); // added with an 8
+  expect(await move()).not.toHaveProperty("clearsTake");
+  await dal.saveEntryField(id, "take", "Kept me up.");
+  expect(await move()).toMatchObject({ clearsRating: true, clearsTake: true });
+  await dal.saveEntryField(id, "rating", "0"); // a rating of 0.0 is still a rating
+  expect(await move()).toMatchObject({ clearsRating: true, clearsTake: true });
+  await dal.saveEntryField(id, "rating", null);
+  expect(await move()).toMatchObject({ clearsTake: true });
+  expect(await move()).not.toHaveProperty("clearsRating");
 });
 
 test("F6 AC8 a failed Watchlist move rolls back all progress and favourites", async () => {
@@ -466,7 +481,7 @@ test("F6 AC8 a failed Watchlist move rolls back all progress and favourites", as
   }
   const prompt = {
     ok: false, error: "confirm-needed", tickCount: 1, episodeRatingCount: 1, seasonRatingCount: 1,
-    clearsFavourites: true, progressRevision: 5,
+    clearsRating: true, clearsFavourites: true, progressRevision: 5,
   };
   expect.soft(await dal.setShowStatus(id, "watchlist")).toEqual(prompt);
   await pg.exec(`
@@ -935,7 +950,7 @@ test("Watchlist reset requires fresh confirmation and L3 AC9 clears the submitte
   await dal.rateSeason({ id, ...seasonTwo, rating: "7.5" });
   const reset = { id, status: "watchlist", take: "Reset" };
   revalidatePath.mockClear();
-  const prompt = { ok: false, error: "confirm-needed", tickCount: 4, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 2 };
+  const prompt = { ok: false, error: "confirm-needed", tickCount: 4, seasonRatingCount: 1, episodeRatingCount: 0, clearsRating: true, progressRevision: 2 };
   expect(await actions.updateEntryAction(form(reset))).toEqual(prompt);
   expect(revalidatePath).not.toHaveBeenCalled();
   expect(await dal.getEntry(id)).toMatchObject({ status: "watched", take: null, progressRevision: 2 });
@@ -1088,7 +1103,7 @@ test("F6 AC4 bulk untick binds the entry, operation, anchor and full tick set ev
 test("F6 AC8 a Watchlist reset counts episode ratings and a rating-only change invalidates confirmation", async () => {
   const { id } = await add("watched");
   await dal.rateSeason({ id, ...seasonTwo, rating: "7.5" });
-  const prompt = { ok: false, error: "confirm-needed", tickCount: 4, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 2 };
+  const prompt = { ok: false, error: "confirm-needed", tickCount: 4, seasonRatingCount: 1, episodeRatingCount: 0, clearsRating: true, progressRevision: 2 };
   expect.soft(await actions.setShowStatusAction(id, "watchlist")).toEqual(prompt);
   expect(await dal.rateEpisode({ id, ...first, rating: "0" })).toMatchObject({ ok: true });
   expect(await actions.setShowStatusAction(id, "watchlist", 2)).toEqual({
@@ -1234,7 +1249,7 @@ test("C1 status-only action keeps concurrent Watched edits and L3 AC9 clears the
   await dal.untickEpisode({ id, ...first });
   expect(await dal.getEntry(id)).toMatchObject({ status: "watching", progressRevision: 2 });
   await dal.rateSeason({ id, ...seasonTwo, rating: "7.5" });
-  const prompt = { ok: false, error: "confirm-needed", tickCount: 3, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 3 };
+  const prompt = { ok: false, error: "confirm-needed", tickCount: 3, seasonRatingCount: 1, episodeRatingCount: 0, clearsRating: true, clearsTake: true, progressRevision: 3 };
   expect(await actions.setShowStatusAction(id, "watchlist")).toEqual(prompt);
   await dal.rateSeason({ id, ...seasonTwo, rating: "8.5" });
   expect(await actions.setShowStatusAction(id, "watchlist", 3)).toEqual({ ...prompt, progressRevision: 4 });

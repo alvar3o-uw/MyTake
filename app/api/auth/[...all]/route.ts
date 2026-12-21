@@ -1,7 +1,7 @@
 import { checkBotId } from "botid/server";
 import { authOrigin, getAuth } from "../../../../lib/auth";
-import { demoClientIp, isDemoEmail, isDemoEnabled } from "../../../../lib/demo";
-import { demoMethod, demoPath } from "../../../../lib/demo-path";
+import { demoClientIp } from "../../../../lib/demo";
+import { demoMethod, demoPath, isDemoEmail, isDemoEnabled } from "../../../../lib/demo-path";
 import { isMailConfigured } from "../../../../lib/mail";
 
 const requestResetPath = "/api/auth/request-password-reset";

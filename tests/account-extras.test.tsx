@@ -58,7 +58,7 @@ const full: AccountStats = {
     }),
     film: view({ count: 20, averageRating: 71, histogram: [0, 0, 0, 0, 2, 3, 3, 2, 3, 2, 1], topTitles: [madMax, toyStory] }),
     tv: view({
-      count: 19, averageRating: null, histogram: [0, 0, 0, 0, 0, 2, 2, 3, 4, 2, 0],
+      count: 19, averageRating: 72, histogram: [0, 0, 0, 0, 0, 2, 2, 3, 4, 2, 0],
       topTitles: [severance, arcane], topEpisodes: [ozymandias, weWeAre],
     }),
     anime: view({ count: 21, averageRating: 77, histogram: [0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 0], topTitles: [frieren], topEpisodes: [mage] }),
@@ -123,9 +123,8 @@ test("the stats show the status counts, one row per medium with count and averag
   expect(within(row("Film")).getByText("20 titles")).toBeTruthy();
   expect(within(row("Film")).getByText("7.1")).toBeTruthy();
   expect(within(row("Anime")).getByText("7.7")).toBeTruthy();
-  // A medium with nothing rated shows "–" (read as "No average").
   expect(within(row("TV")).getByText("19 titles")).toBeTruthy();
-  expect(within(row("TV")).getByText("–")).toBeTruthy();
+  expect(within(row("TV")).getByText("7.2")).toBeTruthy();
   expect(within(row("Episodes")).getByText("42 rated")).toBeTruthy();
   expect(within(row("Episodes")).getByText("8.4")).toBeTruthy();
 });
@@ -236,6 +235,9 @@ test("a medium with no ratings says so in the chart and the lists", async () => 
   const user = await openAccount({
     stats: { ...full, views: { ...full.views, anime: view({ count: 4 }) } },
   });
+  const row = within(statsRegion()).getByRole("rowheader", { name: "Anime" }).closest("tr") as HTMLElement;
+  expect(within(row).getByText("4 titles")).toBeTruthy();
+  expect(within(row).getByText("–")).toBeTruthy();
   await user.click(tab("Anime"));
   expect(within(card("Your Ratings")).getByText("No ratings yet.")).toBeTruthy();
   expect(within(card("Your Ratings")).queryByRole("list")).toBeNull();
