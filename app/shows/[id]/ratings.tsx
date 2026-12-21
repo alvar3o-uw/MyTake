@@ -4,6 +4,7 @@ import { Star } from "lucide-react";
 import {
   createContext, use, useEffect, useId, useRef, useState, useTransition, type ReactElement, type RefObject,
 } from "react";
+import { useDemoEnded } from "@/app/_site/demo";
 import { rateEpisodeAction, setFavouriteEpisodeAction } from "@/app/actions/entries";
 import { RATING_ERROR } from "@/app/library/badges";
 import { useDelayedFlag } from "@/app/library/hooks";
@@ -73,7 +74,8 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
   const rating = controls.ratingOf(episode.id);
   const favourite = controls.favouriteEpisode === episode.id;
   const [ownOpen, setOwnOpen] = useState(false);
-  const open = shownOpen ?? ownOpen;
+  const ended = useDemoEnded();
+  const open = (shownOpen ?? ownOpen) && !ended;
   const [text, setText] = useState("");
   const [touched, setTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);

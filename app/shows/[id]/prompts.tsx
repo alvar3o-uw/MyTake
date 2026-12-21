@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
+import { useDemoEnded } from "@/app/_site/demo";
 import type { setFavouriteSeasonAction } from "@/app/actions/entries";
 import { FOCUS_RING, keepTabInside, useConfirmArmed } from "@/app/library/status-confirm";
 import {
@@ -20,11 +21,12 @@ export type UntickAsk = { title: string; description: string; confirm: () => voi
  *  nothing. Focus starts on Cancel and returns to the tick or action that asked. */
 export function UntickConfirm({ ask, onClose }: { ask: UntickAsk | null; onClose: () => void }) {
   const cancel = useRef<HTMLButtonElement>(null);
+  const ended = useDemoEnded();
   const armed = useConfirmArmed(ask);
   const [shown, setShown] = useState(ask);
   if (ask && ask !== shown) setShown(ask); // keep the words while the dialog fades out
   return (
-    <AlertDialog open={ask !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
+    <AlertDialog open={ask !== null && !ended} onOpenChange={(open) => { if (!open) onClose(); }}>
       <AlertDialogContent initialFocus={cancel} onKeyDown={keepTabInside}>
         <AlertDialogHeader>
           <AlertDialogTitle>{shown?.title}</AlertDialogTitle>
@@ -65,6 +67,7 @@ export function TiePrompt({ tie, pick, onSaved, onClose }: {
   onClose: () => void;
 }) {
   const notNow = useRef<HTMLButtonElement>(null);
+  const ended = useDemoEnded();
   const [shown, setShown] = useState(tie);
   const [error, setError] = useState<string | null>(null);
   const [busy, startPick] = useTransition();
@@ -92,7 +95,7 @@ export function TiePrompt({ tie, pick, onSaved, onClose }: {
   }
 
   return (
-    <AlertDialog open={tie !== null} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+    <AlertDialog open={tie !== null && !ended} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <AlertDialogContent initialFocus={notNow} onKeyDown={keepTabInside}>
         <AlertDialogHeader>
           <AlertDialogTitle>Seasons {seasonList(numbers)} share your top rating.</AlertDialogTitle>

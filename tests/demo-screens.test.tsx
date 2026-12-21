@@ -25,6 +25,7 @@ const TERMS = "A private demo for 24 hours. Add up to 30 titles; deleting one do
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
 const fetchMock = vi.fn<typeof fetch>();
+const load = vi.fn(); // window.location.replace: a full page load
 const into = vi.mocked(signIn);
 const out = vi.mocked(signOut);
 
@@ -33,7 +34,9 @@ beforeEach(() => {
   fetchMock.mockReset();
   into.mockReset();
   out.mockReset();
+  load.mockReset();
   vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("location", { ...window.location, replace: load });
 });
 
 afterEach(() => {
@@ -117,7 +120,7 @@ test("pressing Try the Demo posts to /api/auth/demo and opens the redirectTo it 
   const [url, init] = fetchMock.mock.calls[0];
   expect(url).toBe("/api/auth/demo");
   expect(init?.method).toBe("POST");
-  expect(router.replace).toHaveBeenCalledWith("/library");
+  expect(load).toHaveBeenCalledWith("/library");
 });
 
 test("while the demo starts, Try the Demo is busy with its label kept and locked, and the Sign In form is locked too (AC1)", async () => {
@@ -137,7 +140,7 @@ test("while the demo starts, Try the Demo is busy with its label kept and locked
   // A second press sends nothing more.
   await user.click(demo);
   expect(fetchMock).toHaveBeenCalledTimes(1);
-  expect(router.replace).not.toHaveBeenCalled();
+  expect(load).not.toHaveBeenCalled();
 });
 
 test("while Sign In submits, Try the Demo is locked", async () => {
@@ -168,7 +171,7 @@ test("a refused start shows the endpoint's message in an alert under the button,
   expect(demo.disabled).toBe(false);
   expect(demo.getAttribute("aria-busy")).toBeNull();
   expect(button("Sign In").disabled).toBe(false);
-  expect(router.replace).not.toHaveBeenCalled();
+  expect(load).not.toHaveBeenCalled();
 });
 
 test("a 404 (the demo switched off while the page was open) says the demo is off, not the endpoint's \"Not Found\"", async () => {
