@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition, type KeyboardEvent, type RefObject } from "react";
 import type { updateEntryAction } from "@/app/actions/entries";
-import { useDemoEnded } from "@/app/_site/demo";
+import { demoLookupMessage, useDemoEnded } from "@/app/_site/demo";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
   AlertDialogTitle,
@@ -158,7 +158,7 @@ export function WatchlistConfirm({ ask, send, onSaved, onClose }: {
           setShown({ ...confirmAsk(result), stale: true });
           setError(null);
         } else {
-          setError((result && failures[result.error]) ?? CANT_SAVE);
+          setError(demoLookupMessage(result) ?? (result && failures[result.error]) ?? CANT_SAVE);
         }
       });
     });

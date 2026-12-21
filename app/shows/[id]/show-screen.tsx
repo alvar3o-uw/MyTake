@@ -4,6 +4,7 @@ import { ArrowDown, Grid3x3, List, Pencil } from "lucide-react";
 import {
   useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useTransition, type ReactNode,
 } from "react";
+import { demoLookupMessage } from "@/app/_site/demo";
 import {
   loadShowSeasonAction, markSeasonWatchedAction, saveEntryFieldAction, setFavouriteSeasonAction, setShowStatusAction,
   tickEpisodeAction, tickUpToHereAction, tickUpToSeasonAction, untickEpisodeAction, untickFromHereAction,
@@ -82,6 +83,8 @@ const scrollGuardUntil = () => Date.now() + SCROLL_GUARD_MS;
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function failure(prefix: string, result: WriteResult | Awaited<ReturnType<typeof setShowStatusAction>> | null) {
+  const limited = demoLookupMessage(result);
+  if (limited) return limited;
   if (result && !result.ok && result.error === "caught-up") return CAUGHT_UP_ERROR;
   const reason = result && !result.ok ? SAVE_FAILED[result.error] : undefined;
   return `${prefix} ${reason ?? CONNECTION}`;
@@ -147,7 +150,8 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
   const title = header.title;
   const [, startWrite] = useTransition();
   const [view, setView] = useState<View>("seasons");
-  const [tie, setTie] = useState<SeasonTie | null>(null);
+  // Keep the latest tie's revision even after dismissal so a late observation cannot reopen an older prompt.
+  const [tie, setTie] = useState<(SeasonTie & { dismissed?: boolean }) | null>(null);
   const [untickAsk, setUntickAsk] = useState<UntickAsk | null>(null);
   const [seen, setSeen] = useState(incoming);
   const [data, setData] = useState(() => ({
@@ -462,7 +466,7 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
       const result = await setFavouriteSeasonAction(favouriteSeasonForm({ seasonNumber, tmdbSeasonId: season.id })).catch(() => null);
       setBusy(key, false);
       if (result?.ok) rememberFavourites(result.entry);
-      else setError(`season-${seasonNumber}`, `Couldn't save the favourite season. ${CONNECTION}`);
+      else setError(`season-${seasonNumber}`, demoLookupMessage(result) ?? `Couldn't save the favourite season. ${CONNECTION}`);
     });
   }
 
@@ -783,7 +787,8 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
                 onMark={() => markSeason(season)}
                 onRated={(observation, seasonTie, entry) => {
                   confirm({ kind: "season-rating", id: observation.id, value: observation.rating, entry, observation });
-                  if (seasonTie) setTie(seasonTie);
+                  if (seasonTie) setTie((current) => current && current.progressRevision >= seasonTie.progressRevision
+                    ? current : seasonTie);
                 }}
                 blocked={blocked}
                 showId={id}
@@ -831,11 +836,12 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
       />
       <UntickConfirm ask={untickAsk} onClose={() => setUntickAsk(null)} />
       <TiePrompt
-        tie={tie && tie.progressRevision >= revision ? tie : null}
+        tie={tie && !tie.dismissed && tie.progressRevision >= revision ? tie : null}
         pick={(season, progressRevision) => setFavouriteSeasonAction(favouriteSeasonForm(season, progressRevision))}
         onSaved={rememberFavourites}
         onFailed={(result) => setError("status", failure("Couldn't save the favourite season.", result))}
-        onClose={() => setTie(null)}
+        onClose={(closedRevision) => setTie((current) => current?.progressRevision === closedRevision
+          ? { ...current, dismissed: true } : current)}
       />
     </ShowFrame>
   );
@@ -845,6 +851,8 @@ type FieldResult = Awaited<ReturnType<typeof saveEntryFieldAction>> | null;
 
 /** Why a rating or take save failed: the field's own message for bad input, else what to do. */
 function fieldFailure(result: FieldResult, invalid: string) {
+  const limited = demoLookupMessage(result);
+  if (limited) return limited;
   if (result && !result.ok && result.error === "invalid-input") return invalid;
   const reason = result && !result.ok ? SAVE_FAILED[result.error] : undefined;
   return `Couldn't save. ${reason ?? CONNECTION}`;

@@ -150,6 +150,14 @@ const DemoEndContext = createContext<{ ended: boolean; onEnded: (ended: boolean)
  *  (the library panel, the confirms, the rating editor) closes on it: the banner under it holds what's left to do. */
 export const useDemoEnded = () => useContext(DemoEndContext).ended;
 
+/** The shared title lookup budget, with the server's retry interval in whole minutes when available. */
+export function demoLookupMessage(result: { ok: boolean; error?: string; retryAfter?: number } | null) {
+  if (!result || result.ok || result.error !== "rate-limited") return undefined;
+  const minutes = result.retryAfter === undefined ? null : Math.max(1, Math.ceil(result.retryAfter / 60));
+  return minutes === null ? "Demo lookup limit reached. Try again later."
+    : `Demo lookup limit reached. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+}
+
 /** Set by the signed-in pages' layouts: the session's demo deadline and adds left, or null for a real account. */
 export function DemoStatusProvider({ status, children }: { status: Promise<DemoStatus | null>; children: ReactNode }) {
   const [ended, onEnded] = useState(false);
@@ -160,7 +168,7 @@ export function DemoStatusProvider({ status, children }: { status: Promise<DemoS
   );
 }
 
-/** The demo banner, above the signed-in top bar (it scrolls away with the page); nothing for a real account. */
+/** The demo banner, above the signed-in top bar, scrolls away until the demo ends; nothing for a real account. */
 export function DemoBar({ inert }: { inert?: boolean }) {
   const status = useContext(DemoStatusContext);
   if (!status) return null;

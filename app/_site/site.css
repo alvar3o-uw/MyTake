@@ -933,7 +933,13 @@
   text-decoration-color: var(--mt-line-strong);
 }
 
-/* Ended: the page beside the banner is inert, and looks it. */
+/* Ended: keep the recovery actions above the inert page, even when scrolled. */
+.demo-bar[data-ended] {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+
 .demo-bar[data-ended] ~ * {
   opacity: 0.5;
 }

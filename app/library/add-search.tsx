@@ -3,6 +3,7 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Plus } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { useDemoEnded } from "@/app/_site/demo";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { ResultContent } from "./badges";
@@ -33,10 +34,11 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false, cleared = 0
   const [reply, setReply] = useState<Reply | null>(null);
   const [pending, setPending] = useState(false);
   const [dismissed, setDismissed] = useState(false);
+  const ended = useDemoEnded();
   const latest = useRef(0);
   const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
   const box = useRef<HTMLDivElement>(null);
-  const searching = useDelayedFlag(pending);
+  const searching = useDelayedFlag(pending && !ended);
   const wide = useWide();
 
   // The list renders inline (Base UI's popup layer would hide the rest of the page from assistive tech while it's
@@ -72,11 +74,11 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false, cleared = 0
     setReply(null);
     setPending(false);
   }
-  // A search still waiting for its pause or its reply no longer belongs to the cleared field.
+  // A search still waiting for its pause or its reply no longer belongs to the cleared field or ended demo.
   useEffect(() => {
     clearTimeout(pause.current);
     latest.current++;
-  }, [cleared]);
+  }, [cleared, ended]);
 
   function search(query: string) {
     const id = ++latest.current;
@@ -114,7 +116,7 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false, cleared = 0
     search(text.trim());
   }
 
-  const open = !dismissed && letters(text) >= 2 && reply !== null;
+  const open = !ended && !dismissed && letters(text) >= 2 && reply !== null;
   const hasResults = Boolean(reply?.results.length);
   // Results belong to the text that asked for them: older ones stay in view (no flicker) but can't be picked.
   const fresh = reply?.query === text.trim();
@@ -134,7 +136,7 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false, cleared = 0
       open={open}
       onOpenChange={(next) => setDismissed(!next)}
       itemToStringValue={(result: SearchResult) => result.name}
-      disabled={shell}
+      disabled={shell || ended}
     >
       <div
         ref={box}
