@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
-import { useDemoEnded } from "@/app/_site/demo";
+import { demoLookupMessage, useDemoEnded } from "@/app/_site/demo";
 import type { setFavouriteSeasonAction } from "@/app/actions/entries";
 import { FOCUS_RING, keepTabInside, useConfirmArmed } from "@/app/library/status-confirm";
 import {
@@ -65,12 +65,12 @@ export function TiePrompt({ tie, pick, onSaved, onFailed, onClose }: {
   pick: (season: SeasonTie["seasons"][number], progressRevision: number) => Promise<PickResult | null>;
   onSaved: (entry: FavouriteEntry) => void;
   onFailed: (result: Extract<PickResult, { ok: false }>) => void;
-  onClose: () => void;
+  onClose: (progressRevision: number) => void;
 }) {
   const notNow = useRef<HTMLButtonElement>(null);
   const ended = useDemoEnded();
   const [shown, setShown] = useState(tie);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ progressRevision: number; message: string } | null>(null);
   const [busy, startPick] = useTransition();
   if (tie && tie !== shown) {
     setShown(tie);
@@ -80,27 +80,34 @@ export function TiePrompt({ tie, pick, onSaved, onFailed, onClose }: {
 
   function choose(season: SeasonTie["seasons"][number]) {
     if (!shown || busy) return;
+    const { progressRevision } = shown;
     startPick(async () => {
-      const result = await pick(season, shown.progressRevision).catch(() => null);
+      const result = await pick(season, progressRevision).catch(() => null);
       startPick(() => {
+        const limited = demoLookupMessage(result);
         if (result?.ok) {
           onSaved(result.entry);
-          onClose();
+          onClose(progressRevision);
+        } else if (limited) {
+          setError({ progressRevision, message: limited });
         } else if (result) {
           onFailed(result);
-          onClose();
-        } else setError("Couldn't save. Check your connection and try again.");
+          onClose(progressRevision);
+        } else setError({ progressRevision, message: "Couldn't save. Check your connection and try again." });
       });
     });
   }
 
   return (
-    <AlertDialog open={tie !== null && !ended} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+    <AlertDialog open={tie !== null && !ended} onOpenChange={(open) => {
+      if (!open && !busy && tie) onClose(tie.progressRevision);
+    }}>
       <AlertDialogContent initialFocus={notNow} onKeyDown={keepTabInside}>
         <AlertDialogHeader>
           <AlertDialogTitle>Seasons {seasonList(numbers)} share your top rating.</AlertDialogTitle>
           <AlertDialogDescription>Which is your favourite?</AlertDialogDescription>
-          {error && <p role="alert" className="lib-confirm-stale">{error}</p>}
+          {error && error.progressRevision === shown?.progressRevision &&
+            <p role="alert" className="lib-confirm-stale">{error.message}</p>}
         </AlertDialogHeader>
         <AlertDialogFooter className="show-tie-actions">
           {shown?.seasons.map((season) => (

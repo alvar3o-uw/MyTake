@@ -4,6 +4,7 @@ import {
   type CSSProperties, type FormEvent, type MouseEvent, type ReactNode, type Ref,
 } from "react";
 import { rateSeasonAction } from "@/app/actions/entries";
+import { demoLookupMessage } from "@/app/_site/demo";
 import type { SeasonRatingObservation } from "@/lib/dal";
 import { RATING_ERROR } from "@/app/library/badges";
 import { useDelayedFlag } from "@/app/library/hooks";
@@ -574,7 +575,7 @@ function SeasonRating({ id, season, rating, showId, onRated, onClose }: {
     startSave(async () => {
       const result = await rateSeasonAction(form).catch(() => null);
       startSave(() => {
-        if (!result?.ok) return setError("Couldn't save the rating. Check your connection and try again.");
+        if (!result?.ok) return setError(demoLookupMessage(result) ?? "Couldn't save the rating. Check your connection and try again.");
         onRated(result.seasonRating, result.seasonTie, result.entry);
         onClose();
       });

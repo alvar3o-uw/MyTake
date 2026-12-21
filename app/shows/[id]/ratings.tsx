@@ -5,7 +5,7 @@ import {
   createContext, use, useEffect, useId, useLayoutEffect, useRef, useState, useTransition, type ReactElement,
   type RefObject,
 } from "react";
-import { useDemoEnded } from "@/app/_site/demo";
+import { demoLookupMessage, useDemoEnded } from "@/app/_site/demo";
 import { rateEpisodeAction, setFavouriteEpisodeAction } from "@/app/actions/entries";
 import { RATING_ERROR } from "@/app/library/badges";
 import { useDelayedFlag } from "@/app/library/hooks";
@@ -50,6 +50,10 @@ export function useRatings() {
 const CANT_SAVE = "Couldn't save. Check your connection and try again.";
 const STALE_PAGE = "Couldn't save. Reload the page and try again.";
 
+function ratingFailure(result: { ok: false; error: string; retryAfter?: number } | null) {
+  return demoLookupMessage(result) ?? (result?.error === "invalid-input" ? STALE_PAGE : CANT_SAVE);
+}
+
 /** "S1E4, 7.9", "S2E6, not rated", "S2E4, 9.6, favourite episode". */
 function cellName(episode: EpisodeRef, rating: number | null, favourite: boolean) {
   return `${code(episode)}, ${rating === null ? "not rated" : formatRating(rating)}${favourite ? ", favourite episode" : ""}`;
@@ -59,7 +63,7 @@ function cellName(episode: EpisodeRef, rating: number | null, favourite: boolean
  *  "S2E6 · Attila", the typed box (Enter saves, Escape closes), Save, the Favourite Episode star and Clear (rated
  *  only). Focus goes into the box and back to the trigger. A save is pending (the box locked with its value, the
  *  spinner after 200ms, the old figure kept), then closes; a failure keeps it open with the fix. */
-export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, anchor, finalFocus, onSaved }: {
+export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, anchor, finalFocus, onSaved, popupRef }: {
   episode: EpisodeRef;
   trigger?: ReactElement;
   /** Opened from elsewhere (the row's "⋯" menu), anchored to `anchor`. */
@@ -70,6 +74,8 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
   finalFocus?: () => HTMLElement | null;
   /** A save or Clear is in: its trigger may leave with the change (a row's figure and Rate swap), taking the popover. */
   onSaved?: () => void;
+  /** The cell editor uses the popup to see whether it owned focus before removal. */
+  popupRef?: RefObject<HTMLDivElement | null>;
 }) {
   const controls = useRatings();
   const rating = controls.ratingOf(episode.id);
@@ -128,7 +134,7 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
       const result = await rateEpisodeAction(form).catch(() => null);
       finish(result?.ok ? result : null);
       startSave(() => {
-        if (!result?.ok) return setError(result?.error === "invalid-input" ? STALE_PAGE : CANT_SAVE);
+        if (!result?.ok) return setError(ratingFailure(result));
         onSaved?.();
         setOwnOpen(false);
         onOpenChange?.(false);
@@ -153,7 +159,7 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
     startStar(async () => {
       const result = await setFavouriteEpisodeAction(form).catch(() => null);
       startStar(() => {
-        if (!result?.ok) return setError(result?.error === "invalid-input" ? STALE_PAGE : CANT_SAVE);
+        if (!result?.ok) return setError(ratingFailure(result));
         controls.onFavourite(result.entry);
       });
     });
@@ -163,6 +169,7 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
     <Popover open={open} onOpenChange={setOpen}>
       {trigger && <PopoverTrigger render={trigger} />}
       <PopoverContent
+        ref={popupRef}
         className="show-rate-pop"
         side="bottom"
         align="center"
@@ -257,7 +264,7 @@ export function RowFigure({ episode, rating, finalFocus, onSaved }: {
   );
 }
 
-/** A Ratings cell's editor. Leaving the page while open, it names its episode in `removedRef` for the panel to refocus;
+/** A Ratings cell's editor. Leaving the page while holding focus, it names its episode in `removedRef` for the panel to refocus;
  *  a late save from it can't touch another editor's focus (AC16). */
 function CellEditor({ episode, removedRef, trigger }: {
   episode: EpisodeRef;
@@ -265,13 +272,22 @@ function CellEditor({ episode, removedRef, trigger }: {
   trigger: ReactElement;
 }) {
   const open = useRef(false);
+  const popup = useRef<HTMLDivElement>(null);
   const { id } = episode;
   useLayoutEffect(() => {
     // Shown again with the editor still open (Next hides pages without unmounting them): nothing was removed.
     if (open.current) removedRef.current = null;
-    return () => { if (open.current) removedRef.current = id; };
+    return () => {
+      const focused = document.activeElement;
+      // Keyboard focus can still be on the trigger while the popup's initial focus is being placed.
+      // Read the current popup at cleanup: it can open after this effect first runs.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      if (open.current && (popup.current?.contains(focused) || focused?.getAttribute("data-episode") === String(id))) {
+        removedRef.current = id;
+      }
+    };
   }, [id, removedRef]);
-  return <RatingInput episode={episode} trigger={trigger} onOpenChange={(next) => { open.current = next; }} />;
+  return <RatingInput episode={episode} trigger={trigger} popupRef={popup} onOpenChange={(next) => { open.current = next; }} />;
 }
 
 /** The Ratings tab (F6 AC9, AC10, AC14): seasons as columns, episodes as rows, each rated cell's figure in its band,
