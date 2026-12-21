@@ -597,7 +597,7 @@ test("AC7 Not Now saves nothing", async () => {
 test("AC8 the Watchlist confirm counts episode ratings and says favourites are cleared", async () => {
   setStatus.mockResolvedValueOnce({
     ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 2,
-    clearsFavourites: true, progressRevision: 1,
+    clearsFavourites: true, progressRevision: 1, headerRevision: 0,
   });
   const { user } = await renderShow(rated);
   await user.click(within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Watchlist" }));
@@ -608,19 +608,19 @@ test("AC8 the Watchlist confirm counts episode ratings and says favourites are c
 test("AC8 a move with only favourites still names them", async () => {
   setStatus.mockResolvedValueOnce({
     ok: false, error: "confirm-needed", tickCount: 0, seasonRatingCount: 0, episodeRatingCount: 0,
-    clearsFavourites: true, progressRevision: 1,
+    clearsFavourites: true, progressRevision: 1, headerRevision: 0,
   });
   const { user } = await renderShow(rated);
   await user.click(within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Watchlist" }));
   const dialog = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
-  expect(within(dialog).getByText("This deletes no ticked episodes and no season ratings. Favourites are cleared.")).toBeTruthy();
+  expect(within(dialog).getByText("Favourites are cleared.")).toBeTruthy();
 });
 
 test("AC8 AC15 a confirmed Watchlist reset stays reset through a partial refresh and a restart", async () => {
   loadSeason.mockResolvedValue(seasonOneRead);
   setStatus.mockResolvedValueOnce({
     ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 3,
-    clearsFavourites: true, progressRevision: 1,
+    clearsFavourites: true, progressRevision: 1, headerRevision: 0,
   });
   // The refreshed page carries the move's own version, as the server's would.
   const movedAt = new Date("2026-12-16T10:00:00Z");

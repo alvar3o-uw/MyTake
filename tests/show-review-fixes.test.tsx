@@ -139,7 +139,7 @@ test("M3: a take save finishing doesn't take focus from the rating box opened me
 });
 
 test("M3: choosing Watchlist with a take draft, then Cancel in the confirm, keeps the draft", async () => {
-  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 1 });
+  setStatus.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 1, headerRevision: 0 });
   const { user } = await renderShow(watching);
 
   await user.click(takeButton());

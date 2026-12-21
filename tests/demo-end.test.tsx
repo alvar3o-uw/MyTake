@@ -67,7 +67,7 @@ const controls = {
 const dialogs = {
   "the Watched confirm": <WatchedConfirm ask={{ remaining: 3 }} onConfirm={nothing} onClose={nothing} />,
   "the Watchlist confirm": (
-    <WatchlistConfirm ask={{ tickCount: 3, seasonRatingCount: 0, progressRevision: 1 }}
+    <WatchlistConfirm ask={{ tickCount: 3, seasonRatingCount: 0, progressRevision: 1, headerRevision: 0 }}
       send={vi.fn()} onSaved={nothing} onClose={nothing} />
   ),
   "the untick confirm": (

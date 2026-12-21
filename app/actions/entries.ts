@@ -41,8 +41,8 @@ export async function saveEntryFieldAction(id: string, field: "rating" | "take",
   return refreshLibrary(await saveEntryField(id, field, value), true);
 }
 
-export async function setShowStatusAction(id: string, status: Entry["status"], progressRevision?: number) {
-  return refreshLibrary(await setShowStatus(id, status, progressRevision), true);
+export async function setShowStatusAction(id: string, status: Entry["status"], progressRevision?: number, headerRevision?: number) {
+  return refreshLibrary(await setShowStatus(id, status, progressRevision, headerRevision), true);
 }
 
 export async function deleteEntryAction(form: FormData) {

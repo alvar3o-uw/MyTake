@@ -26,7 +26,7 @@ export const addEntryInput = z.object({
 }).and(entryFields);
 
 const progressRevision = formInteger.pipe(z.number().int().min(0).max(2_147_483_647));
-const entryRevision = entryKey.extend({ progressRevision: progressRevision.optional() });
+const entryRevision = entryKey.extend({ progressRevision: progressRevision.optional(), headerRevision: progressRevision.optional() });
 export const updateEntryInput = entryRevision.and(entryFields);
 export const saveEntryFieldInput = z.discriminatedUnion("field", [
   entryKey.extend({ field: z.literal("rating"), value: rating }),

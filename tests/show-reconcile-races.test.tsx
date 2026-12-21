@@ -236,7 +236,7 @@ test("watchlist reset also clears season header ratings while the refreshed page
   const movedAt = new Date(+rated.header.updatedAt + 1);
   setStatus.mockResolvedValueOnce({
     ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 3,
-    clearsFavourites: true, progressRevision: 1,
+    clearsFavourites: true, progressRevision: 1, headerRevision: 0,
   }).mockResolvedValueOnce({ coverage: [],
     ok: true, entry: entry({ status: "watchlist", rating: null, take: null, progressRevision: 2, updatedAt: movedAt }),
   }).mockResolvedValueOnce({ coverage: [],

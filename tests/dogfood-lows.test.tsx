@@ -25,7 +25,7 @@ test.each([
   [{}, ""],
 ] as const)("the Watchlist confirm names what else goes: %o", async (also, words) => {
   setStatus.mockResolvedValueOnce({
-    ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 7,
+    ok: false, error: "confirm-needed", tickCount: 5, seasonRatingCount: 1, episodeRatingCount: 0, progressRevision: 7, headerRevision: 0,
     clearsFavourites: true, ...also,
   });
   const { user } = await renderShow(watching);

@@ -244,8 +244,8 @@ test("Enter or Space on the handle navigates without the slide (C12)", async () 
 });
 
 test("the panel's Watchlist confirm: both counts, OK resubmits with the revision, a stale one asks again (AC7)", async () => {
-  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 14, seasonRatingCount: 2, episodeRatingCount: 0, progressRevision: 3 });
-  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 15, seasonRatingCount: 2, episodeRatingCount: 0, progressRevision: 4 });
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 14, seasonRatingCount: 2, episodeRatingCount: 0, progressRevision: 3, headerRevision: 0 });
+  update.mockResolvedValueOnce({ ok: false, error: "confirm-needed", tickCount: 15, seasonRatingCount: 2, episodeRatingCount: 0, progressRevision: 4, headerRevision: 0 });
   update.mockResolvedValueOnce({ ok: true, entry: { ...watchingShow, status: "watchlist", rating: null, userId: "u1",
     progressRevision: 5, headerRevision: 1, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, createdAt: new Date(), updatedAt: new Date() } });
   const { user, dialog } = await openByPointer(watchingShow);
@@ -258,7 +258,7 @@ test("the panel's Watchlist confirm: both counts, OK resubmits with the revision
 
   await new Promise((resolve) => setTimeout(resolve, 450));
   await user.click(within(confirm).getByRole("button", { name: "Move to Watchlist" }));
-  expect(Object.fromEntries(update.mock.calls[1][0])).toMatchObject({ status: "watchlist", progressRevision: "3" });
+  expect(Object.fromEntries(update.mock.calls[1][0])).toMatchObject({ status: "watchlist", progressRevision: "3", headerRevision: "0" });
   confirm = await screen.findByRole("alertdialog", { name: "Move to Watchlist?" });
   expect(await within(confirm).findByText("Your progress changed. Check the numbers and confirm again.")).toBeTruthy();
   expect(within(confirm).getByText("This deletes 15 ticked episodes and 2 season ratings.")).toBeTruthy();
@@ -270,7 +270,7 @@ test("the panel's Watchlist confirm: both counts, OK resubmits with the revision
 });
 
 test("AC15 Cancel on the panel's Watchlist confirm keeps the take", async () => {
-  update.mockResolvedValue({ ok: false, error: "confirm-needed", tickCount: 1, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 3 });
+  update.mockResolvedValue({ ok: false, error: "confirm-needed", tickCount: 1, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 3, headerRevision: 0 });
   const { user, dialog } = await openByPointer({ ...watchingShow, take: "Slow start, great finish." });
 
   await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));
@@ -284,7 +284,7 @@ test("AC15 Cancel on the panel's Watchlist confirm keeps the take", async () => 
 });
 
 test("Cancel on the panel's confirm keeps the panel open and saves nothing", async () => {
-  update.mockResolvedValue({ ok: false, error: "confirm-needed", tickCount: 1, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 3 });
+  update.mockResolvedValue({ ok: false, error: "confirm-needed", tickCount: 1, seasonRatingCount: 0, episodeRatingCount: 0, progressRevision: 3, headerRevision: 0 });
   const { user, dialog } = await openByPointer(watchingShow);
 
   await user.click(within(dialog).getByRole("button", { name: "Watchlist" }));

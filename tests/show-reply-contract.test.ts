@@ -121,7 +121,7 @@ test("header saves from two tabs increment only the header revision when fields 
   expect(await dal.saveEntryField(id, "rating", "7.3")).toMatchObject({ ok: true, entry: { headerRevision: 3, progressRevision: 2 } });
   expect(await dal.untickEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 11, confirmation: ask.confirmation }))
     .toMatchObject({ ok: true, entry: { headerRevision: 3, progressRevision: 3 } });
-  expect(await dal.setShowStatus(id, "watchlist")).toMatchObject({ ok: true, entry: { headerRevision: 4, progressRevision: 3, rating: null, take: null } });
+  expect(await dal.setShowStatus(id, "watchlist", 3, 3)).toMatchObject({ ok: true, entry: { headerRevision: 4, progressRevision: 3, rating: null, take: null } });
   expect(await dal.setShowStatus(id, "watchlist")).toMatchObject({ ok: true, entry: { headerRevision: 4, progressRevision: 3 } });
 });
 
@@ -129,7 +129,7 @@ test("usable and unavailable season reads convey the locked reset revision, time
   const id = await entry();
   catalog([season(1, [episode(11, 1, 1)]), season(2, [episode(21, 2, 1)])]);
   await dal.rateEpisode({ id, seasonNumber: 1, tmdbEpisodeId: 11, rating: "8.2" });
-  const reset = await dal.setShowStatus(id, "watchlist", 1);
+  const reset = await dal.setShowStatus(id, "watchlist", 1, 0);
   if (!reset.ok) throw new Error("Expected reset");
   expect(await dal.getShowSeason(id, 1)).toMatchObject({ progressRevision: 2, status: "watchlist",
     updatedAt: reset.entry.updatedAt, watchlistAt: reset.entry.updatedAt, unavailable: false,
