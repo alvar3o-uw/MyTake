@@ -1,10 +1,13 @@
 // The Open Graph card (demo-account AC15), the MyTake wordmark alone, drawn at build: 1200x630 PNG with its alt;
 // Fredoka read from Google Fonts while building; a font that can't be fetched or read is left out (the card falls back
 // to next/og's own font) and the card still renders, so the build never fails on it.
+import { readFileSync } from "node:fs";
+import { ImageResponse } from "next/og";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ cacheLife: vi.fn(), cacheTag: vi.fn() }));
+vi.mock("next/og", { spy: true });
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -33,18 +36,26 @@ test("the card is a 1200x630 PNG with alt text naming MyTake (AC15)", async () =
 });
 
 test("Fredoka comes from Google Fonts as a font file the card can read", async () => {
+  const font = readFileSync("node_modules/next/dist/compiled/@vercel/og/Geist-Regular.ttf");
   const css = "@font-face { font-family: 'Fredoka'; font-weight: 600; src: url(https://fonts.gstatic.com/s/fredoka/v1/f600.ttf) format('truetype'); }";
   fetchMock.mockImplementation(async (input) => {
     const url = urlOf(input);
     if (url.startsWith("https://fonts.googleapis.com/css2?family=Fredoka:wght@600")) return new Response(css);
-    if (url === "https://fonts.gstatic.com/s/fredoka/v1/f600.ttf") return new Response(new Uint8Array([0, 1, 0, 0]));
+    if (url === "https://fonts.gstatic.com/s/fredoka/v1/f600.ttf") return new Response(new Uint8Array(font));
     return new Response("", { status: 404 });
   });
-  const { loadCard } = await import("../app/opengraph-image");
+  const { default: Image, loadCard } = await import("../app/opengraph-image");
 
   const card = await loadCard();
 
-  expect(card.font).toBe(Buffer.from([0, 1, 0, 0]).toString("base64"));
+  expect(card.font).toBe(font.toString("base64"));
+  vi.mocked(ImageResponse).mockClear();
+  expect(await pngSize(await Image())).toEqual([1200, 630]);
+  expect(ImageResponse).toHaveBeenCalledTimes(1);
+  const fonts = vi.mocked(ImageResponse).mock.calls[0][1]?.fonts;
+  expect(fonts?.map(({ name, weight, style }) => ({ name, weight, style })))
+    .toEqual([{ name: "Fredoka", weight: 600, style: "normal" }]);
+  expect(fonts?.[0].data).toEqual(font);
 });
 
 test("when the font can't be fetched, the card renders in next/og's own font", async () => {

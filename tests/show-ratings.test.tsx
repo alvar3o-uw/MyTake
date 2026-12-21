@@ -15,13 +15,12 @@ import type { LibraryItem } from "@/app/library/types";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { libraryView, paperMaze } from "./library-fixtures";
+import { renderShow } from "./render-show";
 import { episode, finished, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, watchlist, seasonReadFields, ratedEntry as entry, favourites, rated, ratedOne, ratedTwo, rate, cell, seasonOneRead, tickCoverage, readCoverage, untickCoverage, pageCoverage, seasonRatingObservation } from "./show-fixtures";
 
-vi.mock("@/app/actions/entries", () => ({
-  tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), tickUpToHereAction: vi.fn(), untickFromHereAction: vi.fn(),
-  tickUpToSeasonAction: vi.fn(), markSeasonWatchedAction: vi.fn(), rateSeasonAction: vi.fn(), updateEntryAction: vi.fn(),
-  setShowStatusAction: vi.fn(), loadShowSeasonAction: vi.fn(), saveEntryFieldAction: vi.fn(), addEntryAction: vi.fn(),
-  deleteEntryAction: vi.fn(), rateEpisodeAction: vi.fn(), setFavouriteEpisodeAction: vi.fn(),
+vi.mock("@/app/actions/entries", async () => ({
+  ...(await import("./show-action-mocks")).mockShowActions(),
+  rateEpisodeAction: vi.fn(), setFavouriteEpisodeAction: vi.fn(),
   setFavouriteSeasonAction: vi.fn(), saveShowEditsAction: vi.fn(),
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
@@ -51,13 +50,6 @@ const held = <T,>() => {
   const promise = new Promise<T>((resolve) => { settle = resolve; });
   return { promise, settle };
 };
-
-
-async function renderShow(show: ShowView) {
-  const user = userEvent.setup();
-  const view = await act(async () => render(<ShowScreen show={show} />));
-  return { user, ...view };
-}
 
 const tab = (name: string) => screen.getByRole("tab", { name });
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -776,6 +768,34 @@ test("the band tokens exist and the cells' press stays in its band", () => {
   expect(start).toBeGreaterThan(0);
   expect(press.includes("scale(0.98)") && press.includes("100ms")).toBe(true);
   expect(css.includes("transition: all;")).toBe(false);
+});
+
+test("every rating band supplies its background and foreground to cells, row figures and swatches", () => {
+  const style = document.createElement("style");
+  style.textContent = readFileSync("app/shows/[id]/show.css", "utf8");
+  document.head.append(style);
+  onTestFinished(() => style.remove());
+  const rules = [...style.sheet!.cssRules].filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule);
+  const declarations = (selector: string) => {
+    const rule = rules.find((rule) => rule.selectorText.split(",").map((part) => part.trim()).includes(selector));
+    expect(rule, selector).toBeDefined();
+    return rule!.style;
+  };
+  for (const selector of [".show-cell", ".show-ep-rating", ".show-rt-swatch"]) {
+    for (const band of [1, 2, 3, 4, 5]) {
+      const bandSelector = selector + '[data-band="' + band + '"]';
+      const bandStyle = declarations(bandSelector);
+      expect(bandStyle.getPropertyValue("--band-bg"), bandSelector).toBe("var(--mt-band-" + band + "-bg)");
+      expect(bandStyle.getPropertyValue("--band-fg"), bandSelector).toBe("var(--mt-band-" + band + "-fg)");
+    }
+  }
+  for (const selector of [".show-cell[data-band]", ".show-ep-rating"]) {
+    expect(declarations(selector).getPropertyValue("background"), selector).toBe("var(--band-bg)");
+    expect(declarations(selector).getPropertyValue("color"), selector).toBe("var(--band-fg)");
+  }
+  const swatch = declarations(".show-rt-swatch");
+  expect(swatch.getPropertyValue("background")).toBe("var(--band-bg)");
+  expect(swatch.getPropertyValue("box-shadow")).toContain("var(--band-fg)");
 });
 
 // Keep a fixture helper in use so the shared one stays honest.
