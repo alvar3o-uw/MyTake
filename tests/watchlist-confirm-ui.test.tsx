@@ -38,6 +38,12 @@ test.each([
   expect((await dialog()).querySelector('[data-slot="alert-dialog-description"]')?.textContent).toBe(copy);
 });
 
+test("WatchlistConfirm overlay sits above the drawer layer", async () => {
+  render(<WatchlistConfirm ask={prompt} send={vi.fn()} onSaved={vi.fn()} onClose={vi.fn()} />);
+  await dialog();
+  expect(document.querySelector('[data-slot="alert-dialog-overlay"]')?.classList).toContain("z-60");
+});
+
 test("EntryPanel sends both revisions and re-asks with updated rating and take copy", async () => {
   const update = vi.mocked(updateEntryAction);
   update.mockReset().mockResolvedValueOnce(prompt).mockResolvedValueOnce(fresh).mockResolvedValueOnce({
@@ -49,6 +55,10 @@ test("EntryPanel sends both revisions and re-asks with updated rating and take c
   await user.click(within(panel).getByRole("button", { name: "Watchlist" }));
   await user.click(within(panel).getByRole("button", { name: "Save Changes" }));
   const confirm = await dialog();
+  expect(panel.classList).toContain("z-50");
+  expect(document.querySelector('[data-slot="drawer-overlay"]')?.classList).toContain("z-50");
+  expect(document.querySelector('[data-slot="drawer-viewport"]')?.classList).toContain("z-50");
+  expect.soft(confirm.classList).toContain("z-60");
   expect.soft(within(confirm).queryByText("This deletes your rating.")).toBeTruthy();
   await arm();
   await user.click(within(confirm).getByRole("button", { name: "Move to Watchlist" }));

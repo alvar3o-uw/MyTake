@@ -30,7 +30,7 @@ function AlertDialogOverlay({
     <AlertDialogPrimitive.Backdrop
       data-slot="alert-dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-(--mt-scrim) transition-opacity duration-(--mt-state) ease-(--mt-ease) data-starting-style:opacity-0 data-ending-style:opacity-0 data-ending-style:duration-(--mt-exit)",
+        "fixed inset-0 isolate z-60 bg-(--mt-scrim) transition-opacity duration-(--mt-state) ease-(--mt-ease) data-starting-style:opacity-0 data-ending-style:opacity-0 data-ending-style:duration-(--mt-exit)",
         className
       )}
       {...props}
@@ -52,7 +52,7 @@ function AlertDialogContent({
         data-slot="alert-dialog-content"
         data-size={size}
         className={cn(
-          "group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-[min(440px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 gap-6 rounded-(--mt-radius-card) border-[1.5px] border-(--mt-line-strong) bg-popover p-6 text-popover-foreground outline-none transition-opacity duration-(--mt-state) ease-(--mt-ease) data-starting-style:opacity-0 data-ending-style:opacity-0 data-ending-style:duration-(--mt-exit)",
+          "group/alert-dialog-content fixed top-1/2 left-1/2 z-60 grid w-[min(440px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 gap-6 rounded-(--mt-radius-card) border-[1.5px] border-(--mt-line-strong) bg-popover p-6 text-popover-foreground outline-none transition-opacity duration-(--mt-state) ease-(--mt-ease) data-starting-style:opacity-0 data-ending-style:opacity-0 data-ending-style:duration-(--mt-exit)",
           className
         )}
         {...props}
