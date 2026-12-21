@@ -42,7 +42,7 @@ const tick = ({ id, seasonNumber, episodeNumber }: Episode) => ({ tmdbEpisodeId:
 /** Watching, partly ticked: S1 complete (folded), S2 open with the next episode (S2E3), S3 unaired, one special. */
 export const watching: ShowView = {
   header: {
-    id: SHOW_ID, mediaType: "tv", tmdbId: 98124002, status: "watching", rating: 91, progressRevision: 1,
+    id: SHOW_ID, mediaType: "tv", tmdbId: 98124002, status: "watching", rating: 91, progressRevision: 1, headerRevision: 0,
     updatedAt: new Date("2026-12-12T00:00:00Z"),
     take: "Office satire that turns into a thriller.",
     title: { mediaType: "tv", id: 98124002, name: "Paper Maze", isRomaji: false, year: 2022, medium: "TV",
@@ -130,4 +130,9 @@ export const tmdbDown: ShowView = {
   nextEpisode: null,
   airedCount: null,
   unavailable: true,
+};
+
+export const seasonReadFields = {
+  status: watching.header.status, updatedAt: watching.header.updatedAt,
+  headerRevision: watching.header.headerRevision, rating: watching.header.rating, take: watching.header.take,
 };

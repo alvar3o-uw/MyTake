@@ -10,7 +10,7 @@ export function catalogueRatingColumns(
   seasons: { seasonNumber: number; airedCount: number | null }[],
   lists: Map<number, SeasonEpisodes>, today: string, ratings: Map<number, number>,
 ): RatingColumn[] {
-  return seasons.flatMap(({ seasonNumber, airedCount }) => {
+  return seasons.flatMap<RatingColumn>(({ seasonNumber, airedCount }) => {
     const list = lists.get(seasonNumber);
     if (!list) return [{ seasonNumber, firstEpisodeNumber: 1, unavailable: true, cells: [] }];
     if (!airedCount) return [];
@@ -19,7 +19,7 @@ export function catalogueRatingColumns(
       if (!hasAired(airDate, today)) return { ...position, state: "unaired", rating: null };
       const rating = ratings.get(id);
       return rating === undefined ? { ...position, state: "unrated", rating: null } : { ...position, state: "rated", rating };
-    }));
+    })).map(column => ({ ...column, fetchedAt: list.fetchedAt }));
   });
 }
 

@@ -7,7 +7,7 @@ import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { confirmWrite, emptyReconciliation, receivePage, reconcile } from "@/app/shows/[id]/reconcile";
 import { renderShow } from "./render-show";
-import { finished, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, watching } from "./show-fixtures";
+import { finished, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, watching, seasonReadFields } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", async () => ({
   ...(await import("./show-action-mocks")).mockShowActions(),
@@ -33,7 +33,7 @@ const held = <T,>() => {
 };
 
 const entry = (fields: Partial<Omit<ShowView["header"], "title">> = {}) => ({
-  id: SHOW_ID, userId: "u1", mediaType: "tv" as const, tmdbId: watching.header.tmdbId,
+  id: SHOW_ID, userId: "u1", headerRevision: 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, mediaType: "tv" as const, tmdbId: watching.header.tmdbId,
   status: "watching" as const, rating: 91, take: watching.header.take,
   createdAt: watching.header.updatedAt, updatedAt: watching.header.updatedAt, progressRevision: 2, ...fields,
 });
@@ -70,7 +70,7 @@ const rated: ShowView = {
   },
 };
 
-const seasonOneRead = { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 1, episodes: ratedOne };
+const seasonOneRead = { ...seasonReadFields, seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 1, episodes: ratedOne };
 
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -242,7 +242,7 @@ test("late favourite replies cannot replace a newer saved favourite", async () =
 test("a season read observing Watchlist clears the whole show even before a page refresh", async () => {
   const resetAt = new Date(+rated.header.updatedAt + 1);
   const resetRead = {
-    ...seasonOneRead, progressRevision: 2, watchlistAt: resetAt,
+    ...seasonOneRead, progressRevision: 2, watchlistAt: resetAt, status: "watchlist" as const, updatedAt: resetAt, headerRevision: 1, rating: null, take: null,
     episodes: ratedOne.map(one => ({ ...one, rating: null, ticked: false })),
   };
   loadSeason.mockResolvedValueOnce(resetRead);

@@ -15,7 +15,7 @@ import type { LibraryItem } from "@/app/library/types";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { libraryView, paperMaze } from "./library-fixtures";
-import { episode, finished, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, watchlist } from "./show-fixtures";
+import { episode, finished, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, tmdbDown, watching, watchlist, seasonReadFields } from "./show-fixtures";
 
 vi.mock("@/app/actions/entries", () => ({
   tickEpisodeAction: vi.fn(), untickEpisodeAction: vi.fn(), tickUpToHereAction: vi.fn(), untickFromHereAction: vi.fn(),
@@ -54,7 +54,7 @@ const held = <T,>() => {
 
 // A saved write: the server's entry after it, its progress revision past the page's (1).
 const entry = (fields: Record<string, unknown> = {}) => ({
-  id: SHOW_ID, userId: "u1", mediaType: "tv" as const, tmdbId: 98124002, status: "watching" as const, rating: 91,
+  id: SHOW_ID, userId: "u1", headerRevision: 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, mediaType: "tv" as const, tmdbId: 98124002, status: "watching" as const, rating: 91,
   take: "Office satire that turns into a thriller.", progressRevision: 2, createdAt: new Date(), updatedAt: new Date(),
   sweepNewSeason: null, ...fields,
 });
@@ -84,7 +84,7 @@ const rated: ShowView = {
   },
 };
 
-const seasonOneRead = { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 1, episodes: ratedOne };
+const seasonOneRead = { ...seasonReadFields, seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 1, episodes: ratedOne };
 
 async function renderShow(show: ShowView) {
   const user = userEvent.setup();
@@ -394,7 +394,7 @@ test("AC15 a rating cleared in the table stays cleared when a season read from b
     ] },
   };
   await act(async () => rerender(<ShowScreen show={refreshed} />));
-  await act(async () => season.settle({ seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 2, episodes: ratedOne }));
+  await act(async () => season.settle({ ...seasonReadFields, seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 2, episodes: ratedOne }));
 
   expect(button("S1E1, not rated")).toBeTruthy();
   await user.click(tab("Seasons"));
@@ -407,7 +407,7 @@ test("AC15 a rating cleared in the table stays cleared when a season read from b
 });
 
 test("AC15 a newer season read shows a rating saved in another tab in both views", async () => {
-  loadSeason.mockResolvedValue({
+  loadSeason.mockResolvedValue({ ...seasonReadFields,
     seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 4,
     episodes: [ratedOne[0], ratedOne[1], rate(seasonOne[2], 55)],
   });

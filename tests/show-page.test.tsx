@@ -14,6 +14,7 @@ import type { ShowView } from "@/app/shows/[id]/types";
 import { markWatched } from "./mark-watched";
 import {
   finished, oneSeason, seasonFetchedAt, seasonOne, seasonTwo, SHOW_ID, specialsList, tmdbDown, watchedNewSeason, watching, watchlist,
+  seasonReadFields,
 } from "./show-fixtures";
 import { renderShow } from "./render-show";
 
@@ -36,7 +37,7 @@ const loadSeason = vi.mocked(loadShowSeasonAction);
 
 // A saved write moves the progress past the page's revision (1), as the server does.
 const entry = (status: "watchlist" | "watching" | "watched" = "watching") => ({
-  id: SHOW_ID, userId: "u1", mediaType: "tv" as const, tmdbId: 98124002, status, rating: 91, take: null,
+  id: SHOW_ID, userId: "u1", headerRevision: 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, mediaType: "tv" as const, tmdbId: 98124002, status, rating: 91, take: null,
   progressRevision: 2, createdAt: new Date(), updatedAt: new Date(),
 });
 
@@ -98,7 +99,7 @@ test("Watching, partly ticked: header, progress, the open season, folded seasons
 });
 
 test("specials open as a list without ticks (R11)", async () => {
-  loadSeason.mockResolvedValue({ seasonNumber: 0, fetchedAt: seasonFetchedAt, episodes: specialsList, progressRevision: 0, unavailable: false });
+  loadSeason.mockResolvedValue({ ...seasonReadFields, seasonNumber: 0, fetchedAt: seasonFetchedAt, episodes: specialsList, progressRevision: 0, unavailable: false });
   const { user } = await renderShow(watching);
 
   await user.click(screen.getByRole("button", { name: "Specials" }));
@@ -270,7 +271,7 @@ test("opening another season loads its episodes, with skeleton rows meanwhile", 
   expect(season.getAttribute("aria-busy")).toBe("true");
   expect(season.querySelectorAll(".show-skeleton-row").length).toBeGreaterThan(0);
 
-  await act(async () => load.resolve({ seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, progressRevision: 0, unavailable: false }));
+  await act(async () => load.resolve({ ...seasonReadFields, seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, progressRevision: 0, unavailable: false }));
   expect(box("S1E1 · Pilot Light").checked).toBe(true);
   expect(season.getAttribute("aria-busy")).toBeNull();
 
@@ -282,7 +283,7 @@ test("opening another season loads its episodes, with skeleton rows meanwhile", 
 
 test("a season that can't load says so and offers Try again", async () => {
   loadSeason.mockRejectedValueOnce(new Error("Failed to fetch"));
-  loadSeason.mockResolvedValueOnce({ seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, progressRevision: 0, unavailable: false });
+  loadSeason.mockResolvedValueOnce({ ...seasonReadFields, seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, progressRevision: 0, unavailable: false });
   const { user } = await renderShow(watching);
 
   await user.click(seasonToggle("Season 1"));
@@ -658,7 +659,7 @@ test("Mark season watched on a folded season: pending with its label, one save f
   await act(async () => save.resolve({ ok: true, entry: { ...entry("watching"), progressRevision: 2 } }));
   expect(loadSeason).toHaveBeenCalledWith(SHOW_ID, 2);
   expect(screen.getByRole("button", { name: "Mark Season 2 Watched" }).getAttribute("aria-busy")).toBe("true");
-  await act(async () => list.resolve({
+  await act(async () => list.resolve({ ...seasonReadFields,
     seasonNumber: 2, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 2,
     episodes: seasonTwo.map((one) => ({ ...one, ticked: one.aired })),
   }));
@@ -705,7 +706,7 @@ test("a single tick doesn't scale; the bar eases 250ms; the colour fill stays (S
 
 test("a season's chevron turns only on a pointer click, never on a fold from the keyboard (S-6)", async () => {
   const sheet = addShowStyles();
-  loadSeason.mockResolvedValue({ seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, progressRevision: 1, unavailable: false });
+  loadSeason.mockResolvedValue({ ...seasonReadFields, seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, progressRevision: 1, unavailable: false });
   const { user } = await renderShow(watching);
   const chevron = () => screen.getByRole("region", { name: "Season 1" }).querySelector(".show-chevron")!;
   const turns = () => getComputedStyle(chevron()).transitionProperty.includes("transform");
@@ -743,7 +744,7 @@ test("a season that loads newer ticks (another tab) replaces the page's stale on
   await user.click(box("S2E3 · Attic Window")); // still saving while Season 1 loads
   await user.click(seasonToggle("Season 1"));
   // Another tab unticked S1E2 since (revision 3).
-  await act(async () => list.resolve({
+  await act(async () => list.resolve({ ...seasonReadFields,
     seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 3,
     episodes: seasonOne.map((one) => ({ ...one, ticked: one.episodeNumber !== 2 })),
   }));
@@ -763,7 +764,7 @@ test("a season that loads newer ticks (another tab) replaces the page's stale on
 });
 
 test("a season list older than the page doesn't undo the page's ticks (C6)", async () => {
-  loadSeason.mockResolvedValue({
+  loadSeason.mockResolvedValue({ ...seasonReadFields,
     seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision: 0,
     episodes: seasonOne.map((one) => ({ ...one, ticked: false })),
   });

@@ -25,8 +25,8 @@ async function SignedInShow({ params }: { params: ShowParams }) {
   if (!show) notFound();
 
   // Only what the screen shows of the entry goes to the browser.
-  const { id: entryId, mediaType, tmdbId, status, rating, take, title, progressRevision, updatedAt } = show.header;
-  const view: ShowView = { ...show, header: { id: entryId, mediaType, tmdbId, status, rating, take, title, progressRevision, updatedAt } };
+  const { id: entryId, mediaType, tmdbId, status, rating, take, title, progressRevision, headerRevision, updatedAt } = show.header;
+  const view: ShowView = { ...show, header: { id: entryId, mediaType, tmdbId, status, rating, take, title, progressRevision, headerRevision, updatedAt } };
   return <ShowScreen show={view} />;
 }
 

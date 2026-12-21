@@ -26,7 +26,7 @@ test.each(["Untick", "Untick from Here"] as const)("%s replying last keeps the a
   const episode = () => box("S2E1 · Second Draft");
   const other = () => box("S2E2 · Crease");
   const entry = {
-    ...watching.header, userId: "u1", createdAt: watching.header.updatedAt,
+    ...watching.header, userId: "u1", favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, createdAt: watching.header.updatedAt,
     progressRevision: 2, updatedAt: new Date(+watching.header.updatedAt + 1),
   };
   const newer = { ...entry, progressRevision: 3, updatedAt: new Date(+entry.updatedAt + 1) };

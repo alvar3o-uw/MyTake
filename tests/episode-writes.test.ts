@@ -1254,13 +1254,13 @@ test.each(["watching", "watched"] as const)("L6 AC16 rating and take saves prese
   const beforeTicks = await ticks(id);
   expect(beforeTicks).not.toHaveLength(0);
 
-  const rated = { ...before, rating: 0 };
+  const rated = { ...before, rating: 0, headerRevision: before!.headerRevision + 1 };
   expect(await dal.saveEntryField(id, "rating", " 0.0 ")).toMatchObject({ ok: true, entry: { id, status, rating: 0 } });
   expect(await ticks(id)).toEqual(beforeTicks);
   expect(await dal.getEntry(id)).toEqual(rated);
 
   const take = " " + "x".repeat(497) + "🎬 ";
-  const reviewed = { ...rated, take };
+  const reviewed = { ...rated, take, headerRevision: rated.headerRevision + 1 };
   expect(await actions.saveEntryFieldAction(id, "take", take)).toMatchObject({ ok: true, entry: { id, status, take } });
   expect(await ticks(id)).toEqual(beforeTicks);
   expect(await dal.getEntry(id)).toEqual(reviewed);
@@ -1274,9 +1274,9 @@ test.each([["blank", "", "  "], ["null", null, null]] as const)("%s field saves 
   expect(before).toMatchObject({ status, rating: 80, take: "Original take" });
 
   expect(await actions.saveEntryFieldAction(id, "rating", rating)).toMatchObject({ ok: true, entry: { rating: null } });
-  expect(await dal.getEntry(id)).toEqual({ ...before, rating: null });
+  expect(await dal.getEntry(id)).toEqual({ ...before, rating: null, headerRevision: before!.headerRevision + 1 });
   expect(await actions.saveEntryFieldAction(id, "take", take)).toMatchObject({ ok: true, entry: { take: null } });
-  expect(await dal.getEntry(id)).toEqual({ ...before, rating: null, take: null });
+  expect(await dal.getEntry(id)).toEqual({ ...before, rating: null, take: null, headerRevision: before!.headerRevision + 2 });
   expect(revalidatePath.mock.calls).toEqual([["/library"], ["/library"]]);
 });
 

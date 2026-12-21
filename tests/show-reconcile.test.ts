@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { confirmWrite, emptyReconciliation, receiveRead, reconcile } from "../app/shows/[id]/reconcile";
 import type { ShowView } from "@/app/shows/[id]/types";
-import { seasonFetchedAt, seasonOne, seasonTwo, watching } from "./show-fixtures";
+import { seasonFetchedAt, seasonOne, seasonTwo, watching, seasonReadFields } from "./show-fixtures";
 
 const first = seasonOne[0];
 const entry = (progressRevision: number) => ({ ...watching.header, progressRevision });
@@ -19,7 +19,7 @@ const page = (progressRevision: number, rating: number | null): ShowView => ({
     }],
   },
 });
-const read = (progressRevision: number, rating: number | null) => ({
+const read = (progressRevision: number, rating: number | null) => ({ ...seasonReadFields,
   seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, progressRevision,
   episodes: [{ ...first, rating }, ...seasonOne.slice(1)],
 });

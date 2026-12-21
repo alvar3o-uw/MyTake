@@ -8,7 +8,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import type { Entry } from "@/lib/dal";
 import { cn } from "@/lib/utils";
 import { useDelayedFlag } from "./hooks";
 
@@ -113,7 +112,7 @@ export function WatchedConfirm({ ask, returnFocus, onConfirm, onClose }: {
 export function WatchlistConfirm({ ask, send, onSaved, onClose }: {
   ask: ConfirmAsk | null;
   send: (progressRevision: number) => Promise<UpdateResult>;
-  onSaved: (entry: Entry) => void;
+  onSaved: (entry: Extract<UpdateResult, { ok: true }>["entry"]) => void;
   onClose: () => void;
 }) {
   const [shown, setShown] = useState<(ConfirmAsk & { stale: boolean }) | null>(null);

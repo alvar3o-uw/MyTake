@@ -22,7 +22,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
 const update = vi.mocked(updateEntryAction);
 const saveShow = vi.mocked(saveShowEditsAction);
-const saved = { userId: "u1", progressRevision: 0, createdAt: new Date(), updatedAt: new Date() };
+const saved = { userId: "u1", progressRevision: 0, headerRevision: 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, createdAt: new Date(), updatedAt: new Date() };
 
 beforeEach(() => {
   vi.unstubAllGlobals();

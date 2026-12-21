@@ -116,21 +116,22 @@ export type LibraryListing<Item = LibraryListItem> = { items: Item[]; total: num
 type StoredTitle = typeof titles.$inferSelect;
 type SampleEntry = Pick<Entry, "mediaType" | "tmdbId" | "status" | "rating" | "take">;
 export type SearchResult = CatalogTitle & { logged: boolean; entryId: string | null };
+export type SavedEntry = Entry & Pick<FavouriteFields, "favouriteEpisodeTmdbId" | "favouriteSeasonTmdbId">;
 export type EntryResult =
-  | { ok: true; entry: Entry }
+  | { ok: true; entry: SavedEntry }
   | { ok: false; error: "invalid-input" | "entry-not-found" | "title-not-found" | "title-unavailable" };
 type FavouriteResult =
   | { ok: true; entry: Entry & FavouriteFields }
   | Extract<EntryResult, { ok: false }>
   | { ok: false; error: "stale-progress" };
 type SeasonTie = { seasons: { seasonNumber: number; tmdbSeasonId: number }[]; progressRevision: number };
-type RateSeasonResult = Extract<EntryResult, { ok: false }> | { ok: true; entry: Entry; seasonTie?: SeasonTie };
+type RateSeasonResult = Extract<EntryResult, { ok: false }> | { ok: true; entry: SavedEntry; seasonTie?: SeasonTie };
 type UntickConfirmationNeeded = { ok: false; error: "confirm-needed"; confirmation: UntickConfirmation };
 type UntickResult = EntryResult
   | { ok: false; error: "stale-progress" }
   | (UntickConfirmationNeeded & { episodeLabel: string; rating: number });
 export type UntickFromHereResult =
-  | { ok: true; entry: Entry; deletedTmdbEpisodeIds: number[] }
+  | { ok: true; entry: SavedEntry; deletedTmdbEpisodeIds: number[] }
   | Extract<EntryResult, { ok: false }>
   | { ok: false; error: "stale-progress" }
   | (UntickConfirmationNeeded & { episodeRatingCount: number });
@@ -141,7 +142,7 @@ export type UpdateEntryResult = EntryResult
     episodeRatingCount: number; progressRevision: number; clearsFavourites?: true;
   };
 type SaveEntryFieldResult =
-  | { ok: true; entry: Entry }
+  | { ok: true; entry: SavedEntry }
   | { ok: false; error: "invalid-input" | "entry-not-found" | "on-watchlist" };
 
 function ownedEntry(userId: string, id: string) {
@@ -214,12 +215,12 @@ function readFavourites(entry: FavouriteFields) {
   };
 }
 
-type ShowEpisode = SeasonEpisodes["episodes"][number] & { aired: boolean; ticked: boolean; rating: number | null };
+type ShowEpisode = SeasonEpisodes["episodes"][number] & { aired: boolean; ticked: boolean; rating: number | null; savedTick?: VisibleTick };
 type RatedShowSeason = ShowSeason & { aired: boolean; rating: number | null };
 type VisibleTick = { tmdbEpisodeId: number; seasonNumber: number; episodeNumber: number };
 
 type ShowSeasonList = { seasonNumber: number; episodes: ShowEpisode[]; unavailable: boolean; fetchedAt: Date | null };
-export type ShowSeasonRead = ShowSeasonList & { progressRevision: number; watchlistAt?: Date };
+export type ShowSeasonRead = ShowSeasonList & Pick<Entry, "progressRevision" | "status" | "updatedAt" | "headerRevision" | "rating" | "take"> & { watchlistAt?: Date };
 export type ShowRead = {
   header: LibraryEntry;
   seasons: (RatedShowSeason & { airedCount: number | null })[];
@@ -313,14 +314,18 @@ function showProgress(
 }
 
 function episodeStates(
-  list: SeasonEpisodes, ticks: Map<number, VisibleTick>, ratings: Map<number, number>, today: string,
+  list: SeasonEpisodes, ticks: Map<number, VisibleTick & { aired: boolean }>, ratings: Map<number, number>, today: string,
 ): ShowEpisode[] {
   return list.episodes.map((episode) => {
     const tick = ticks.get(episode.id);
+    const ticked = tick?.seasonNumber === episode.seasonNumber && tick.episodeNumber === episode.episodeNumber;
     return {
       ...episode,
+      ...(tick?.aired && !ticked ? { savedTick: {
+        tmdbEpisodeId: tick.tmdbEpisodeId, seasonNumber: tick.seasonNumber, episodeNumber: tick.episodeNumber,
+      } } : {}),
       aired: hasAired(episode.airDate, today),
-      ticked: tick?.seasonNumber === episode.seasonNumber && tick.episodeNumber === episode.episodeNumber,
+      ticked,
       rating: ratings.get(episode.id) ?? null,
     };
   });
@@ -455,7 +460,8 @@ export async function getShowSeason(id: string, seasonNumber: number): Promise<S
     const [entry] = await tx.select().from(entries).where(match).for("update");
     if (!entry || entry.tmdbId !== tmdbId) return null;
     const revision = {
-      seasonNumber, progressRevision: entry.progressRevision,
+      seasonNumber, progressRevision: entry.progressRevision, status: entry.status, updatedAt: entry.updatedAt,
+      headerRevision: entry.headerRevision, rating: entry.rating, take: entry.take,
       ...(entry.status === "watchlist" ? { watchlistAt: entry.updatedAt } : {}),
     };
     if (!list) return { ...revision, episodes: [], unavailable: true, fetchedAt: null };
@@ -790,11 +796,13 @@ async function saveEntryFields(
   progressChanged: boolean,
   ticksChanged = progressChanged,
 ) {
-  if (!progressChanged && (status === undefined || status === entry.status)
-    && (rating === undefined || rating === entry.rating) && (take === undefined || take === entry.take)) return entry;
+  const headerChanged = (rating !== undefined && rating !== entry.rating)
+    || (take !== undefined && take !== entry.take);
+  if (!progressChanged && !headerChanged && (status === undefined || status === entry.status)) return entry;
   const [saved] = await db.update(entries).set({
     status, rating, take, ...favourites,
     progressRevision: progressChanged ? sql`${entries.progressRevision} + 1` : undefined,
+    headerRevision: headerChanged ? sql`${entries.headerRevision} + 1` : undefined,
     sweepNewSeason: ticksChanged || (status !== undefined && status !== "watching") ? null : undefined,
     // Field-only edits leave the entry timestamp alone (AC16).
     updatedAt: status === undefined ? sql`${entries.updatedAt}` : nextEntryTimestamp,

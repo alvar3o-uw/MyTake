@@ -9,7 +9,7 @@ import {
 } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import type { ShowView } from "@/app/shows/[id]/types";
-import { seasonOne, seasonTwo, SHOW_ID, specialsList, watching, watchlist, seasonFetchedAt } from "./show-fixtures";
+import { seasonOne, seasonTwo, SHOW_ID, specialsList, watching, watchlist, seasonFetchedAt, seasonReadFields } from "./show-fixtures";
 import { renderShow } from "./render-show";
 
 vi.mock("@/app/actions/entries", async () => (await import("./show-action-mocks")).mockShowActions());
@@ -27,7 +27,7 @@ const setStatus = vi.mocked(setShowStatusAction);
 const loadSeason = vi.mocked(loadShowSeasonAction);
 
 const entry = (status: "watchlist" | "watching" | "watched" = "watching", progressRevision = 2) => ({
-  id: SHOW_ID, userId: "u1", mediaType: "tv" as const, tmdbId: 98124002, status, rating: 91, take: null,
+  id: SHOW_ID, userId: "u1", headerRevision: 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, mediaType: "tv" as const, tmdbId: 98124002, status, rating: 91, take: null,
   progressRevision, createdAt: new Date(), updatedAt: new Date(),
 });
 
@@ -224,7 +224,7 @@ test("Season 2 offers only Tick Up to Season if an aired Season 1 episode is unt
 });
 
 test("Season 2 offers Mark Season Watched when Season 1 is complete, regardless of Specials", async () => {
-  loadSeason.mockResolvedValueOnce({
+  loadSeason.mockResolvedValueOnce({ ...seasonReadFields,
     seasonNumber: 0, fetchedAt: seasonFetchedAt, episodes: specialsList, unavailable: false, progressRevision: 1,
   });
   const { user } = await renderShow(watching);
@@ -299,7 +299,7 @@ test("AC13: after unticking all of an open season, its list stays when the refre
 
 test("AC13: Tick Up to Here on S2E2 with Season 1 open keeps Season 1's list", async () => {
   upTo.mockResolvedValue({ ok: true, entry: entry() });
-  loadSeason.mockResolvedValue({ seasonNumber: 2, fetchedAt: seasonFetchedAt, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })), progressRevision: 1, unavailable: false });
+  loadSeason.mockResolvedValue({ ...seasonReadFields, seasonNumber: 2, fetchedAt: seasonFetchedAt, episodes: seasonTwo.map((one) => ({ ...one, ticked: false })), progressRevision: 1, unavailable: false });
   const { user, rerender } = await renderShow(watchlist); // Season 1 open (the next episode's)
 
   await user.click(screen.getByRole("button", { name: "Season 2" }));

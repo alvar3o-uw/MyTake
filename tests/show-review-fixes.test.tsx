@@ -14,7 +14,7 @@ import {
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
 import { markWatched } from "./mark-watched";
 import type { ShowView } from "@/app/shows/[id]/types";
-import { seasonOne, seasonTwo, SHOW_ID, specialsList, tmdbDown, watching, watchlist, seasonFetchedAt } from "./show-fixtures";
+import { seasonOne, seasonTwo, SHOW_ID, specialsList, tmdbDown, watching, watchlist, seasonFetchedAt, seasonReadFields } from "./show-fixtures";
 import { renderShow } from "./render-show";
 
 vi.mock("@/app/actions/entries", async () => (await import("./show-action-mocks")).mockShowActions());
@@ -35,7 +35,7 @@ const markSeason = vi.mocked(markSeasonWatchedAction);
 const saveField = vi.mocked(saveEntryFieldAction);
 
 const entry = (status: "watchlist" | "watching" | "watched" = "watching", progressRevision = 2) => ({
-  id: SHOW_ID, userId: "u1", mediaType: "tv" as const, tmdbId: 98124002, status, rating: 91,
+  id: SHOW_ID, userId: "u1", headerRevision: 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, mediaType: "tv" as const, tmdbId: 98124002, status, rating: 91,
   take: "Office satire that turns into a thriller.", progressRevision, createdAt: new Date(), updatedAt: new Date(),
 });
 
@@ -215,7 +215,7 @@ test("an unknown aired count doesn't say Not aired yet during a partial outage",
 test("M6: a fresh page's list wins over a season read earlier, for Watched and after the open season moves again", async () => {
   // Season 2 read while S2E3 hadn't aired.
   const unaired = seasonTwo.map((one) => ({ ...one, ticked: false, aired: one.episodeNumber < 3 }));
-  loadSeason.mockResolvedValue({ seasonNumber: 2, fetchedAt: seasonFetchedAt, episodes: unaired, progressRevision: 1, unavailable: false });
+  loadSeason.mockResolvedValue({ ...seasonReadFields, seasonNumber: 2, fetchedAt: seasonFetchedAt, episodes: unaired, progressRevision: 1, unavailable: false });
   const status = Promise.withResolvers<Awaited<ReturnType<typeof setShowStatusAction>>>();
   setStatus.mockReturnValueOnce(status.promise);
   const start: ShowView = { ...watching, ticks: seasonOne.map(tick), openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonOne } };
@@ -300,7 +300,7 @@ test("a catalogue outage still shows the server's progress label", async () => {
 test("Specials rows show their still and description (with More), and no tick or actions", async () => {
   cutLongDescriptions();
   const special = { ...specialsList[0], stillUrl: "https://image.tmdb.org/t/p/w300/special.jpg", overview: LONG };
-  loadSeason.mockResolvedValue({ seasonNumber: 0, fetchedAt: seasonFetchedAt, episodes: [special], progressRevision: 1, unavailable: false });
+  loadSeason.mockResolvedValue({ ...seasonReadFields, seasonNumber: 0, fetchedAt: seasonFetchedAt, episodes: [special], progressRevision: 1, unavailable: false });
   const { user } = await renderShow(watching);
 
   await user.click(button("Specials"));
@@ -364,7 +364,7 @@ test.each(["older rows", "unavailable"] as const)("R2 a late %s reply leaves the
 
   await act(async () => rerender(<ShowScreen show={watching} />));
   expect(box(/Attic Window/).disabled).toBe(false);
-  await act(async () => read.resolve({
+  await act(async () => read.resolve({ ...seasonReadFields,
     seasonNumber: 2,
     fetchedAt: kind === "unavailable" ? null : seasonFetchedAt,
     progressRevision: watching.header.progressRevision,
@@ -378,10 +378,10 @@ test.each(["older rows", "unavailable"] as const)("R2 a late %s reply leaves the
 test("R2 an unavailable post-save read keeps rows loaded while the save was pending", async () => {
   const save = Promise.withResolvers<Awaited<ReturnType<typeof markSeasonWatchedAction>>>();
   markSeason.mockReturnValueOnce(save.promise);
-  loadSeason.mockResolvedValueOnce({
+  loadSeason.mockResolvedValueOnce({ ...seasonReadFields,
     seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, unavailable: false, progressRevision: 1,
   });
-  loadSeason.mockResolvedValueOnce({
+  loadSeason.mockResolvedValueOnce({ ...seasonReadFields,
     seasonNumber: 1, fetchedAt: null, episodes: [], unavailable: true, progressRevision: 2,
   });
   const { user } = await renderShow({
@@ -409,7 +409,7 @@ test("R2 an episode moved between open seasons appears only in the fresher list"
   }} />));
   expect.soft(screen.getAllByRole("checkbox", { name: /Attic Window/ })).toHaveLength(1);
   // A late read of Season 1 from before the move can't displace either current list.
-  await act(async () => read.resolve({
+  await act(async () => read.resolve({ ...seasonReadFields,
     seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, unavailable: false, progressRevision: watching.header.progressRevision + 1,
   }));
   const rows = screen.getAllByRole("checkbox", { name: /Attic Window/ });
@@ -499,7 +499,7 @@ test("R4 Next renews the pointer guard when a slow season load puts its row on s
   await user.click(button("Next: S2E3 Attic Window"));
 
   clock.mockReturnValue(start + 500);
-  await act(async () => read.resolve({ ...watching.openSeason!, progressRevision: watching.header.progressRevision }));
+  await act(async () => read.resolve({ ...seasonReadFields, ...watching.openSeason!, progressRevision: watching.header.progressRevision }));
   expect(document.activeElement).toBe(box(/Attic Window/));
   fireEvent.click(box(/Attic Window/), { detail: 1 });
   expect(tickOne).not.toHaveBeenCalled();
@@ -583,7 +583,7 @@ test("the Specials title has the secondary text colour and default cursor", asyn
   document.head.append(style);
   onTestFinished(() => style.remove());
 
-  loadSeason.mockResolvedValue({ seasonNumber: 0, fetchedAt: seasonFetchedAt, episodes: specialsList, progressRevision: 1, unavailable: false });
+  loadSeason.mockResolvedValue({ ...seasonReadFields, seasonNumber: 0, fetchedAt: seasonFetchedAt, episodes: specialsList, progressRevision: 1, unavailable: false });
   const { user } = await renderShow(watching);
   await user.click(button("Specials"));
   const title = await screen.findByText("S0E1 · Behind the Folds");
@@ -597,7 +597,7 @@ test("the Specials title has the secondary text colour and default cursor", asyn
 test("N1 a cached page must preserve a fresher moved episode", async () => {
   const cached = { ...watching, openSeason: { ...watching.openSeason!, fetchedAt: new Date("2026-12-12") } };
   const moved = { ...seasonTwo[2], seasonNumber: 1, episodeNumber: 4 };
-  const fresh = {
+  const fresh = { ...seasonReadFields,
     seasonNumber: 1, episodes: [...seasonOne, moved], unavailable: false,
     progressRevision: watching.header.progressRevision, fetchedAt: new Date("2026-12-13"),
   };
@@ -615,7 +615,7 @@ test("N1 a cached page must preserve a fresher moved episode", async () => {
 });
 
 test("N1 an older page must not erase a higher-revision season read's ticks", async () => {
-  const freshTicks = { ...watching.openSeason!, progressRevision: 3, fetchedAt: new Date("2026-12-12"),
+  const freshTicks = { ...seasonReadFields, ...watching.openSeason!, progressRevision: 3, fetchedAt: new Date("2026-12-12"),
     episodes: seasonTwo.map((episode) => ({ ...episode, ticked: episode.aired })),
   };
   loadSeason.mockResolvedValueOnce(freshTicks);
@@ -637,7 +637,7 @@ test("N1 an older page must not erase a higher-revision season read's ticks", as
 test("N1 Next cannot send the user to the cached location of an episode that moved", async () => {
   const { user, rerender } = await renderShow(watching);
   expect(button("Next: S2E3 Attic Window")).toBeTruthy();
-  const fresh = {
+  const fresh = { ...seasonReadFields,
     seasonNumber: 1, unavailable: false, fetchedAt: new Date("2026-12-13"),
     episodes: [...seasonOne, { ...seasonTwo[2], seasonNumber: 1, episodeNumber: 4 }],
     progressRevision: watching.header.progressRevision,
@@ -783,7 +783,7 @@ test("N6 delayed Next does not take focus from an opened take draft", async () =
   await user.click(button("Next: S2E3 Attic Window"));
   await user.click(takeButton());
   await user.type(takeBox(), " Draft.");
-  await act(async () => read.resolve({ ...watching.openSeason!, progressRevision: watching.header.progressRevision }));
+  await act(async () => read.resolve({ ...seasonReadFields, ...watching.openSeason!, progressRevision: watching.header.progressRevision }));
   expect(takeBox().value).toMatch(/Draft\.$/);
   expect(document.activeElement).toBe(takeBox());
 });
@@ -808,7 +808,7 @@ test("N8 a season recovered after a partial outage offers rating as well as mark
     seasons: watching.seasons.map((season) => season.seasonNumber === 1
       ? { ...season, aired: false, airedCount: null, rating: null } : season),
   };
-  loadSeason.mockResolvedValueOnce({
+  loadSeason.mockResolvedValueOnce({ ...seasonReadFields,
     seasonNumber: 1, fetchedAt: seasonFetchedAt, episodes: seasonOne, unavailable: false, progressRevision: watching.header.progressRevision,
   });
   const { user } = await renderShow(initial);

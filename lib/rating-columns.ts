@@ -4,7 +4,7 @@ export type CopiedEpisodeRating = {
 export type RatingCell = Pick<CopiedEpisodeRating, "tmdbEpisodeId" | "episodeNumber"> & (
   { state: "rated"; rating: number } | { state: "unrated" | "unaired"; rating: null }
 );
-export type RatingColumn = { seasonNumber: number; firstEpisodeNumber: number; unavailable: boolean; cells: RatingCell[] };
+export type RatingColumn = { seasonNumber: number; firstEpisodeNumber: number; unavailable: boolean; cells: RatingCell[]; fetchedAt?: Date };
 
 const rowsPerColumn = 25;
 

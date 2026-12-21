@@ -23,7 +23,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => router, unstable_rethrow: (
 const add = vi.mocked(addEntryAction);
 const update = vi.mocked(updateEntryAction);
 const saveShow = vi.mocked(saveShowEditsAction);
-const stamps = { userId: "u1", progressRevision: 0, createdAt: new Date(), updatedAt: new Date() };
+const stamps = { userId: "u1", progressRevision: 0, headerRevision: 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, createdAt: new Date(), updatedAt: new Date() };
 const FAILED = "Couldn't load your library. Check your connection and try again.";
 
 beforeEach(() => {

@@ -11,7 +11,7 @@ import {
 } from "@/app/actions/entries";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { markWatched } from "./mark-watched";
-import { finished, seasonOne, SHOW_ID, watchedNewSeason, watching, watchlist, seasonFetchedAt } from "./show-fixtures";
+import { finished, seasonOne, SHOW_ID, watchedNewSeason, watching, watchlist, seasonFetchedAt, seasonReadFields } from "./show-fixtures";
 import { renderShow } from "./render-show";
 
 vi.mock("@/app/actions/entries", async () => (await import("./show-action-mocks")).mockShowActions());
@@ -29,7 +29,7 @@ const untick = vi.mocked(untickEpisodeAction);
 const loadSeason = vi.mocked(loadShowSeasonAction);
 
 const entry = (fields: Partial<{ status: "watching" | "watched"; rating: number | null; take: string | null }> = {}) => ({
-  id: SHOW_ID, userId: "u1", mediaType: "tv" as const, tmdbId: 98124002, status: "watching" as const, rating: 91,
+  id: SHOW_ID, userId: "u1", headerRevision: 0, favouriteEpisodeTmdbId: null, favouriteSeasonTmdbId: null, mediaType: "tv" as const, tmdbId: 98124002, status: "watching" as const, rating: 91,
   take: "Office satire that turns into a thriller.", progressRevision: 1, createdAt: new Date(), updatedAt: new Date(),
   sweepNewSeason: null, ...fields,
 });
@@ -273,7 +273,7 @@ test("choosing Watching on a caught-up show eases back to Watched and fades in t
 // ---------- AC11e: Next ----------
 
 test("Next opens its closed season, scrolls smoothly, outlines and focuses its row, ticks nothing", async () => {
-  loadSeason.mockResolvedValue({ seasonNumber: 2, fetchedAt: seasonFetchedAt, episodes: watchedNewSeason.openSeason!.episodes, progressRevision: 0, unavailable: false });
+  loadSeason.mockResolvedValue({ ...seasonReadFields, seasonNumber: 2, fetchedAt: seasonFetchedAt, episodes: watchedNewSeason.openSeason!.episodes, progressRevision: 0, unavailable: false });
   const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
   onTestFinished(() => scroll.mockRestore());
   const show: ShowView = { ...watchedNewSeason, openSeason: { seasonNumber: 1, fetchedAt: seasonFetchedAt, unavailable: false, episodes: seasonOne } };
