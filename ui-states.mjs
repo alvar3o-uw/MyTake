@@ -199,6 +199,13 @@ const states = [
     ready: { text: "Search is down, try again" },
   },
   {
+    name: "search-limited",
+    route: "/library",
+    mock: [json({ error: "Too many searches, try again later" }, 429)],
+    steps: [{ fill: [addField, "frost"] }],
+    ready: { text: "Too many searches, try again later" },
+  },
+  {
     name: "add-panel",
     route: "/library",
     mock: [results],

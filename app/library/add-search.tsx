@@ -11,8 +11,11 @@ import { useDelayedFlag, useWide } from "./hooks";
 import type { LibraryItem, SearchResult } from "./types";
 
 const PAUSE_MS = 300; // ask once typing pauses (Q39)
+const DOWN = "Search is down, try again";
+const LIMITED = "Too many searches, try again later";
 
-type Reply = { query: string; results: SearchResult[]; down: boolean };
+/** `problem`: why there are no results to show, when the search itself failed. */
+type Reply = { query: string; results: SearchResult[]; problem: string | null };
 export type Lookup = (result: SearchResult) => { logged: boolean; entry: LibraryItem | null };
 
 function letters(text: string) {
@@ -90,11 +93,12 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false, cleared = 0
     };
     fetch(`/api/search?q=${encodeURIComponent(query)}`, { headers: { Accept: "application/json" } })
       .then(async (response) => {
+        if (response.status === 429) return settle({ query, results: [], problem: LIMITED });
         if (!response.ok) throw new Error(`Search answered ${response.status}`);
         const { results } = (await response.json()) as { results: SearchResult[] };
-        settle({ query, results, down: false });
+        settle({ query, results, problem: null });
       })
-      .catch(() => settle({ query, results: [], down: true }));
+      .catch(() => settle({ query, results: [], problem: DOWN }));
   }
 
   function change(value: string) {
@@ -120,9 +124,8 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false, cleared = 0
   const hasResults = Boolean(reply?.results.length);
   // Results belong to the text that asked for them: older ones stay in view (no flicker) but can't be picked.
   const fresh = reply?.query === text.trim();
-  const message = reply?.down
-    ? "Search is down, try again"
-    : reply && reply.results.length === 0 ? `No titles match “${reply.query}”` : null;
+  const message = reply?.problem
+    ?? (reply && reply.results.length === 0 ? `No titles match “${reply.query}”` : null);
 
   return (
     <Autocomplete.Root
@@ -179,7 +182,7 @@ export function AddSearch({ inputRef, lookup, onPick, shell = false, cleared = 0
             {message && (
               <div className="lib-status">
                 <Autocomplete.Status>{message}</Autocomplete.Status>
-                {reply?.down && <Button variant="outline" size="sm" onClick={retry}>Try Again</Button>}
+                {reply?.problem && <Button variant="outline" size="sm" onClick={retry}>Try Again</Button>}
               </div>
             )}
             {hasResults && <Autocomplete.List className="lib-results" aria-label="Matching titles" aria-busy={!fresh || undefined}>

@@ -161,7 +161,7 @@ Each has a recipe in `ui-states.mjs` unless noted.
 - list loading: skeleton cards shaped like the layout (view test and the live pass, no recipe: it's gone before ui-check looks, Q50).
 - searching: a spinner in the Add field after 200ms, kept at least 300ms (the same timing for the Save/Add, Delete and Sign Out spinners; their busy state is immediate). While new text waits for its reply, the older results stay in view, dimmed and not pickable.
 - search results: matches with poster, name, year · medium; logged ones read "In Library" with their status chip.
-- search empty: "No titles match “<text>”". Search down: "Search is down, try again" + Try Again.
+- search empty: "No titles match “<text>”". Search down: "Search is down, try again" + Try Again; over the search limit: "Too many searches, try again later" + Try Again.
 - add panel open, edit panel open, saving ("Add to Library" / "Save Changes" busy with the label kept; status, rating, take and Delete locked until it ends), save failed ("Couldn't save. Check your connection and try again.", the panel stays open with the input kept), delete confirm ("Delete this entry?" with Cancel in Delete's spot and "Yes, Delete" ignoring clicks for its first 400ms).
 - title unavailable: "Title unavailable right now", a blank poster tile, status, rating and take kept (a pass with a wrong TMDB key, Q50).
 - library-show-new-season and library-labels: a show's card with its label under the progress (New Season on Arcane in a `ui-session --seed shows` pass; Caught Up and New Episode need the nightly job, so view tests cover them). library-panel-open: a show's edit panel open with the Open Show handle, 40% wide at 768 and 1440, full width at 375 (`--seed shows`).

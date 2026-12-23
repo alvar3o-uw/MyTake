@@ -1,21 +1,28 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { getShow, verifySession } from "@/lib/dal";
+import { getShow, getShowTitle, verifySession } from "@/lib/dal";
 import { ShowFrame } from "./frame";
 import { ShowScreen } from "./show-screen";
 import { ShowSkeleton } from "./show-skeleton";
 import type { ShowView } from "./types";
 
-export const metadata: Metadata = {
-  title: "Show · MyTake",
-};
-
 // Proxy gates the HTTP response. The DAL checks ownership again for the page read.
 export const instant = false;
 
 type ShowParams = PageProps<"/shows/[id]">["params"];
+
+export async function generateMetadata({ params }: { params: ShowParams }): Promise<Metadata> {
+  const { id } = await params;
+  try {
+    const name = await getShowTitle(id);
+    return { title: name ? `${name} · MyTake` : "Show · MyTake" };
+  } catch (error) {
+    unstable_rethrow(error);
+    return { title: "Show · MyTake" };
+  }
+}
 
 async function SignedInShow({ params }: { params: ShowParams }) {
   await connection();

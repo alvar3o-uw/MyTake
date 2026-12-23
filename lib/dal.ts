@@ -269,6 +269,13 @@ function readShowEntry(db: Pick<ReturnType<typeof getDb>, "select">, match: Retu
   return db.select(libraryColumns).from(entries).leftJoin(titles, titleJoin).where(match);
 }
 
+export async function getShowTitle(id: string): Promise<string | null> {
+  const session = await getSession();
+  if (!session || !entryKey.safeParse({ id }).success) return null;
+  const [row] = await readShowEntry(getDb(), ownedShow(session.user.id, id));
+  return row ? readTitle(row.title, titleExpiryCutoff())?.name ?? null : null;
+}
+
 async function availableFromTmdb<T>(load: Promise<T>) {
   try {
     return await load;
