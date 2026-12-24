@@ -257,7 +257,7 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
       </DrawerClose>
 
       <div className="lib-panel-head">
-        <Poster url={title?.posterUrl} name={title?.name} className="lib-panel-poster" />
+        <Poster url={title?.posterUrl} sizes="112px" name={title?.name} className="lib-panel-poster" />
         <div>
           <DrawerTitle className="lib-panel-title">{title?.name ?? UNAVAILABLE}</DrawerTitle>
           {title && <p className="lib-panel-meta">{titleMeta(title)}</p>}
