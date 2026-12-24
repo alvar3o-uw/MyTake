@@ -1,6 +1,9 @@
 // Start a signed-in proxy for ui-check or seed a QA account with MyTake running locally and the dev DATABASE_URL in .env.
 // node --env-file=.env tools/ui-session.mjs --app http://127.0.0.1:3000 --port 3100 [--seed sample|many|none|shows|stats|unrated]
 // node --env-file=.env tools/ui-session.mjs --app http://127.0.0.1:3000 --seed-only --credentials-out <path> [--seed sample|many|none|shows|stats|unrated]
+// Proxy runs delete their account on stop. Successful --seed-only runs keep theirs.
+// node --env-file=.env tools/ui-session.mjs --clear-leftovers --host <dev database host>
+// This permanently deletes all ui-session accounts, including those used by running proxies and --seed-only.
 // --seed many: the 12 sample entries plus 48 more (60 across films, TV and anime and every status, some Watching and
 // Watched with no rating), for paging and the filters; it loads the library until every title is stored (none
 // pending), so the first capture shows them all.
@@ -21,6 +24,7 @@ import { parseArgs } from "node:util";
 import { neon } from "@neondatabase/serverless";
 import { and, count, eq, isNull, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/neon-http";
+import { clearLeftovers, deleteAccount } from "./ui-session-cleanup.mjs";
 import { credentialsWriteFailure, writeCredentials } from "./ui-session-credentials.mjs";
 
 // More real TMDB titles for --seed many (only MyTake's own fields, as in the sample): films, TV and anime in turn.
@@ -99,7 +103,44 @@ function proxyHeaders(headers) {
 
 const seeds = ["sample", "many", "none", "shows", "stats", "unrated"];
 let failure = `Expected --app <loopback HTTP(S) origin> (--port <port> | --seed-only --credentials-out <path>) [--seed ${seeds.join("|")}] with DATABASE_URL set`;
+const { DATABASE_URL } = process.env;
+let email;
+let server;
+let stopping = false;
+
+async function stop(code, reason) {
+  if (stopping) return;
+  stopping = true;
+  server?.close();
+  try {
+    const signal = AbortSignal.timeout(10_000);
+    await deleteAccount(drizzle(neon(DATABASE_URL, { fetchOptions: { signal } })), email);
+  } catch {
+    reason = "Test account left behind. Run --clear-leftovers with --host.";
+    code = 1;
+  }
+  if (reason) console.error(`ui-session: ${reason}`);
+  // Upgraded HMR sockets can keep the proxy alive after close().
+  process.exit(code);
+}
+
 async function run() {
+  if (process.argv.includes("--clear-leftovers")) {
+    failure = "Expected --clear-leftovers --host matching DATABASE_URL";
+    const { values } = parseArgs({ options: {
+      "clear-leftovers": { type: "boolean" },
+      host: { type: "string" },
+    } });
+    const url = URL.parse(DATABASE_URL ?? "");
+    if (!values["clear-leftovers"] || !values.host || !url || !["postgres:", "postgresql:"].includes(url.protocol)
+      || url.hostname !== values.host || [...url.searchParams.keys()].some(key => /^host(addr)?$/i.test(key))) {
+      throw new Error();
+    }
+    failure = "Could not delete leftover ui-session accounts";
+    const removed = await clearLeftovers(drizzle(neon(DATABASE_URL)));
+    console.log(`Deleted ${removed} ui-session accounts`);
+    return;
+  }
   const { values } = parseArgs({
     options: {
       app: { type: "string" },
@@ -122,7 +163,6 @@ async function run() {
     throw new Error();
   }
 
-  const { DATABASE_URL } = process.env;
   failure = "DATABASE_URL must point to the dev database for both seed modes";
   if (!DATABASE_URL) throw new Error();
   const { user, entries, titles, episodeTicks, seasonRatings } = createRequire(import.meta.url)("../lib/db/schema.ts");
@@ -145,9 +185,24 @@ async function run() {
 
   failure = "Could not sign up through the app";
   const name = `ui-${randomBytes(12).toString("hex")}`;
-  const email = `${name}@example.test`;
+  email = `${name}@example.test`;
   const password = randomBytes(32).toString("base64url");
+  // Let signup settle before deleting so a late insert cannot recreate the account.
+  let signingUp = true;
+  let interrupted = false;
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    process.on(signal, () => {
+      if (signingUp) {
+        if (!interrupted) setTimeout(() => stop(1), 10_000).unref();
+        interrupted = true;
+      } else {
+        void stop(server?.listening ? 0 : 1);
+      }
+    });
+  }
   const signup = await postAuth("sign-up/email", { name, email, password });
+  signingUp = false;
+  if (interrupted) return stop(1);
   if (!signup.ok) {
     failure = `App sign-up returned HTTP ${signup.status}`;
     throw new Error();
@@ -244,6 +299,7 @@ async function run() {
   if (values["seed-only"]) {
     failure = credentialsWriteFailure;
     await writeCredentials(credentialsOut, { email, password, app: app.origin });
+    if (stopping) return;
     const outputPath = credentialsOut.replaceAll("\n", "\\n").replaceAll("\r", "\\r");
     console.log(`Seeded ${values.seed} for ${email}; credentials written to ${outputPath}`);
     return;
@@ -262,7 +318,8 @@ async function run() {
   const request = app.protocol === "https:" ? httpsRequest : httpRequest;
   const allowedHosts = [`127.0.0.1:${port}`, `localhost:${port}`];
   const allowedOrigins = allowedHosts.map((host) => `http://${host}`);
-  const server = createServer((req, res) => {
+  if (stopping) return;
+  server = createServer((req, res) => {
     const { host, origin } = req.headers;
     const safeMethod = ["GET", "HEAD", "OPTIONS"].includes(req.method);
     if (!allowedHosts.includes(host) || (!safeMethod && origin !== undefined && !allowedOrigins.includes(origin))) {
@@ -332,15 +389,14 @@ async function run() {
 
   failure = `Could not listen on 127.0.0.1:${port}`;
   await once(server.listen(port, "127.0.0.1"), "listening");
-  for (const signal of ["SIGINT", "SIGTERM"]) {
-    process.once(signal, () => server.close());
-  }
+  if (stopping) return;
   console.log(`ui-session ready: http://127.0.0.1:${port} (${sample.length} entries)`);
 }
 
 try {
   await run();
 } catch {
-  console.error(`ui-session: ${failure}`);
+  if (email) await stop(1, failure);
+  else console.error(`ui-session: ${failure}`);
   process.exitCode = 1;
 }
