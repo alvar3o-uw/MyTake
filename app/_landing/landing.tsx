@@ -43,24 +43,26 @@ requestAnimationFrame(function(){requestAnimationFrame(function(){r.classList.ad
 
 // ---------- Read-only sample pieces: the library's own parts, never live controls ----------
 
-/** How wide the stills are shown; 3x phones get 2x pictures, which look the same. */
+/** How wide the stills are shown. On phones the widths are set so that each picks about a 2x picture, 3x phones too. */
 const phoneStill = "(max-width: 767px) and (min-resolution: 2.5dppx) 62vw, (max-width: 767px) 92vw";
 const mainShot = `${phoneStill}, (max-width: 1099px) 62vw, 672px`;
-const sideShot = "(max-width: 767px) and (min-resolution: 2.5dppx) 30vw, (max-width: 767px) 46vw, 288px";
+const sideShot = "(max-width: 767px) and (min-resolution: 2.5dppx) 23vw, (max-width: 767px) 34vw, 288px";
 const pieceStill = `${phoneStill}, (max-width: 1023px) 84vw, 560px`;
 
 /** A TMDB still, or a blank tile of the same shape when TMDB has none or is down. */
-function Still({ item, className, sizes, lazy = false }: {
+function Still({ item, className, sizes, first = false, lazy = false }: {
   item?: LibraryItem;
   className: string;
   sizes: string;
+  /** Downloaded ahead of the page's other pictures. */
+  first?: boolean;
   lazy?: boolean;
 }) {
   const url = item?.title?.stillUrl;
   if (!url) return <span className={className} aria-hidden="true" />;
   // Plain images from TMDB's image server, as the library's posters (no stored copies).
   // eslint-disable-next-line @next/next/no-img-element
-  return <img className={className} loading={lazy ? "lazy" : undefined} sizes={sizes} srcSet={tmdbSrcSet(url, [300, 780, 1280])} src={url} alt="" width={1280} height={720} decoding="async" />;
+  return <img className={className} loading={lazy ? "lazy" : undefined} fetchPriority={first ? "high" : undefined} sizes={sizes} srcSet={tmdbSrcSet(url, [300, 780, 1280])} src={url} alt="" width={1280} height={720} decoding="async" />;
 }
 
 const posterSizes = {
@@ -103,7 +105,7 @@ function Stage({ sample }: { sample: Sample }) {
   const card = find(MAD_MAX);
   return (
     <RevealStage className="land-stage-inner land-stage-live">
-      <Still className="land-shot land-shot-main" sizes={mainShot} item={card} />
+      <Still className="land-shot land-shot-main" sizes={mainShot} item={card} first />
       <Still className="land-shot land-shot-left" sizes={sideShot} item={find(SPIRITED_AWAY)} />
       {/* Hidden below 1100px, where a lazy picture is never downloaded. */}
       <Still className="land-shot land-shot-top" sizes={sideShot} item={find(ARCANE)} lazy />

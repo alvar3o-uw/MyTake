@@ -71,9 +71,10 @@ export function tmdbSrcSet(url: string, widths: number[]) {
   return widths.map((width) => `${url.replace(/\/w\d+\//, `/w${width}/`)} ${width}w`).join(", ");
 }
 
-/** `sizes` for posters in a grid two across on phones; 3x phones get 2x pictures, which look the same. */
+/** `sizes` for posters in a grid two across on phones (about 44vw). The widths are set a little low so that phones pick
+ *  w342, about 2x, instead of the next size up for a few pixels; 3x phones get the same. */
 export const phoneGridSizes =
-  "(max-width: 483px) and (min-resolution: 2.5dppx) 30vw, (max-width: 483px) 46vw, (max-width: 767px) 200px";
+  "(max-width: 483px) and (min-resolution: 2.5dppx) 26vw, (max-width: 483px) 39vw, (max-width: 767px) 200px";
 
 /** A poster from TMDB's image server, a tile with the title when there's no poster, or a blank tile. */
 export function Poster({ url, sizes, name, className, loading }: {

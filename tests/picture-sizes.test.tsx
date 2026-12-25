@@ -39,7 +39,7 @@ test("the library loads its first posters at once and the rest as they come near
     .toEqual([...Array(6).fill(null), ...Array(18).fill("lazy")]);
   for (const image of images) {
     expect(image.getAttribute("srcset")).toBe(posterSet("painted-lantern"));
-    expect(image.getAttribute("sizes")).toMatch(/46vw.*132px$/);
+    expect(image.getAttribute("sizes")).toMatch(/39vw.*132px$/);
   }
 });
 
@@ -60,4 +60,5 @@ test("the landing's pictures offer TMDB's sizes, and the still phones hide waits
   const stage = screen.getByRole("figure", { name: /sample entry/i });
   const shots = [...within(stage).getByText("Sample").closest("figure")!.querySelectorAll("img.land-shot")];
   expect(shots.map((image) => image.getAttribute("loading"))).toEqual([null, null, "lazy", null]);
+  expect(images.filter((image) => image.getAttribute("fetchpriority") === "high")).toEqual([shots[0]]);
 });
