@@ -66,9 +66,21 @@ function ScoreRing({ rating }: { rating: number | null }) {
   );
 }
 
+/** The same TMDB picture at each of `widths`, for the browser to pick from by `sizes`. */
+export function tmdbSrcSet(url: string, widths: number[]) {
+  return widths.map((width) => `${url.replace(/\/w\d+\//, `/w${width}/`)} ${width}w`).join(", ");
+}
+
+/** `sizes` for posters in a grid two across on phones (about 44vw). The widths are set a little low so that phones pick
+ *  w342, about 2x, instead of the next size up for a few pixels; 3x phones get the same. */
+export const phoneGridSizes =
+  "(max-width: 483px) and (min-resolution: 2.5dppx) 26vw, (max-width: 483px) 39vw, (max-width: 767px) 200px";
+
 /** A poster from TMDB's image server, a tile with the title when there's no poster, or a blank tile. */
-export function Poster({ url, name, className, loading }: {
+export function Poster({ url, sizes, name, className, loading }: {
   url: string | null | undefined;
+  /** How wide the poster is shown, as in an img's `sizes`. */
+  sizes: string;
   name?: string;
   className?: string;
   loading?: "lazy";
@@ -76,7 +88,7 @@ export function Poster({ url, name, className, loading }: {
   if (url) {
     // Plain images from TMDB's image server, no Next.js optimizer (Q45: no stored copies).
     // eslint-disable-next-line @next/next/no-img-element
-    return <img className={cn("lib-poster", className)} src={url} alt="" decoding="async" loading={loading} />;
+    return <img className={cn("lib-poster", className)} loading={loading} sizes={sizes} srcSet={tmdbSrcSet(url, [154, 185, 342, 500])} src={url} alt="" decoding="async" />;
   }
   return (
     <span className={cn("lib-poster", "lib-poster-tile", className)} aria-hidden="true">
@@ -165,7 +177,7 @@ export function ResultContent({ title, logged, status }: {
 }) {
   return (
     <>
-      <Poster url={title?.posterUrl} className="lib-result-poster" />
+      <Poster url={title?.posterUrl} sizes="40px" className="lib-result-poster" />
       <span className="lib-result-text">
         <span className="lib-result-name">{title?.name ?? UNAVAILABLE}</span>
         {title && <span className="lib-result-meta">{titleMeta(title)}</span>}

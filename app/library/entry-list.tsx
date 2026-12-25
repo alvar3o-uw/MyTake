@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { serializeLibraryQuery, type LibraryQuery } from "@/lib/library-query";
 import { cn } from "@/lib/utils";
-import { EntryBody, Poster } from "./badges";
+import { EntryBody, phoneGridSizes, Poster } from "./badges";
 import { LibraryPager, plainClick } from "./controls";
 import { useDelayedFlag } from "./hooks";
 import type { LibraryItem, LibraryView } from "./types";
@@ -19,7 +19,10 @@ export type OpenEntry = (item: LibraryItem, byKeyboard: boolean, card: HTMLEleme
 /** Filters that narrow the list (the sort and the page don't). */
 export const filtered = ({ medium, status, unrated }: LibraryQuery) => medium !== null || status !== null || unrated;
 
-function EntryCard({ item, href, onOpen }: { item: LibraryItem; href: string; onOpen: OpenEntry }) {
+/** Posters near the top of the page load at once; the rest load as they come near. */
+const firstPosters = 6;
+
+function EntryCard({ item, href, lazy, onOpen }: { item: LibraryItem; href: string; lazy: boolean; onOpen: OpenEntry }) {
   const { title } = item;
 
   function open(event: MouseEvent<HTMLAnchorElement>) {
@@ -35,7 +38,7 @@ function EntryCard({ item, href, onOpen }: { item: LibraryItem; href: string; on
       onClick={open}
       data-slot="entry-card"
     >
-      <Poster url={title?.posterUrl} name={title?.name} />
+      <Poster url={title?.posterUrl} sizes={`${phoneGridSizes}, 132px`} name={title?.name} loading={lazy ? "lazy" : undefined} />
       <EntryBody item={item} />
     </a>
   );
@@ -87,11 +90,12 @@ export function EntryList({ library, query, urlKeys, present, listStart, onOpen,
   return (
     <>
       <ol ref={listStart} tabIndex={-1} className="lib-library" aria-label="Your library">
-        {items.flatMap((row) => present(row, pageCount) ?? []).map((item) => (
+        {items.flatMap((row) => present(row, pageCount) ?? []).map((item, index) => (
           <li key={item.id}>
             <EntryCard
               item={item}
               href={serializeLibraryQuery(query, new URLSearchParams([...urlKeys, ["entry", item.id]]))}
+              lazy={index >= firstPosters}
               onOpen={onOpen}
             />
           </li>

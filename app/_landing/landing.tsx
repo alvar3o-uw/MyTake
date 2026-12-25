@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Suspense, use, type ReactNode } from "react";
 import { Notice, SiteFooter, SiteHeader, SitePage } from "@/app/_site/chrome";
 import { DemoGroup, DemoTry } from "@/app/_site/demo";
-import { EntryBody, Poster, ResultContent, statuses, UNAVAILABLE } from "@/app/library/badges";
+import { EntryBody, phoneGridSizes, Poster, ResultContent, statuses, tmdbSrcSet, UNAVAILABLE } from "@/app/library/badges";
 import type { LibraryItem } from "@/app/library/types";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -43,14 +43,33 @@ requestAnimationFrame(function(){requestAnimationFrame(function(){r.classList.ad
 
 // ---------- Read-only sample pieces: the library's own parts, never live controls ----------
 
+/** How wide the stills are shown. On phones the widths are set so that each picks about a 2x picture, 3x phones too. */
+const phoneStill = "(max-width: 767px) and (min-resolution: 2.5dppx) 62vw, (max-width: 767px) 92vw";
+const mainShot = `${phoneStill}, (max-width: 1099px) 62vw, 672px`;
+const sideShot = "(max-width: 767px) and (min-resolution: 2.5dppx) 23vw, (max-width: 767px) 34vw, 288px";
+const pieceStill = `${phoneStill}, (max-width: 1023px) 84vw, 560px`;
+
 /** A TMDB still, or a blank tile of the same shape when TMDB has none or is down. */
-function Still({ item, className, lazy = false }: { item?: LibraryItem; className: string; lazy?: boolean }) {
+function Still({ item, className, sizes, first = false, lazy = false }: {
+  item?: LibraryItem;
+  className: string;
+  sizes: string;
+  /** Downloaded ahead of the page's other pictures. */
+  first?: boolean;
+  lazy?: boolean;
+}) {
   const url = item?.title?.stillUrl;
   if (!url) return <span className={className} aria-hidden="true" />;
   // Plain images from TMDB's image server, as the library's posters (no stored copies).
   // eslint-disable-next-line @next/next/no-img-element
-  return <img className={className} src={url} alt="" width={1280} height={720} decoding="async" loading={lazy ? "lazy" : undefined} />;
+  return <img className={className} loading={lazy ? "lazy" : undefined} fetchPriority={first ? "high" : undefined} sizes={sizes} srcSet={tmdbSrcSet(url, [300, 780, 1280])} src={url} alt="" width={1280} height={720} decoding="async" />;
 }
+
+const posterSizes = {
+  card: "(max-width: 767px) 80px, 132px",
+  compact: "80px",
+  wall: `${phoneGridSizes}, (max-width: 1099px) 24vw, 184px`,
+};
 
 /** A sample entry drawn as the library draws it, tagged "Sample": a card ("card", compact below 768px), the compact
  *  card ("compact"), or a wall entry ("wall") at every width. */
@@ -66,7 +85,7 @@ function SampleEntry({ item, layout, lazy = true, className }: {
       data-layout={layout === "wall" ? "wall" : undefined}
     >
       <span className="land-poster">
-        <Poster url={item.title?.posterUrl} name={item.title?.name} loading={lazy ? "lazy" : undefined} />
+        <Poster url={item.title?.posterUrl} sizes={posterSizes[layout]} name={item.title?.name} loading={lazy ? "lazy" : undefined} />
         <span className="land-tag">Sample</span>
       </span>
       <EntryBody item={item} />
@@ -86,10 +105,11 @@ function Stage({ sample }: { sample: Sample }) {
   const card = find(MAD_MAX);
   return (
     <RevealStage className="land-stage-inner land-stage-live">
-      <Still className="land-shot land-shot-main" item={card} />
-      <Still className="land-shot land-shot-left" item={find(SPIRITED_AWAY)} />
-      <Still className="land-shot land-shot-top" item={find(ARCANE)} />
-      <Still className="land-shot land-shot-bottom" item={find(FRIEREN)} />
+      <Still className="land-shot land-shot-main" sizes={mainShot} item={card} first />
+      <Still className="land-shot land-shot-left" sizes={sideShot} item={find(SPIRITED_AWAY)} />
+      {/* Hidden below 1100px, where a lazy picture is never downloaded. */}
+      <Still className="land-shot land-shot-top" sizes={sideShot} item={find(ARCANE)} lazy />
+      <Still className="land-shot land-shot-bottom" sizes={sideShot} item={find(FRIEREN)} />
       {card && (
         <div className="land-hero-card">
           <SampleEntry item={card} layout="card" lazy={false} className="land-lift" />
@@ -104,7 +124,7 @@ function SearchPiece({ sample }: { sample: Sample }) {
   const results = [find(SHOGUN), find(MUSHI_SHI)].filter((item) => item !== undefined);
   return (
     <>
-      <Still className="land-piece-still" item={find(SHOGUN)} lazy />
+      <Still className="land-piece-still" sizes={pieceStill} item={find(SHOGUN)} lazy />
       <span className="land-tag land-piece-tag">Sample</span>
       <div className="land-piece-ui" role="img" aria-label={`Sample search for “sh”: ${results.map(describe).join(" ")}`}>
         <div className="lib-add land-add land-lift">
@@ -132,7 +152,7 @@ function StatusPiece({ sample }: { sample: Sample }) {
   const trio = [find(ATTACK_ON_TITAN), find(FRIEREN), find(PERFECT_DAYS)].filter((item) => item !== undefined);
   return (
     <>
-      <Still className="land-piece-still" item={find(PERFECT_DAYS)} lazy />
+      <Still className="land-piece-still" sizes={pieceStill} item={find(PERFECT_DAYS)} lazy />
       <div className="land-piece-ui land-wide">
         <ol className="land-panel land-trio land-lift" aria-label="Sample entries, one in each status">
           {trio.map((item) => <li key={item.id}><SampleEntry item={item} layout="wall" /></li>)}
@@ -146,7 +166,7 @@ function CardPiece({ sample, title, compact = false }: { sample: Sample; title: 
   const item = finder(use(sample))(title);
   return (
     <>
-      <Still className="land-piece-still" item={item} lazy />
+      <Still className="land-piece-still" sizes={pieceStill} item={item} lazy />
       <div className="land-piece-ui">
         {item && <SampleEntry item={item} layout={compact ? "compact" : "card"} className="land-lift" />}
       </div>

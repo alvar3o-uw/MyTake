@@ -654,7 +654,7 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
       }}>
         <section className="show-head" aria-labelledby="show-title">
           <div className="show-head-top">
-            <Poster url={title?.posterUrl} name={title?.name} className="show-poster" />
+            <Poster url={title?.posterUrl} sizes="(max-width: 1023px) 132px, 200px" name={title?.name} className="show-poster" />
             <div className="show-title-block">
               <HeaderRating
                 rating={rated ? headerRating : undefined}
