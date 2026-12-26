@@ -423,6 +423,7 @@ button.show-take-empty {
   height: 16px;
 }
 
+.show-tabs > .glide,
 .show-tab[aria-selected="true"] {
   background: var(--mt-surface-2);
   color: var(--mt-text);

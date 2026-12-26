@@ -18,6 +18,7 @@ import { ProgressLabel } from "@/app/library/progress-label";
 import {
   confirmAsk, WatchedConfirm, WatchlistConfirm, type ConfirmAsk, type WatchedAsk,
 } from "@/app/library/status-confirm";
+import { Glide } from "@/components/glide";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -693,6 +694,7 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
                       {label}
                     </ToggleGroupItem>
                   ))}
+                  <Glide pick={progress.status} />
                 </ToggleGroup>
                 {errors.status && (
                   <p role="alert" className={cn("show-error", refused && "show-refusal")}
@@ -718,6 +720,7 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
               <Grid3x3 aria-hidden="true" strokeWidth={2.4} />
               Ratings
             </TabsTrigger>
+            <Glide pick={view} />
           </TabsList>
           <section className="show-progress" aria-labelledby="show-progress">
             <div className="show-progress-text">

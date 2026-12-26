@@ -2,6 +2,7 @@
 
 import { CircleDashed } from "lucide-react";
 import { useId, type MouseEvent } from "react";
+import { Glide } from "@/components/glide";
 import {
   Pagination, PaginationContent, PaginationEllipsis, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious,
 } from "@/components/ui/pagination";
@@ -62,6 +63,7 @@ function Segments<T extends string>({ label, options, value, onPick }: {
           {option.label}
         </ToggleGroupItem>
       ))}
+      <Glide pick={value} />
     </ToggleGroup>
   );
 }

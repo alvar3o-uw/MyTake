@@ -607,6 +607,7 @@
   inset: calc(-1 * var(--mt-space-1)) 0;
 }
 
+.acct-switch > .glide,
 .acct-seg[aria-selected="true"] {
   background: var(--mt-accent-soft);
   color: var(--mt-accent);

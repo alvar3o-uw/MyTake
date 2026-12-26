@@ -6,6 +6,7 @@ import {
   addEntryAction, deleteEntryAction, saveShowEditsAction, updateEntryAction,
 } from "@/app/actions/entries";
 import type { LibrarySearchParams } from "@/lib/library-query";
+import { Glide } from "@/components/glide";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerClose, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
 import { Input } from "@/components/ui/input";
@@ -287,6 +288,7 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
                 {label}
               </ToggleGroupItem>
             ))}
+            <Glide pick={status} />
           </ToggleGroup>
         </div>
 
