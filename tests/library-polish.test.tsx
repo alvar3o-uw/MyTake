@@ -232,6 +232,20 @@ test("AC11a the panel is 40% wide from 768px, never under 440px (full width belo
   expect(css).toMatch(/\.lib-panel\[data-handle\]\s*\{\s*padding-right:\s*calc\(45px \+ var\(--mt-space-3\) \+ var\(--mt-space-3\) \+ 16px\);/);
 });
 
+test("below 768px Open Show is a bar pinned along the panel's bottom and the status buttons are smaller; the side handle stays from 768px", () => {
+  const css = read("../app/library/library.css");
+  const start = css.indexOf("/* ---------- The entry panel on phones ---------- */");
+  const phone = css.slice(start, css.indexOf("\n}\n", start));
+  expect(phone).toContain("@media (max-width: 767px)");
+  expect(phone).toMatch(/\.lib-panel\[data-handle\]\s*\{[^}]*padding-right:\s*var\(--mt-space-6\);/);
+  expect(phone).toMatch(/\.lib-handle-dock\s*\{[^}]*position:\s*sticky;\s*bottom:\s*0;/); // always in view
+  expect(phone).toMatch(/\.lib-handle\s*\{[^}]*position:\s*static;[^}]*flex-direction:\s*row;[^}]*width:\s*100%;/);
+  expect(phone).toMatch(/\.lib-handle-label\s*\{[^}]*writing-mode:\s*horizontal-tb;/);
+  // 36px to look at, 44px to touch.
+  expect(phone).toMatch(/\.lib-segment\s*\{[^}]*height:\s*36px;/);
+  expect(phone).toMatch(/\.lib-segment::before\s*\{[^}]*inset:\s*calc\(-1 \* var\(--mt-space-1\)\) 0;/);
+});
+
 // ---- AC12: the panel never shows when coming back to /library ----
 
 /** The library inside Next's <Activity>, as the router keeps a route that's left. */

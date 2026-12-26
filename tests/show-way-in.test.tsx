@@ -121,6 +121,17 @@ test("the handle bounces three times, 2 s apart from 0.4 s, all motion over with
   expect(delay + iterations * duration).toBeLessThanOrEqual(5000);
 });
 
+test("as the phone's bar (wider than tall) the handle nudges right, the way its arrow points", async () => {
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(327);
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(48);
+  onTestFinished(() => { width.mockRestore(); height.mockRestore(); });
+  await openByPointer(watchingShow);
+
+  const moves = handleBounces()[0].keyframes.map((frame) => frame.transform);
+  expect(moves).toEqual(expect.arrayContaining(["translateX(6px)", "translateX(3px)"]));
+  expect(moves.join()).not.toContain("-");
+});
+
 test("after the third bounce nothing replays: hover and leave don't restart it (C12)", async () => {
   const { dialog } = await openByPointer(watchingShow);
   const [{ animation }] = handleBounces();

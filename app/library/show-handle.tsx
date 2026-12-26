@@ -22,7 +22,13 @@ const BOUNCE_KEYFRAMES: Keyframe[] = [
   { offset: 1, transform: "translateX(0px)" },
 ];
 
-/** The edit panel's way to the show page (R14): a vertical "Open Show" handle down the panel's right edge, a link
+/** The phone's bar points right, so it nudges right. */
+const BAR_KEYFRAMES: Keyframe[] = BOUNCE_KEYFRAMES.map((frame) => ({
+  ...frame, transform: String(frame.transform).replace("-", ""),
+}));
+
+/** The edit panel's way to the show page (R14): a vertical "Open Show" handle down the panel's right edge (below
+ *  768px a bar pinned along its bottom, its one arrow pointing right: library.css), a link
  *  to /shows/<entry id> with prefetch off (the page costs TMDB calls). A pointer click slides the page in (Motion 2);
  *  Enter or Space navigate without it. `bounce`: the panel opened from a pointer (not the keyboard or the URL). */
 export function ShowHandle({ id, bounce }: { id: string; bounce: boolean }) {
@@ -34,10 +40,11 @@ export function ShowHandle({ id, bounce }: { id: string; bounce: boolean }) {
   // panel closes. Never under reduced motion.
   useEffect(() => {
     const handle = ref.current;
-    const panel = handle?.parentElement;
+    const panel = handle?.closest<HTMLElement>(".lib-panel");
     if (!bounce || !handle || !panel || typeof handle.animate !== "function") return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const animation = handle.animate(BOUNCE_KEYFRAMES, { ...HANDLE_BOUNCE, easing: "linear" });
+    const bar = handle.offsetWidth > handle.offsetHeight;
+    const animation = handle.animate(bar ? BAR_KEYFRAMES : BOUNCE_KEYFRAMES, { ...HANDLE_BOUNCE, easing: "linear" });
     let ended = false;
     const end = () => { ended = true; };
     const cutOff = setTimeout(() => {
@@ -98,10 +105,12 @@ export function ShowHandle({ id, bounce }: { id: string; bounce: boolean }) {
   }
 
   return (
-    <Link ref={ref} href={href} prefetch={false} className="lib-handle" onClick={open} onKeyDown={key}>
-      <ChevronLeft aria-hidden="true" strokeWidth={2.5} />
-      <span className="lib-handle-label">Open Show</span>
-      <ChevronLeft aria-hidden="true" strokeWidth={2.5} />
-    </Link>
+    <div className="lib-handle-dock">
+      <Link ref={ref} href={href} prefetch={false} className="lib-handle" onClick={open} onKeyDown={key}>
+        <ChevronLeft aria-hidden="true" strokeWidth={2.5} />
+        <span className="lib-handle-label">Open Show</span>
+        <ChevronLeft aria-hidden="true" strokeWidth={2.5} />
+      </Link>
+    </div>
   );
 }

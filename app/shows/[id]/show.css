@@ -1745,6 +1745,22 @@ button.show-cell {
   }
 }
 
+/* The narrowest phones: beside the poster the three status labels would touch, so they get their own full row. */
+@media (max-width: 374px) {
+  .show-head-top {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .show-title-block {
+    display: contents;
+  }
+
+  .show-status {
+    grid-column: 1 / -1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .show-chevron {
     transition: none;
