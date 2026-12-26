@@ -519,9 +519,11 @@ function Description({ text, label }: { text: string; label: string }) {
   useLayoutEffect(() => {
     const element = paragraph.current;
     if (!element) return;
-    // Measured while folded only: open, the text shows in full, and "Less" stays. Folding measures again, since the
-    // box may keep its size if the text fits now (a wider layout while open).
-    const measure = () => { if (!element.hasAttribute("data-open")) setCut(element.scrollHeight > element.clientHeight + 1); };
+    // Folded, the clamp cuts what doesn't fit. Open, the full text is measured against 2 lines, so "Less" goes when a
+    // wider layout fits it. Folding measures again, since the box may keep its size then.
+    const measure = () => setCut(element.hasAttribute("data-open")
+      ? !(element.scrollHeight <= 2 * parseFloat(getComputedStyle(element).lineHeight) + 1)
+      : element.scrollHeight > element.clientHeight + 1);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);

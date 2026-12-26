@@ -189,6 +189,33 @@ test("More and Less don't animate from the keyboard or under reduced motion", as
   expect(runs).toEqual([]);
 });
 
+test("an open description loses Less when a wider layout fits it in 2 lines, and gets it back when it doesn't", async () => {
+  cutLongDescriptions();
+  recordGrowth(); // line height 20px: 2 lines are 40px
+  const resized = new Set<() => void>();
+  const Observer = window.ResizeObserver;
+  window.ResizeObserver = class {
+    constructor(private readonly callback: () => void) {}
+    observe() { resized.add(this.callback); }
+    unobserve() {}
+    disconnect() { resized.delete(this.callback); }
+  } as unknown as typeof ResizeObserver;
+  onTestFinished(() => { window.ResizeObserver = Observer; });
+  const { user } = await renderShow(withMedia);
+  const long = row("S2E1 · Second Draft");
+  const text = within(long).getByText(LONG);
+  const resizeTo = (height: number) => act(async () => {
+    Object.defineProperty(text, "scrollHeight", { configurable: true, value: height });
+    resized.forEach((callback) => callback());
+  });
+
+  await user.click(within(long).getByRole("button", { name: "More, S2E1" }));
+  await resizeTo(40);
+  expect(within(long).queryByRole("button", { name: /^(More|Less)/ })).toBeNull();
+  await resizeTo(60);
+  expect(within(long).getByRole("button", { name: "Less, S2E1" }).getAttribute("aria-expanded")).toBe("true");
+});
+
 // ---------- AC11b: row actions ----------
 
 test("AC11b: each row offers only the actions that would change something (fine pointer)", async () => {
