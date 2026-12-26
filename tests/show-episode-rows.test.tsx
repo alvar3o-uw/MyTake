@@ -121,6 +121,74 @@ test("AC11c: descriptions are cut to 2 lines, with More / Less only when cut", a
   expect(text.hasAttribute("data-open")).toBe(false);
 });
 
+/** jsdom has no animations: records each height one, and `finish()` ends it. */
+function recordGrowth() {
+  const runs: { heights: unknown[]; cancel: ReturnType<typeof vi.fn>; finish: () => void }[] = [];
+  HTMLElement.prototype.animate = vi.fn((keyframes: Keyframe[]) => {
+    const animation = Object.assign(new EventTarget(), { cancel: vi.fn() });
+    runs.push({
+      heights: keyframes.map((frame) => frame.height), cancel: animation.cancel,
+      finish: () => animation.dispatchEvent(new Event("finish")),
+    });
+    return animation as unknown as Animation;
+  }) as unknown as typeof HTMLElement.prototype.animate;
+  // Heights: 40px cut to 2 lines, 100px open.
+  const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return { height: this.hasAttribute("data-open") ? 100 : 40 } as DOMRect;
+  });
+  const style = window.getComputedStyle;
+  const computed = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) =>
+    element.classList.contains("show-ep-desc") ? ({ lineHeight: "20px" } as CSSStyleDeclaration) : style(element, pseudo));
+  onTestFinished(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    rect.mockRestore();
+    computed.mockRestore();
+  });
+  return runs;
+}
+
+test("More grows the description open, and Less shrinks it before cutting the text", async () => {
+  cutLongDescriptions();
+  const runs = recordGrowth();
+  const { user } = await renderShow(withMedia);
+  const long = row("S2E1 · Second Draft");
+  const text = within(long).getByText(LONG);
+
+  await user.click(within(long).getByRole("button", { name: "More, S2E1" }));
+  expect(runs.map((run) => run.heights)).toEqual([["40px", "100px"]]);
+
+  await user.click(within(long).getByRole("button", { name: "Less, S2E1" }));
+  expect(runs[0].cancel).toHaveBeenCalled();
+  expect(runs[1].heights).toEqual(["100px", "40px"]);
+  expect(within(long).getByRole("button", { name: "More, S2E1" }).getAttribute("aria-expanded")).toBe("false");
+  expect(text.hasAttribute("data-open")).toBe(true); // the full text stays until it has shrunk
+  await act(async () => { runs[1].finish(); });
+  expect(text.hasAttribute("data-open")).toBe(false);
+});
+
+test("More and Less don't animate from the keyboard or under reduced motion", async () => {
+  cutLongDescriptions();
+  const runs = recordGrowth();
+  const { user } = await renderShow(withMedia);
+  const long = row("S2E1 · Second Draft");
+  const text = within(long).getByText(LONG);
+
+  within(long).getByRole("button", { name: "More, S2E1" }).focus();
+  await user.keyboard("{Enter}");
+  expect(text.hasAttribute("data-open")).toBe(true);
+  await user.keyboard("{Enter}");
+  expect(text.hasAttribute("data-open")).toBe(false);
+
+  const matchMedia = window.matchMedia;
+  window.matchMedia = (query: string) => ({ ...matchMedia(query), matches: query.includes("reduce") || query.includes("min-width") });
+  onTestFinished(() => { window.matchMedia = matchMedia; });
+  await user.click(within(long).getByRole("button", { name: "More, S2E1" }));
+  expect(text.hasAttribute("data-open")).toBe(true);
+  await user.click(within(long).getByRole("button", { name: "Less, S2E1" }));
+  expect(text.hasAttribute("data-open")).toBe(false);
+  expect(runs).toEqual([]);
+});
+
 // ---------- AC11b: row actions ----------
 
 test("AC11b: each row offers only the actions that would change something (fine pointer)", async () => {

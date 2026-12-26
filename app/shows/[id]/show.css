@@ -1223,7 +1223,7 @@ button.show-cell {
   min-width: 0;
 }
 
-/* Cut to 2 lines; "More" opens it in place (the row grows down, nothing above it moves). */
+/* Cut to 2 lines; "More" grows it open in place (season-list.tsx; the row grows down, nothing above it moves). */
 .show-ep-desc {
   display: -webkit-box;
   margin: 0;
@@ -1239,15 +1239,6 @@ button.show-cell {
 
 .show-ep-desc[data-open] {
   display: block;
-  overflow: visible;
-  animation: show-desc-open var(--mt-hover) var(--mt-ease);
-}
-
-/* "More" opens softly: the text fills in over 200ms (opacity only; the row's height never animates). */
-@keyframes show-desc-open {
-  from {
-    opacity: 0.5;
-  }
 }
 
 /* On the next row's surface-2, text-3 falls under 4.5:1. */
@@ -1761,12 +1752,8 @@ button.show-cell {
     transition-property: color, background-color;
   }
 
-  /* No bar easing, no soft More (the pop and the tick's fill run only under no-preference); the refusal and the status
+  /* No bar easing (the pop and the tick's fill run only under no-preference); the refusal and the status
      pick change at once (the label's own rule is in library.css); "Next"'s outline is static and still clears. */
-  .show-ep-desc[data-open] {
-    animation: none;
-  }
-
   .show-track i,
   .show-refusal,
   .show-segments[data-refused] .lib-segment,

@@ -335,12 +335,11 @@ test("only confirmed Watched fills the remaining aired ticks at once, each row p
 });
 
 // The pop itself is declared only where motion is allowed (tests/show-review-fixes.test.tsx, M4).
-test("reduced motion: no bar easing, no soft More, no label fade", async () => {
+test("reduced motion: no bar easing, no label fade", async () => {
   const reduced = reducedRules();
   const none = (selector: string, property: "animation" | "transition") =>
     reduced(selector).some((style) => style[property] === "none");
 
   expect(none(".show-track i", "transition")).toBe(true);
-  expect(none(".show-ep-desc[data-open]", "animation")).toBe(true);
   expect(none(".lib-card-label", "transition")).toBe(true);
 });

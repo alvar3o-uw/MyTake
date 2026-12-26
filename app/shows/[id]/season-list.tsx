@@ -3,6 +3,7 @@ import {
   useEffect, useId, useLayoutEffect, useRef, useState, useTransition,
   type CSSProperties, type FormEvent, type MouseEvent, type ReactNode, type Ref,
 } from "react";
+import { flushSync } from "react-dom";
 import { rateSeasonAction } from "@/app/actions/entries";
 import { demoLookupMessage } from "@/app/_site/demo";
 import type { SeasonRatingObservation } from "@/lib/dal";
@@ -478,12 +479,43 @@ function Still({ url, episodeNumber }: { url: string | null; episodeNumber: numb
   return <img ref={image} className="show-still" src={url} alt="" decoding="async" loading="lazy" onError={() => setFailed(true)} />;
 }
 
-/** The description, cut to 2 lines; "More" / "Less" only when it's cut at this width, opening it in place. */
+/** More and Less (DESIGN.md, Show page effects 6): `--mt-state` and `--mt-ease`. */
+const GROWTH = { duration: 250, easing: "cubic-bezier(0.2, 0, 0, 1)" };
+
+/** The description, cut to 2 lines; "More" / "Less" only when it's cut at this width. A pointer grows it open and
+ *  shrinks it back in place (its full text stays until it has shrunk); the keyboard and reduced motion do it at once. */
 function Description({ text, label }: { text: string; label: string }) {
   const id = useId();
   const paragraph = useRef<HTMLParagraphElement>(null);
   const [open, setOpen] = useState(false);
+  const [shrinking, setShrinking] = useState(false);
   const [cut, setCut] = useState(false);
+  const startHeight = useRef<number | null>(null); // where the next grow or shrink starts; null: no motion
+  const full = open || shrinking;
+  const toggle = (event: Click) => {
+    const element = paragraph.current;
+    const moves = event.detail > 0 && typeof element?.animate === "function"
+      && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    startHeight.current = moves ? element.getBoundingClientRect().height : null; // mid-motion: from where it is now
+    setShrinking(open && moves);
+    setOpen(!open);
+  };
+  useLayoutEffect(() => {
+    const element = paragraph.current;
+    const from = startHeight.current;
+    startHeight.current = null;
+    if (!element || from === null) return;
+    const natural = element.getBoundingClientRect().height;
+    const to = open ? natural : Math.min(natural, 2 * parseFloat(getComputedStyle(element).lineHeight));
+    const animation = element.animate([{ height: `${from}px` }, { height: `${to}px` }], GROWTH);
+    // Cut the text in the frame the shrink ends, or its full height would flash back.
+    const finish = () => flushSync(() => setShrinking(false));
+    animation.addEventListener("finish", finish);
+    return () => {
+      animation.removeEventListener("finish", finish);
+      animation.cancel();
+    };
+  }, [open]);
   useLayoutEffect(() => {
     const element = paragraph.current;
     if (!element) return;
@@ -494,10 +526,10 @@ function Description({ text, label }: { text: string; label: string }) {
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [open]);
+  }, [full]);
   return (
     <div className="show-ep-about">
-      <p id={id} ref={paragraph} className="show-ep-desc" data-open={open || undefined}>{text}</p>
+      <p id={id} ref={paragraph} className="show-ep-desc" data-open={full || undefined}>{text}</p>
       {cut && (
         <button
           type="button"
@@ -505,7 +537,7 @@ function Description({ text, label }: { text: string; label: string }) {
           aria-expanded={open}
           aria-controls={id}
           aria-label={`${open ? "Less" : "More"}, ${label}`}
-          onClick={() => setOpen((now) => !now)}
+          onClick={toggle}
         >
           {open ? "Less" : "More"}
         </button>
