@@ -1046,6 +1046,11 @@ a.lib-entry:active:not(:focus-visible) {
   right: calc(var(--mt-space-3) + 0.5px);
 }
 
+/* The strip behind the phone's bar; from 768px it isn't a box, so the handle sits on the panel itself. */
+.lib-handle-dock {
+  display: contents;
+}
+
 .lib-handle {
   position: absolute;
   top: calc(var(--mt-space-3) + var(--mt-target) + var(--mt-space-4));
@@ -1274,6 +1279,75 @@ a.lib-entry:active:not(:focus-visible) {
   margin: 0;
   color: var(--mt-text);
   font-size: var(--mt-size-body);
+}
+
+/* ---------- The entry panel on phones ---------- */
+/* Below 768px the panel is a bottom sheet: "Open Show" is a full-width bar pinned along its bottom, the panel scrolling
+   behind its strip, so the fields get the whole width, and the status buttons are 36px tall with 44px hit areas, as the library's filters. */
+@media (max-width: 767px) {
+  .lib-panel[data-handle] {
+    padding-right: var(--mt-space-6);
+    padding-bottom: 0;
+    scroll-padding-bottom: calc(var(--mt-target) + var(--mt-space-3) + var(--mt-space-4)); /* focus clears the bar */
+  }
+
+  .lib-handle-dock {
+    display: block;
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin: calc(-1 * var(--mt-space-3)) calc(-1 * var(--mt-space-6)) 0;
+    padding: var(--mt-space-3) var(--mt-space-6) var(--mt-space-4);
+    background: var(--mt-surface);
+  }
+
+  .lib-panel[data-handle] .lib-panel-head {
+    padding-right: var(--mt-space-8);
+  }
+
+  .lib-panel[data-handle] .lib-close {
+    right: var(--mt-space-3);
+  }
+
+  .lib-handle {
+    position: static;
+    flex: none;
+    flex-direction: row;
+    gap: var(--mt-space-2);
+    width: 100%;
+    height: var(--mt-target);
+  }
+
+  .lib-handle svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .lib-handle svg:first-child {
+    display: none;
+  }
+
+  .lib-handle svg:last-child {
+    transform: scaleX(-1);
+  }
+
+  .lib-handle-label {
+    writing-mode: horizontal-tb;
+  }
+
+  .lib-segment {
+    position: relative;
+    height: 36px;
+    min-width: 0;
+    padding: 0 var(--mt-space-1);
+    font-size: var(--mt-size-chip);
+  }
+
+  .lib-segment::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--mt-space-1)) 0;
+  }
 }
 
 /* ---------- Narrow windows ---------- */
