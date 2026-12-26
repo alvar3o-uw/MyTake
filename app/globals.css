@@ -98,3 +98,42 @@
     -webkit-tap-highlight-color: transparent;
   }
 }
+
+/* The gliding highlight on every tab row (components/glide.tsx): it sits behind the labels, wears the pick's look and
+   slides to the next pick. Once it's placed, the pick itself goes clear. Each row's stylesheet gives it its look. */
+[data-glide] {
+  position: relative;
+  isolation: isolate;
+}
+
+.glide {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  display: none;
+  border-radius: var(--mt-radius-pill);
+  pointer-events: none;
+}
+
+[data-glide] > .glide {
+  display: block;
+}
+
+/* While a save locks the row, the highlight dims with its label. */
+[data-glide]:has(> :disabled) > .glide {
+  opacity: 0.5;
+}
+
+[data-glide][data-glide][data-glide] > [data-pressed],
+[data-glide][data-glide][data-glide] > [aria-selected="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .glide[data-slide] {
+    transition: translate var(--mt-hover) var(--mt-ease), width var(--mt-hover) var(--mt-ease),
+      background-color var(--mt-hover) var(--mt-ease), box-shadow var(--mt-hover) var(--mt-ease);
+  }
+}

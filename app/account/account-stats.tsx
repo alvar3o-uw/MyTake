@@ -4,6 +4,7 @@ import { catchError, type ErrorInfo } from "next/error";
 import Link from "next/link";
 import { Suspense, use, useEffect, useRef, useState, useTransition } from "react";
 import { useDelayedFlag } from "@/app/library/hooks";
+import { Glide } from "@/components/glide";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusChip } from "@/app/library/badges";
@@ -117,6 +118,7 @@ export function AccountStatsView({ stats, names }: { stats: Promise<AccountStats
       <Tabs value={picked} onValueChange={(value) => setPicked(value as ViewKey)} className="acct-views">
         <TabsList className="acct-switch" aria-label="Ratings for" activateOnFocus>
           {views.map(([key, label]) => <TabsTrigger key={key} value={key} className="acct-seg">{label}</TabsTrigger>)}
+          <Glide pick={picked} />
         </TabsList>
         {views.map(([key]) => (
           <TabsContent key={key} value={key} className="acct-view">
