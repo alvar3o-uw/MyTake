@@ -4,8 +4,8 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { getShow, getShowTitle, verifySession } from "@/lib/dal";
 import { ShowFrame } from "./frame";
+import { ShowLoading } from "./show-loading";
 import { ShowScreen } from "./show-screen";
-import { ShowSkeleton } from "./show-skeleton";
 import type { ShowView } from "./types";
 
 // Proxy gates the HTTP response. The DAL checks ownership again for the page read.
@@ -38,10 +38,10 @@ async function SignedInShow({ params }: { params: ShowParams }) {
   return <ShowScreen key={entryId} show={view} />;
 }
 
-// The page's loading state (season skeleton rows) streams first, inside the same frame.
+// The page's loading state (what the library's panel knew, and season skeleton rows) streams first, inside the same frame.
 export default function ShowPage({ params }: PageProps<"/shows/[id]">) {
   return (
-    <Suspense fallback={<ShowFrame><ShowSkeleton /></ShowFrame>}>
+    <Suspense fallback={<ShowFrame><ShowLoading /></ShowFrame>}>
       <SignedInShow params={params} />
     </Suspense>
   );

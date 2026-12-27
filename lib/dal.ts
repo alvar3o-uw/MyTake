@@ -492,6 +492,16 @@ export async function getShow(id: string): Promise<ShowRead | null> {
   });
 }
 
+/** Loads an owned show's episode lists into the shared TMDB cache ahead of its page; false when it isn't theirs. */
+export async function warmShow(id: string) {
+  const userId = await requireUserId();
+  if (!entryKey.safeParse({ id }).success) return false;
+  const [row] = await getDb().select({ tmdbId: entries.tmdbId }).from(entries).where(ownedShow(userId, id));
+  if (!row) return false;
+  await availableFromTmdb(getShowCatalog(row.tmdbId));
+  return true;
+}
+
 export async function getShowSeason(id: string, seasonNumber: number): Promise<ShowSeasonRead | null> {
   const owner = await requireUser();
   if (!entryKey.safeParse({ id }).success

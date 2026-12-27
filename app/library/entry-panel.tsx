@@ -351,7 +351,7 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
         {editing && <DeleteControl id={editing.id} locked={saving} onDeleted={onDeleted} />}
       </div>
 
-      {editing?.mediaType === "tv" && <ShowHandle id={editing.id} bounce={!instant} />}
+      {editing?.mediaType === "tv" && <ShowHandle item={editing} bounce={!instant} />}
       <WatchedConfirm ask={watchedAsk} onConfirm={save} onClose={() => setWatchedAsk(null)} />
       {editing && (
         <WatchlistConfirm

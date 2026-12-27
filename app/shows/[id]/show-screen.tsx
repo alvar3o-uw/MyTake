@@ -29,7 +29,9 @@ import type { TickObservation } from "@/lib/dal";
 import type { UntickConfirmation } from "@/lib/entry-input";
 import { formatRating, normalizeRatingDecimal, parseRatingInput } from "@/lib/rating-input";
 import { cn } from "@/lib/utils";
+import { carriedItem } from "../carried";
 import { ShowFrame } from "./frame";
+import { SHOW_POSTER_SIZES } from "./poster-sizes";
 import { TiePrompt, UntickConfirm, type SeasonTie, type UntickAsk } from "./prompts";
 import {
   RatingContext, RatingsPanel, type EpisodeRef, type RatingControls,
@@ -151,6 +153,8 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
   const title = header.title;
   const [, startWrite] = useTransition();
   const [view, setView] = useState<View>("seasons");
+  // Opened from the library's panel: the loading state had the header, so only the rest fades in, once.
+  const [late, setLate] = useState(() => carriedItem() !== null);
   // Keep the latest tie's revision even after dismissal so a late observation cannot reopen an older prompt.
   const [tie, setTie] = useState<(SeasonTie & { dismissed?: boolean }) | null>(null);
   const [untickAsk, setUntickAsk] = useState<UntickAsk | null>(null);
@@ -647,15 +651,20 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
     ? (progress.status === "watched" ? serverLabel : null)
     : progress.status === "watching" && !ticksChanged ? serverLabel : null;
 
+  const countText = !show.unavailable && seasonCount !== null && seasonCount > 0
+    && ` · ${plural(seasonCount, "season", "seasons")}`;
+
   return (
     <ShowFrame>
-      <div className="show-page" onFocus={(event) => {
+      <div className="show-page" data-late={late || undefined} onAnimationEnd={(event) => {
+        if (event.animationName === "show-late") setLate(false);
+      }} onFocus={(event) => {
         const target = event.target;
         focusedRating.current = target.closest(".show-title-area, .show-rate-form, .show-rate") ? target : null;
       }}>
         <section className="show-head" aria-labelledby="show-title">
           <div className="show-head-top">
-            <Poster url={title?.posterUrl} sizes="(max-width: 1023px) 132px, 200px" name={title?.name} className="show-poster" />
+            <Poster url={title?.posterUrl} sizes={SHOW_POSTER_SIZES} name={title?.name} className="show-poster" />
             <div className="show-title-block">
               <HeaderRating
                 rating={rated ? headerRating : undefined}
@@ -667,7 +676,7 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
                   {title && (
                     <p className="show-meta">
                       {titleMeta(title)}
-                      {!show.unavailable && seasonCount !== null && seasonCount > 0 && ` · ${plural(seasonCount, "season", "seasons")}`}
+                      {countText && (late ? <span className="show-season-count">{countText}</span> : countText)}
                     </p>
                   )}
                 </div>

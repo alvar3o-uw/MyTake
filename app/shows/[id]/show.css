@@ -1400,6 +1400,11 @@ button.show-cell {
   margin-top: var(--mt-space-2);
 }
 
+/* The count line's height, so the bar under it stays put. */
+.show-progress-text .show-skeleton-meta {
+  margin: 9px 0 3px;
+}
+
 .show-skeleton-headline {
   width: 55%;
   height: 28px;
@@ -1413,6 +1418,23 @@ button.show-cell {
 .show-skeleton-segments {
   height: 48px;
   border-radius: var(--mt-radius-pill);
+}
+
+.show-skeleton-tabs {
+  width: 320px;
+  height: calc(var(--mt-target) + 2 * var(--mt-space-1));
+  border-radius: var(--mt-radius-pill);
+}
+
+/* What the panel couldn't know (the season count, the tabs, the progress and the seasons) fades in over its place. */
+.show-page[data-late] :is(.show-main, .show-season-count) {
+  animation: show-late var(--mt-fade) linear backwards;
+}
+
+@keyframes show-late {
+  from {
+    opacity: 0;
+  }
 }
 
 .show-skeleton-tick {
@@ -1622,6 +1644,10 @@ button.show-cell {
   .show-ratings {
     padding: var(--mt-space-5);
     border-radius: var(--mt-space-6);
+  }
+
+  .show-skeleton-tabs {
+    width: 100%;
   }
 
   .show-tabs {

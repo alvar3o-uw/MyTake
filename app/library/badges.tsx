@@ -71,6 +71,9 @@ export function tmdbSrcSet(url: string, widths: number[]) {
   return widths.map((width) => `${url.replace(/\/w\d+\//, `/w${width}/`)} ${width}w`).join(", ");
 }
 
+/** The poster files a `Poster` picks from. */
+export const posterSrcSet = (url: string) => tmdbSrcSet(url, [154, 185, 342, 500]);
+
 /** `sizes` for posters in a grid two across on phones (about 44vw). The widths are set a little low so that phones pick
  *  w342, about 2x, instead of the next size up for a few pixels; 3x phones get the same. */
 export const phoneGridSizes =
@@ -88,7 +91,7 @@ export function Poster({ url, sizes, name, className, loading }: {
   if (url) {
     // Plain images from TMDB's image server, no Next.js optimizer (Q45: no stored copies).
     // eslint-disable-next-line @next/next/no-img-element
-    return <img className={cn("lib-poster", className)} loading={loading} sizes={sizes} srcSet={tmdbSrcSet(url, [154, 185, 342, 500])} src={url} alt="" decoding="async" />;
+    return <img className={cn("lib-poster", className)} loading={loading} sizes={sizes} srcSet={posterSrcSet(url)} src={url} alt="" decoding="async" />;
   }
   return (
     <span className={cn("lib-poster", "lib-poster-tile", className)} aria-hidden="true">

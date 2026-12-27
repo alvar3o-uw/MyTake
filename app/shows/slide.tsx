@@ -3,11 +3,12 @@
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useSyncExternalStore, type MouseEvent } from "react";
+import { useEffect, useRef, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { ShowSkeleton } from "./[id]/show-skeleton";
+import { carriedRoute } from "./carried";
+import "./[id]/show.css";
 import "./slide.css";
 
 // Motion 2 (DESIGN.md): the show page slides in from the right edge over the library (480 ms) and back out (420 ms),
@@ -15,13 +16,15 @@ import "./slide.css";
 // change underneath at any moment. Pointer clicks only; reduced motion fades (200 ms). Without view transitions the
 // links just navigate.
 
-/** The page sliding in: its loading state, from the click until the show page is in and the slide is over. */
-type Arriving = { path: string; slid: boolean };
+/** The page sliding in (`page`: its loading state, `offset`: the demo banner's height on top), from the click until the
+ *  show page is in and the slide is over; then it fades off the page (`leaving`). */
+type Arriving = { path: string; page: ReactNode; offset: number; slid: boolean; leaving: boolean };
 let arriving: Arriving | null = null;
 const listeners = new Set<() => void>();
 const waiters = new Set<{ path: string; arrived: () => void }>();
 const ARRIVAL_WAIT_MS = 3000;
 const OVERLAY_LIMIT_MS = 10_000;
+const LEAVE_MS = 200; // --mt-fade
 
 function setArriving(next: Arriving | null) {
   arriving = next;
@@ -54,16 +57,19 @@ function arrival(path: string) {
 
 /** From the panel's handle: the navigation starts first, then the page's loading state slides in over a still of
  *  the library. Returns false when the browser can't slide (the link then navigates as usual). */
-export function slideToShow(path: string, push: (href: string) => void) {
+export function slideToShow(path: string, page: ReactNode, push: (href: string) => void) {
   if (typeof document.startViewTransition !== "function") return false;
   push(path);
   const kinds = ["in", "fade-in"];
+  // The show page has the demo banner above its top bar, so the page riding in leaves its room.
+  const offset = document.querySelector<HTMLElement>(".demo-bar")?.offsetHeight ?? 0;
+  const next: Arriving = { path, page, offset, slid: false, leaving: false };
   root().dataset.showSlide = reduced() ? "fade-in" : "in";
   const transition = document.startViewTransition(() => {
-    flushSync(() => setArriving({ path, slid: false }));
+    flushSync(() => setArriving(next));
   });
   transition.finished.finally(() => {
-    if (arriving?.path === path) setArriving({ path, slid: true });
+    if (arriving === next) setArriving({ ...next, slid: true });
     else endSlide(kinds);
   });
   return true;
@@ -88,6 +94,7 @@ export function ShowSlideHost() {
   const pathname = usePathname();
 
   useEffect(() => {
+    carriedRoute(pathname);
     for (const waiter of waiters) {
       if (waiter.path !== pathname) continue;
       waiters.delete(waiter);
@@ -95,11 +102,15 @@ export function ShowSlideHost() {
     }
   }, [pathname]);
 
-  // The loading state steps aside once the slide is over and the show page is in; never later than 10 s.
+  // The loading state fades off the show page once the slide is over and the page is in; never later than 10 s.
   useEffect(() => {
     if (!current) return;
+    if (current.leaving) {
+      const timer = setTimeout(() => setArriving(null), LEAVE_MS);
+      return () => clearTimeout(timer);
+    }
     if (current.slid && pathname === current.path) {
-      setArriving(null);
+      setArriving({ ...current, leaving: true });
       endSlide(["in", "fade-in"]);
       return;
     }
@@ -112,22 +123,24 @@ export function ShowSlideHost() {
 
   // Meanwhile the library under it (the open panel included) is inert: covered, so nothing there takes focus.
   const arrivingRef = useRef<HTMLDivElement>(null);
+  const covering = current && !current.leaving ? current.page : null;
   useEffect(() => {
-    if (!current) return;
+    if (covering === null) return;
     const covered = [...document.body.children].filter((element) =>
       element !== arrivingRef.current && !element.hasAttribute("inert"));
     for (const element of covered) element.setAttribute("inert", "");
     return () => { for (const element of covered) element.removeAttribute("inert"); };
-  }, [current]);
+  }, [covering]);
 
   if (!current) return null;
   return (
-    <div ref={arrivingRef} className="show-arriving" aria-hidden="true" inert>
+    <div ref={arrivingRef} className="show-arriving" data-leaving={current.leaving || undefined} aria-hidden="true" inert>
+      {current.offset > 0 && <div className="show-arriving-banner" style={{ height: current.offset }} />}
       <div className="show-arriving-bar">
         <span className="lib-brand">My<span className="lib-brand-take">Take.</span></span>
       </div>
       <div className="show-area">
-        <ShowSkeleton />
+        {current.page}
       </div>
     </div>
   );
