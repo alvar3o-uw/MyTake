@@ -37,6 +37,7 @@ function EntryCard({ item, href, lazy, onOpen }: { item: LibraryItem; href: stri
       href={href}
       onClick={open}
       data-slot="entry-card"
+      data-entry={item.id}
     >
       <Poster url={title?.posterUrl} sizes={`${phoneGridSizes}, 132px`} name={title?.name} loading={lazy ? "lazy" : undefined} />
       <EntryBody item={item} />

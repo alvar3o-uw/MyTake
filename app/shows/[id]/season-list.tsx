@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Ellipsis, Star } from "lucide-react";
+import { Check, ChevronDown, Ellipsis } from "lucide-react";
 import {
   useEffect, useId, useLayoutEffect, useRef, useState, useTransition,
   type CSSProperties, type FormEvent, type MouseEvent, type ReactNode, type Ref,
@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { formatRating, normalizeRatingDecimal, parseRatingInput } from "@/lib/rating-input";
 import { cn } from "@/lib/utils";
+import { FavStar } from "./fav-star";
 import type { SeasonTie } from "./prompts";
 import type { ProgressEntry } from "./reconcile";
 import { RatingInput, RowFigure, useRatings } from "./ratings";
@@ -210,7 +211,7 @@ export function SeasonCard({
                 aria-busy={favouriteBusy || undefined}
                 onClick={() => { if (!favouriteBusy) onFavourite(); }}
               >
-                <Star aria-hidden="true" className="show-fav-star" />
+                <FavStar on={favourite} />
                 <span className="sr-only">Favourite Season {seasonNumber}</span>
               </Button>
             )}

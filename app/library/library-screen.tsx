@@ -15,6 +15,7 @@ import { AddSearch, type Lookup } from "./add-search";
 import { headText, LibraryControls, plainClick } from "./controls";
 import { EntryList, filtered, LibrarySkeleton, ListBoundary, type OpenEntry } from "./entry-list";
 import { contentKey, EntryPanel, type PanelContent, type Placement } from "./entry-panel";
+import { pulseRing } from "./pop";
 import { SignedInTop } from "./signed-in-top";
 import type { LibraryItem, LibraryView, SearchResult } from "./types";
 import "./library.css";
@@ -161,6 +162,7 @@ export function LibraryScreen({ library, search }: {
   const opener = useRef<HTMLElement | null>(null); // where focus returns when the panel closes
   const openKey = useRef<string | null>(null); // what the open panel shows, for saves and deletes that end later
   const cardsIgnoredUntil = useRef(0);
+  const pulse = useRef<string | null>(null); // the entry an edit was just saved to: its card's score ring pulses once
   const [instant, setInstant] = useState(true); // a panel opened by the URL or the keyboard appears without motion
   // Next keeps a route that's left in a hidden <Activity> (preserving-ui-state.md). As the route hides, the panel is
   // marked away (no motion) and an add closes; coming back, the panel shows again at once if the URL still holds its
@@ -209,6 +211,13 @@ export function LibraryScreen({ library, search }: {
   if (current && source(current) !== source(shown)) setShown(current);
   useEffect(() => {
     openKey.current = current && contentKey(current);
+  });
+
+  // Once the card shows what was saved. A card the save took off this page has no ring to pulse.
+  useEffect(() => {
+    if (!pulse.current) return;
+    pulseRing(document.querySelector(`[data-entry="${CSS.escape(pulse.current)}"] .lib-score`));
+    pulse.current = null;
   });
 
   // The server answers a page past the end with the last page (after deleting the last page's only entry, say):
@@ -292,6 +301,8 @@ export function LibraryScreen({ library, search }: {
     if (content.kind === "add") {
       setNotice({ name: content.title.name, placement, at: serializeLibraryQuery(query) });
       setAdds((count) => count + 1);
+    } else {
+      pulse.current = id;
     }
     if (openKey.current === contentKey(content)) close();
   }

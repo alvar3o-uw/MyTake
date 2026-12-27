@@ -23,6 +23,7 @@ import {
   type Status,
 } from "./badges";
 import { useDelayedFlag, useExpiring, useWide } from "./hooks";
+import { useHold } from "./use-hold";
 import { ShowHandle } from "./show-handle";
 import type { LibraryItem } from "./types";
 import { confirmAsk, WatchedConfirm, WatchlistConfirm, type ConfirmAsk, type WatchedAsk } from "./status-confirm";
@@ -365,7 +366,8 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
   );
 }
 
-/** Delete asks in place (Q42): Cancel takes Delete's spot, and "Yes, delete" ignores clicks for its first 400 ms. */
+/** Holding Delete for a second deletes, the button filling as it's held. A click, the keyboard and a screen reader ask
+ *  in place (Q42): Cancel takes Delete's spot, and "Yes, delete" ignores clicks for its first 400 ms. */
 function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean; onDeleted: (id: string) => void }) {
   const questionId = useId();
   const [confirming, setConfirming] = useState(false);
@@ -394,8 +396,10 @@ function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean;
     setArmed(false);
   }
 
-  function confirm() {
-    if (!armed || deleting) return;
+  const { holding, handlers } = useHold(() => { if (!locked) remove(); });
+
+  function remove() {
+    if (deleting) return;
     const form = new FormData();
     form.set("id", id);
     startDelete(async () => {
@@ -404,7 +408,11 @@ function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean;
         () => false,
       );
       if (gone) return onDeleted(id); // at once, as a save's outcome
-      startDelete(() => setFailed(true));
+      startDelete(() => { // after a hold too: the failure shows with Cancel and Yes, Delete
+        toggled.current = true;
+        setFailed(true);
+        setConfirming(true);
+      });
     });
   }
 
@@ -415,14 +423,22 @@ function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean;
           type="button"
           ref={deleteRef}
           variant="outline-destructive"
-          disabled={locked}
+          className="lib-hold"
+          data-hold={holding ? "on" : deleting ? "done" : undefined}
+          disabled={locked || deleting}
+          aria-busy={deleting || undefined}
+          {...handlers}
           onClick={() => {
+            if (deleting) return;
             toggled.current = true;
             setFailed(false);
             setConfirming(true);
           }}
         >
           Delete
+          <span className="lib-hold-fill" aria-hidden="true">
+            {showSpinner ? <Spinner role="presentation" aria-label={undefined} /> : "Delete"}
+          </span>
         </Button>
       </div>
     );
@@ -433,7 +449,7 @@ function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean;
       {failed && <p role="alert" className={cn("lib-alert", "lib-question")}>{messages["delete-failed"]}</p>}
       <p id={questionId} className="lib-question">Delete this entry?</p>
       <Button ref={cancelRef} type="button" variant="outline" onClick={cancel} disabled={deleting}>Cancel</Button>
-      <Button type="button" variant="destructive" onClick={confirm} disabled={deleting} aria-busy={deleting || undefined}>
+      <Button type="button" variant="destructive" onClick={() => { if (armed) remove(); }} disabled={deleting} aria-busy={deleting || undefined}>
         {showSpinner && <Spinner aria-hidden="true" role="presentation" aria-label={undefined} />}
         Yes, Delete
       </Button>

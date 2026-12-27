@@ -89,6 +89,9 @@
   --mt-press: 120ms;
   --mt-state: 250ms;
   --mt-exit: 170ms;
+  /* A main button let go: back up, a little past its size, and still (Motion, Press) */
+  --mt-spring: 380ms linear(0, 0.55 15%, 1.12 32%, 1.3 42%, 1.1 58%, 0.96 72%, 0.98 84%, 1);
+  --mt-hold: 1000ms; /* HOLD_MS, app/library/use-hold.ts */
   /* The show page's slide (DESIGN.md Motion, show page 2): in, back out, and the reduced-motion fade */
   --mt-slide-in: 480ms;
   --mt-slide-out: 420ms;

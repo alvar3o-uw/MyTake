@@ -7,7 +7,7 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary font-extrabold text-primary-foreground hover:bg-[color-mix(in_oklch,var(--primary),white_14%)]",
+        default: "btn-pop bg-primary font-extrabold text-primary-foreground hover:bg-[color-mix(in_oklch,var(--primary),white_14%)]",
         outline:
           "border-input bg-transparent text-(--mt-text-2) hover:border-(--mt-accent-line) hover:text-primary aria-expanded:text-foreground",
         secondary:
@@ -15,9 +15,9 @@ const buttonVariants = cva(
         ghost:
           "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
         destructive:
-          "bg-destructive font-extrabold text-(--mt-on-destructive) hover:bg-[color-mix(in_oklch,var(--destructive),white_14%)] focus-visible:outline-destructive",
+          "btn-pop bg-destructive font-extrabold text-(--mt-on-destructive) hover:bg-[color-mix(in_oklch,var(--destructive),white_14%)] focus-visible:outline-destructive",
         "outline-destructive":
-          "border-[color-mix(in_oklch,var(--destructive),transparent_50%)] bg-transparent text-destructive hover:border-destructive focus-visible:outline-destructive",
+          "btn-pop border-[color-mix(in_oklch,var(--destructive),transparent_50%)] bg-transparent text-destructive hover:border-destructive focus-visible:outline-destructive",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {

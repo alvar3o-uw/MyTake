@@ -605,6 +605,7 @@
 
 /* ---------- Score ring ---------- */
 .lib-score {
+  position: relative;
   flex: none;
   display: inline-grid;
   place-items: center;
@@ -618,6 +619,17 @@
   font: 600 var(--mt-size-wall-score) / 1 var(--mt-display);
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
+}
+
+/* The light that leaves the ring when an edit is saved (pop.ts). */
+.lib-score::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border: 2px solid var(--mt-accent);
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .lib-score.lib-unrated {
@@ -1274,6 +1286,33 @@ a.lib-entry:active:not(:focus-visible) {
   gap: var(--mt-space-3);
 }
 
+/* Hold to delete: the filled look wipes in from the left over the hold (use-hold.ts), and back out when it's let go. */
+.lib-hold {
+  -webkit-touch-callout: none;
+}
+
+.lib-hold-fill {
+  position: absolute;
+  inset: -1.5px;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: var(--destructive);
+  color: var(--mt-on-destructive);
+  font-weight: 800;
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path var(--mt-hover) var(--mt-ease);
+  pointer-events: none;
+}
+
+.lib-hold[data-hold] .lib-hold-fill {
+  clip-path: inset(0);
+}
+
+.lib-hold[data-hold="on"] .lib-hold-fill {
+  transition: clip-path var(--mt-hold) linear;
+}
+
 .lib-question {
   flex-basis: 100%;
   margin: 0;
@@ -1444,6 +1483,22 @@ a.lib-entry:active:not(:focus-visible) {
 
   .lib-card-label {
     transition: none;
+  }
+
+  /* No wipe: the fill fades in over the hold. */
+  .lib-hold-fill {
+    clip-path: none;
+    opacity: 0;
+    transition: opacity var(--mt-hover) linear;
+  }
+
+  .lib-hold[data-hold] .lib-hold-fill {
+    clip-path: none;
+    opacity: 1;
+  }
+
+  .lib-hold[data-hold="on"] .lib-hold-fill {
+    transition: opacity var(--mt-hold) linear;
   }
 
   a.lib-entry,

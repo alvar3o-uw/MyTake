@@ -137,3 +137,48 @@
       background-color var(--mt-hover) var(--mt-ease), box-shadow var(--mt-hover) var(--mt-ease);
   }
 }
+
+/* The main buttons (filled ones, Delete, Try the Demo): a deeper press that springs back, and a slight lift on hover.
+   Outline buttons, filters, ticks and tabs keep the quiet .98 press: they're used far more. */
+.btn-pop {
+  transition: color var(--mt-hover) var(--mt-ease), background-color var(--mt-hover) var(--mt-ease),
+    border-color var(--mt-hover) var(--mt-ease), translate var(--mt-hover) var(--mt-ease), scale var(--mt-spring);
+}
+
+/* In a rule of its own: beside `scale`, Lightning CSS drops the scale. */
+.btn-pop:active {
+  transform: none;
+}
+
+.btn-pop:active:not(:focus-visible) {
+  scale: 0.95;
+  transition-duration: var(--mt-press);
+  transition-timing-function: var(--mt-ease);
+}
+
+/* The button's edges move under the pointer: this keeps it on the button, so a press on an edge still counts and the
+   hover doesn't flicker. */
+.btn-pop::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 4px;
+}
+
+.btn-pop:active::after {
+  inset: -5px -4%;
+  height: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-pop:hover:not(:active) {
+    translate: 0 -2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-pop.btn-pop.btn-pop {
+    scale: none;
+    translate: none;
+  }
+}

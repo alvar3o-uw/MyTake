@@ -15,6 +15,7 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/compone
 import { Spinner } from "@/components/ui/spinner";
 import { band, formatRating, normalizeRatingDecimal, parseRatingInput } from "@/lib/rating-input";
 import { cn } from "@/lib/utils";
+import { FavStar } from "./fav-star";
 import { code, plural, type Season } from "./season-list";
 import type { ShowView } from "./types";
 
@@ -215,7 +216,7 @@ export function RatingInput({ episode, trigger, open: shownOpen, onOpenChange, a
             disabled={pending}
             onClick={star}
           >
-            <Star aria-hidden="true" className="show-fav-star" />
+            <FavStar on={favourite} />
             Favourite Episode
           </Button>
           {rating !== null && (
