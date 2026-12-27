@@ -235,9 +235,9 @@ const states = [
     ready: { text: "Couldn't save. Check your connection and try again." },
   },
   {
-    name: "delete-confirm",
+    name: "delete-confirm", // the keyboard's way: the click only puts focus on the button
     route: "/library",
-    steps: [...openFirst, { click: 'role=button[name="Delete"]' }],
+    steps: [...openFirst, { click: 'role=button[name="Hold to Delete"]' }, { press: "Enter" }],
     ready: { text: "Delete this entry?" },
   },
   { name: "title-unavailable", route: "/library", ready: { text: "Title unavailable right now" } },

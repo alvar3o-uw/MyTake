@@ -2,7 +2,7 @@
 // (AC9), the filtered-empty state (AC10), entry links that keep the list keys (AC11), the after-add notice (AC12) and
 // edits and deletes matching the refreshed server page (AC15).
 import { readFileSync } from "node:fs";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { startTransition } from "react";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
@@ -484,7 +484,7 @@ test("AC15 deleting the only entry on the last page shows the previous page and 
 
   await user.click(card("Shizuka Minato")!);
   const dialog = await screen.findByRole("dialog", { name: "Shizuka Minato" });
-  await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Hold to Delete" })); // as a key press: a mouse holds
   await armDelay();
   await user.click(within(dialog).getByRole("button", { name: "Yes, Delete" }));
   await closed();
@@ -534,7 +534,7 @@ test("AC15 a deleted entry's card leaves as the panel closes, even while the ref
 
   await user.click(card("Paper Maze")!);
   const dialog = await screen.findByRole("dialog", { name: "Paper Maze" });
-  await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Hold to Delete" })); // as a key press: a mouse holds
   await armDelay();
   await user.click(within(dialog).getByRole("button", { name: "Yes, Delete" }));
   await waitFor(() => expect(screen.getByRole("main").hasAttribute("inert")).toBe(false));

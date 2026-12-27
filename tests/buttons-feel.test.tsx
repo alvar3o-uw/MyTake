@@ -113,12 +113,12 @@ test("a star pops when it becomes the favourite: not on load, and not when it st
 // ---- Hold to delete ----
 
 const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-const press = { button: 0, isPrimary: true, pointerId: 1, pointerType: "mouse", clientX: 10, clientY: 10 };
+const press = { button: 0, isPrimary: true, pointerId: 1, pointerType: "mouse", pressure: 0.5, clientX: 10, clientY: 10 };
 
 async function pressDelete(init: PointerEventInit = {}) {
   const { dialog } = await openEdit();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-  const button = inPanel(dialog, "Delete");
+  const button = inPanel(dialog, "Hold to Delete");
   fireEvent.pointerDown(button, { ...press, ...init });
   return { dialog, button };
 }
@@ -137,7 +137,7 @@ test("holding Delete for a second deletes once, and the click that ends it asks 
   expect(button.disabled).toBe(true);
 
   fireEvent.pointerUp(button, press);
-  fireEvent.click(button);
+  fireEvent.click(button, { detail: 1 });
   expect(within(dialog).queryByRole("group", { name: "Delete this entry?" })).toBeNull();
   await later(3000);
   expect(remove).toHaveBeenCalledTimes(1);
@@ -181,24 +181,96 @@ test("a right click doesn't start the hold", async () => {
   expect(remove).not.toHaveBeenCalled();
 });
 
-test("a short press still asks, and so does a key press", async () => {
+test.each(["mouse", "touch", "pen"])("a quick %s press deletes nothing and asks nothing", async (pointerType) => {
+  const { dialog, button } = await pressDelete({ pointerType });
+  await later(100);
+  fireEvent.pointerUp(button, { ...press, pointerType });
+  fireEvent.click(button, { detail: 1 });
+  expect(button.getAttribute("data-hold")).toBeNull();
+  expect(within(dialog).queryByRole("group", { name: "Delete this entry?" })).toBeNull();
+  await later(2000);
+  expect(remove).not.toHaveBeenCalled();
+});
+
+test("a key press asks first, even after a quick press", async () => {
   const { user, dialog } = await openEdit();
-  await user.click(inPanel(dialog, "Delete"));
+  const button = inPanel(dialog, "Hold to Delete");
+  fireEvent.pointerDown(button, press);
+  fireEvent.pointerUp(button, press);
+  fireEvent.click(button, { detail: 1 });
+  button.focus();
+  await user.keyboard("{Enter}");
+  expect(within(dialog).getByRole("group", { name: "Delete this entry?" })).toBeTruthy();
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  await user.keyboard("{Enter}"); // focus is back on Delete
+  await user.keyboard(" "); // focus is back on the button
   expect(within(dialog).getByRole("group", { name: "Delete this entry?" })).toBeTruthy();
   expect(remove).not.toHaveBeenCalled();
 });
 
-test("a hold that can't delete shows why, with Cancel and Yes, Delete to try again", async () => {
-  remove.mockRejectedValueOnce(new Error("offline"));
-  const { dialog } = await pressDelete();
+test.each<[string, PointerEventInit | null, number]>([
+  ["no pointer at all", null, 1],
+  ["a pointer with no size (VoiceOver)", { width: 0, height: 0, pressure: 0 }, 1],
+  ["a mouse with no pressure (TalkBack)", { width: 1, height: 1, pressure: 0 }, 1],
+  ["a click with no count", press, 0],
+])("a screen reader's press asks first: %s", async (_name, pointer, detail) => {
+  const { dialog } = await openEdit();
+  const button = inPanel(dialog, "Hold to Delete");
+  if (pointer) {
+    fireEvent.pointerDown(button, { ...press, ...pointer });
+    fireEvent.pointerUp(button, { ...press, ...pointer });
+  }
+  fireEvent.click(button, { detail });
+  expect(within(dialog).getByRole("group", { name: "Delete this entry?" })).toBeTruthy();
+});
+
+test.each<[string, (button: HTMLElement) => void]>([
+  ["let go off the button", (button) => fireEvent.pointerLeave(button, press)],
+  ["taken by a scroll", (button) => fireEvent.pointerCancel(button, press)],
+  ["let go with no click", (button) => fireEvent.pointerUp(button, press)],
+])("a screen reader's press still asks after a pointer's was %s", async (_name, end) => {
+  const { dialog, button } = await pressDelete();
+  await act(async () => end(button));
   await later(1000);
+  fireEvent.click(button, { detail: 1 }); // no pointer of its own
+  expect(within(dialog).getByRole("group", { name: "Delete this entry?" })).toBeTruthy();
+});
+
+test("a press that slides off and back before letting go asks nothing", async () => {
+  const { dialog, button } = await pressDelete();
+  await act(async () => fireEvent.pointerLeave(button, press));
+  await later(2000);
+  fireEvent.pointerUp(button, press);
+  fireEvent.click(button, { detail: 1 });
+  expect(within(dialog).queryByRole("group", { name: "Delete this entry?" })).toBeNull();
+  expect(remove).not.toHaveBeenCalled();
+});
+
+test("a screen reader's slow press never deletes on its own", async () => {
+  const { dialog, button } = await pressDelete({ width: 0, height: 0, pressure: 0 });
+  expect(button.getAttribute("data-hold")).toBeNull();
+  await later(1500);
+  expect(remove).not.toHaveBeenCalled();
+  fireEvent.pointerUp(button, press);
+  fireEvent.click(button, { detail: 1 });
+  expect(within(dialog).getByRole("group", { name: "Delete this entry?" })).toBeTruthy();
+});
+
+test("a hold that can't delete shows why, and holding again tries again", async () => {
+  remove.mockRejectedValueOnce(new Error("offline"));
+  const { dialog, button } = await pressDelete();
+  const shown = vi.fn();
+  button.scrollIntoView = shown; // on phones the message pushes it under the Open Show bar
+  await later(1000);
+  expect(shown).toHaveBeenCalledTimes(1);
   expect(within(dialog).getByRole("alert").textContent).toBe("Couldn't delete. Check your connection and try again.");
-  expect(document.activeElement).toBe(inPanel(dialog, "Cancel"));
+  expect(within(dialog).queryByRole("button", { name: "Yes, Delete" })).toBeNull();
+  expect(document.activeElement).toBe(button);
+  fireEvent.pointerUp(button, press); // the finger was still down when it failed
+  fireEvent.click(button, { detail: 1 });
+  expect(within(dialog).queryByRole("group", { name: "Delete this entry?" })).toBeNull();
 
   remove.mockResolvedValueOnce({ ok: true, entry: { ...copperKite, ...saved } });
-  await later(400);
-  fireEvent.click(inPanel(dialog, "Yes, Delete"));
+  fireEvent.pointerDown(button, press);
+  await later(1000);
   expect(remove).toHaveBeenCalledTimes(2);
 });

@@ -366,8 +366,9 @@ function EntryForm({ content, instant, onClose, onSaved, onDeleted, search }: {
   );
 }
 
-/** Holding Delete for a second deletes, the button filling as it's held. A click, the keyboard and a screen reader ask
- *  in place (Q42): Cancel takes Delete's spot, and "Yes, delete" ignores clicks for its first 400 ms. */
+/** Holding Delete for a second deletes, the button filling as it's held; a quick press does nothing. The keyboard and
+ *  a screen reader, which can't hold, are asked in place (Q42): Cancel takes Delete's spot, and "Yes, delete" ignores
+ *  clicks for its first 400 ms. */
 function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean; onDeleted: (id: string) => void }) {
   const questionId = useId();
   const [confirming, setConfirming] = useState(false);
@@ -390,13 +391,29 @@ function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean;
     return () => clearTimeout(timer);
   }, [confirming]);
 
+  // The held button was disabled while it deleted, which drops focus: a failure puts it back. The message above it
+  // pushes it down, on phones under the Open Show bar, so it is brought back into view for the next try.
+  useEffect(() => {
+    if (!failed || deleting || confirming) return;
+    deleteRef.current?.focus({ preventScroll: true });
+    deleteRef.current?.scrollIntoView({ block: "nearest" });
+  }, [failed, deleting, confirming]);
+
   function cancel() {
     toggled.current = true;
+    setFailed(false);
     setConfirming(false);
     setArmed(false);
   }
 
-  const { holding, handlers } = useHold(() => { if (!locked) remove(); });
+  const { holding, handlers } = useHold({
+    onHeld: () => { if (!locked) remove(); },
+    onKey: () => {
+      toggled.current = true;
+      setFailed(false);
+      setConfirming(true);
+    },
+  });
 
   function remove() {
     if (deleting) return;
@@ -408,17 +425,16 @@ function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean;
         () => false,
       );
       if (gone) return onDeleted(id); // at once, as a save's outcome
-      startDelete(() => { // after a hold too: the failure shows with Cancel and Yes, Delete
-        toggled.current = true;
-        setFailed(true);
-        setConfirming(true);
-      });
+      startDelete(() => setFailed(true));
     });
   }
+
+  const failure = failed && <p role="alert" className={cn("lib-alert", "lib-question")}>{messages["delete-failed"]}</p>;
 
   if (!confirming) {
     return (
       <div className="lib-delete-row">
+        {failure}
         <Button
           type="button"
           ref={deleteRef}
@@ -428,16 +444,10 @@ function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean;
           disabled={locked || deleting}
           aria-busy={deleting || undefined}
           {...handlers}
-          onClick={() => {
-            if (deleting) return;
-            toggled.current = true;
-            setFailed(false);
-            setConfirming(true);
-          }}
         >
-          Delete
+          Hold to Delete
           <span className="lib-hold-fill" aria-hidden="true">
-            {showSpinner ? <Spinner role="presentation" aria-label={undefined} /> : "Delete"}
+            {showSpinner ? <Spinner role="presentation" aria-label={undefined} /> : "Hold to Delete"}
           </span>
         </Button>
       </div>
@@ -446,7 +456,7 @@ function DeleteControl({ id, locked, onDeleted }: { id: string; locked: boolean;
 
   return (
     <div className="lib-delete-row" role="group" aria-labelledby={questionId}>
-      {failed && <p role="alert" className={cn("lib-alert", "lib-question")}>{messages["delete-failed"]}</p>}
+      {failure}
       <p id={questionId} className="lib-question">Delete this entry?</p>
       <Button ref={cancelRef} type="button" variant="outline" onClick={cancel} disabled={deleting}>Cancel</Button>
       <Button type="button" variant="destructive" onClick={() => { if (armed) remove(); }} disabled={deleting} aria-busy={deleting || undefined}>

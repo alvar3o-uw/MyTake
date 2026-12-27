@@ -1,7 +1,7 @@
 // The whole-feature review's screen findings (Dec 3): S1 the auth forms post, F2 the editor opens on the newest
 // values, F3 the search's "logged" counts, F4 Try again retries the field's text, F5 late saves and deletes leave the
 // next panel open, F8 a failed sign-out says so.
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { deleteEntryAction, updateEntryAction } from "@/app/actions/entries";
@@ -170,7 +170,7 @@ test("after this tab deletes an entry, a reply that still says logged opens the 
   expect(within(await screen.findByRole("option", { name: /Copper Kite/ })).getByText("In Library")).toBeTruthy();
   await user.click(card("Copper Kite"));
   const dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
-  await user.click(inPanel(dialog, "Delete"));
+  fireEvent.click(inPanel(dialog, "Hold to Delete")); // as a key press: a mouse holds
   await armDelay();
   await user.click(inPanel(dialog, "Yes, Delete"));
   await closed();
@@ -238,7 +238,7 @@ test("a delete that finishes after its panel closed leaves the next panel open",
 
   await user.click(card("Copper Kite"));
   const dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
-  await user.click(inPanel(dialog, "Delete"));
+  fireEvent.click(inPanel(dialog, "Hold to Delete")); // as a key press: a mouse holds
   await armDelay();
   await user.click(inPanel(dialog, "Yes, Delete"));
   await user.click(inPanel(dialog, "Close"));
@@ -257,7 +257,7 @@ test("Cancel is disabled while the delete runs, and comes back if it fails", asy
 
   await user.click(card("Copper Kite"));
   const dialog = await screen.findByRole("dialog", { name: "Copper Kite" });
-  await user.click(inPanel(dialog, "Delete"));
+  fireEvent.click(inPanel(dialog, "Hold to Delete")); // as a key press: a mouse holds
   await armDelay();
   expect(inPanel(dialog, "Cancel").disabled).toBe(false);
   await user.click(inPanel(dialog, "Yes, Delete"));

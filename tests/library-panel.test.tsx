@@ -60,7 +60,7 @@ test("the add form opens with Watched picked, a decimal rating box and the take 
   await user.type(field(dialog, "Your Take"), "Lovely");
   expect(within(dialog).getByText("6/500")).toBeTruthy();
   expect(within(dialog).getByRole("button", { name: "Add to Library" })).toBeTruthy();
-  expect(within(dialog).queryByRole("button", { name: "Delete" })).toBeNull();
+  expect(within(dialog).queryByRole("button", { name: "Hold to Delete" })).toBeNull();
 });
 
 // F5b AC11h replaces F5's reset: Watchlist hides the rating and a switch back brings the typed one back.
@@ -214,17 +214,17 @@ test("delete asks in place: Cancel takes Delete's spot and Yes ignores clicks fo
   remove.mockResolvedValue({ ok: true, entry: { ...copperKite, ...saved } });
   const { user, dialog } = await openEdit();
 
-  await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Hold to Delete" })); // as a key press: a mouse holds
   const confirm = within(dialog).getByRole("group", { name: "Delete this entry?" });
   expect(within(confirm).getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel", "Yes, Delete"]);
-  expect(within(dialog).queryByRole("button", { name: "Delete" })).toBeNull();
+  expect(within(dialog).queryByRole("button", { name: "Hold to Delete" })).toBeNull();
   expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "Cancel" }));
   await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
   expect(within(dialog).queryByRole("group", { name: "Delete this entry?" })).toBeNull();
-  expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Delete" }));
+  expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Hold to Delete" }));
 
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Hold to Delete" }));
   const yes = within(dialog).getByRole("button", { name: "Yes, Delete" });
   fireEvent.click(yes);
   await act(() => vi.advanceTimersByTimeAsync(399));
@@ -265,7 +265,7 @@ test("while the panel is open the page behind it is inert and \"/\" doesn't reac
 test("Tab and Shift+Tab wrap inside the panel with no empty stop", async () => {
   const { user, dialog } = await openEdit();
   const close = inPanel(dialog, "Close");
-  const remove = inPanel(dialog, "Delete");
+  const remove = inPanel(dialog, "Hold to Delete");
 
   remove.focus();
   await user.tab();
@@ -296,7 +296,7 @@ test("the fields lock while a save is in flight and come back with the input aft
   await user.click(inPanel(dialog, "Save Changes"));
   expect(field(dialog, "Rating").readOnly).toBe(true);
   expect(field(dialog, "Your Take").readOnly).toBe(true);
-  for (const name of ["Watchlist", "Watching", "Watched", "Delete"]) expect(locked(inPanel(dialog, name))).toBe(true);
+  for (const name of ["Watchlist", "Watching", "Watched", "Hold to Delete"]) expect(locked(inPanel(dialog, name))).toBe(true);
   await user.type(field(dialog, "Your Take"), " and more");
   expect(field(dialog, "Your Take").value).toBe(copperKite.take);
 
@@ -305,7 +305,7 @@ test("the fields lock while a save is in flight and come back with the input aft
   expect(field(dialog, "Rating").readOnly).toBe(false);
   expect(field(dialog, "Rating").value).toBe("7.5");
   expect(field(dialog, "Your Take").readOnly).toBe(false);
-  for (const name of ["Watchlist", "Watching", "Watched", "Delete"]) expect(locked(inPanel(dialog, name))).toBe(false);
+  for (const name of ["Watchlist", "Watching", "Watched", "Hold to Delete"]) expect(locked(inPanel(dialog, name))).toBe(false);
 });
 
 test("a panel opened from the keyboard opens without motion; a pointer open keeps the slide", async () => {
@@ -349,7 +349,7 @@ test("the save and delete spinners wait 200 ms before showing, while the busy st
   await act(async () => finish());
   await later(300);
 
-  fireEvent.click(inPanel(dialog, "Delete"));
+  fireEvent.click(inPanel(dialog, "Hold to Delete"));
   await later(400);
   const yes = inPanel(dialog, "Yes, Delete");
   fireEvent.click(yes);
