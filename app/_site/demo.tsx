@@ -121,7 +121,7 @@ function DemoStart() {
     <div className="demo-try">
       <Button
         variant="outline"
-        className="demo-start"
+        className="btn-pop demo-start"
         onClick={start}
         disabled={busy || locked}
         aria-busy={busy || undefined}
