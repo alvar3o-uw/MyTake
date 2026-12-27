@@ -6,8 +6,8 @@ export const HOLD_MS = 1000;
 const HOLD_SLOP = 10; // px a finger or pen may drift before it counts as a scroll or a swipe
 
 /** Press and hold: `onHeld` runs once the main button, a finger or a pen has stayed on the control for HOLD_MS.
- *  Letting go, leaving or drifting off it, a lost pointer (a scroll), any key, browser Back and losing the window
- *  all call it off. `holding` is for the fill. Clicks are the control's own business. */
+ *  Letting go, pressing another mouse button, leaving or drifting off it, a lost pointer (a scroll), any key, browser
+ *  Back and losing the window all call it off. `holding` is for the fill. Clicks are the control's own business. */
 export function useHold(onHeld: () => void) {
   const [holding, setHolding] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -52,6 +52,8 @@ export function useHold(onHeld: () => void) {
   }
 
   function onPointerMove(event: PointerEvent<HTMLElement>) {
+    // With a second mouse button down, letting go of the first is only a move with other buttons, not a pointerup.
+    if (event.buttons !== 1) return stop();
     if (event.pointerType !== "mouse" && Math.hypot(event.clientX - start.current.x, event.clientY - start.current.y) > HOLD_SLOP) stop();
   }
 

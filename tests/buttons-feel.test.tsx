@@ -151,7 +151,8 @@ test.each<[string, (button: HTMLElement) => void]>([
   ["letting go", (button) => fireEvent.pointerUp(button, press)],
   ["leaving the button", (button) => fireEvent.pointerLeave(button, press)],
   ["a scroll taking the finger", (button) => fireEvent.pointerCancel(button, press)],
-  ["a finger drifting off", (button) => fireEvent.pointerMove(button, { ...press, pointerType: "touch", clientY: 30 })],
+  ["a finger drifting off", (button) => fireEvent.pointerMove(button, { ...press, buttons: 1, pointerType: "touch", clientY: 30 })],
+  ["letting go of the left button while another is down", (button) => fireEvent.pointerMove(button, { ...press, buttons: 4 })],
   ["Escape", () => fireEvent.keyDown(document.body, { key: "Escape" })],
   ["another window taking over", () => fireEvent.blur(window)],
   ["browser Back", () => fireEvent.popState(window)],
@@ -162,6 +163,15 @@ test.each<[string, (button: HTMLElement) => void]>([
   expect(button.getAttribute("data-hold")).toBeNull();
   await later(2000);
   expect(remove).not.toHaveBeenCalled();
+});
+
+test("moving a little on the button keeps the hold going", async () => {
+  remove.mockResolvedValue({ ok: true, entry: { ...copperKite, ...saved } });
+  const { button } = await pressDelete();
+  await later(500);
+  fireEvent.pointerMove(button, { ...press, buttons: 1, clientX: 14 });
+  await later(500);
+  expect(remove).toHaveBeenCalledTimes(1);
 });
 
 test("a right click doesn't start the hold", async () => {
