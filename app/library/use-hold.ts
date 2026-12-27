@@ -1,17 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 
 export const HOLD_MS = 1000;
 const HOLD_SLOP = 10; // px a finger or pen may drift before it counts as a scroll or a swipe
 
 /** Press and hold: `onHeld` runs once the main button, a finger or a pen has stayed on the control for HOLD_MS.
  *  Letting go, pressing another mouse button, leaving or drifting off it, a lost pointer (a scroll), any key, browser
- *  Back and losing the window all call it off. `holding` is for the fill. Clicks are the control's own business. */
-export function useHold(onHeld: () => void) {
+ *  Back and losing the window all call it off. `holding` is for the fill. The keyboard and
+ *  a screen reader, which can't hold, run `onKey`; the click that ends a pointer's press, quick or held, runs nothing. */
+export function useHold({ onHeld, onKey }: { onHeld: () => void; onKey: () => void }) {
   const [holding, setHolding] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const start = useRef({ x: 0, y: 0 });
+  const pressed = useRef(false); // the next click ends a pointer's press
   const held = useRef(onHeld);
   useEffect(() => { held.current = onHeld; });
 
@@ -39,6 +41,7 @@ export function useHold(onHeld: () => void) {
 
   function onPointerDown(event: PointerEvent<HTMLElement>) {
     clearTimeout(timer.current);
+    pressed.current = !isScreenReader(event);
     if (!event.isPrimary || event.button !== 0 || event.ctrlKey) return setHolding(false);
     // A finger is captured by what it lands on, which would hide it leaving.
     const target = event.currentTarget;
@@ -57,6 +60,11 @@ export function useHold(onHeld: () => void) {
     if (event.pointerType !== "mouse" && Math.hypot(event.clientX - start.current.x, event.clientY - start.current.y) > HOLD_SLOP) stop();
   }
 
+  function onClick(event: MouseEvent) {
+    if (event.detail === 0 || !pressed.current) onKey(); // a key's click counts 0
+    pressed.current = false;
+  }
+
   return {
     holding,
     handlers: {
@@ -65,6 +73,13 @@ export function useHold(onHeld: () => void) {
       onPointerUp: stop,
       onPointerLeave: stop,
       onPointerCancel: stop,
+      onClick,
     },
   };
+}
+
+/** A screen reader's press can arrive as a pointer: with no size (VoiceOver), or as a mouse that presses with no
+ *  pressure (TalkBack). The same signs React Aria's `isVirtualPointerEvent` reads. */
+function isScreenReader({ width, height, pressure, pointerType }: PointerEvent) {
+  return (width === 0 && height === 0) || (width === 1 && height === 1 && pressure === 0 && pointerType === "mouse");
 }
