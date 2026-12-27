@@ -1,10 +1,12 @@
 // The show page's way in (F5 slice 5): the library card's progress line (R8, AC9), the edit panel's
 // "Open Show" handle with its three double bounces (contract Motion 1), the page slide (Motion 2) and the panel's
 // Watchlist confirm (AC7).
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi, type Mock } from "vitest";
 import { updateEntryAction } from "@/app/actions/entries";
 import type { LibraryItem } from "@/app/library/types";
+import { ShowLoading } from "@/app/shows/[id]/show-loading";
+import { carriedRoute, carryShow } from "@/app/shows/carried";
 import { ShowSlideHost } from "@/app/shows/slide";
 import { copperKite, paperMaze, renderLibrary } from "./library-fixtures";
 
@@ -13,9 +15,11 @@ vi.mock("@/app/actions/entries", () => ({
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
 const push = vi.fn();
+const prefetch = vi.fn();
+let pathname = "/library";
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }),
-  usePathname: () => "/library",
+  useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn(), prefetch }),
+  usePathname: () => pathname,
 }));
 // A plain anchor that shows the prefetch setting it was given.
 vi.mock("next/link", () => ({
@@ -58,6 +62,11 @@ afterEach(() => {
   delete (HTMLElement.prototype as { animate?: unknown }).animate;
   delete (document as { startViewTransition?: unknown }).startViewTransition;
   delete document.documentElement.dataset.showSlide;
+  // Leave no carried show for the next test.
+  carryShow("/shows/done", watchingShow);
+  carriedRoute("/shows/done");
+  carriedRoute("/library");
+  pathname = "/library";
 });
 
 const card = (name: string) => screen.getByRole("link", { name: new RegExp(`^${name}`), hidden: true });
@@ -236,6 +245,151 @@ test("while the page's loading state rides in, the library under it is inert: no
   expect(hiddenFocusable.length).toBeGreaterThan(0); // the panel's focus guards and the page behind it
   for (const element of hiddenFocusable) expect(element.closest("[inert]"), element.outerHTML.slice(0, 80)).toBeTruthy();
   expect(within(dialog).getByRole("link", { name: "Open Show", hidden: true }).closest("[inert]")).toBeTruthy();
+});
+
+/** What a loading state mounted now, at the current URL, shows as its title. */
+function loadingTitle() {
+  const { container, unmount } = render(<ShowLoading />);
+  const title = container.querySelector(".show-title")?.textContent;
+  unmount();
+  return title;
+}
+
+/** A slide whose end the test decides. */
+function mockSlide() {
+  const finished = Promise.withResolvers<void>();
+  Object.assign(document, { startViewTransition: (change: () => void) => {
+    change();
+    return { finished: finished.promise, ready: Promise.resolve(), updateCallbackDone: Promise.resolve(), skipTransition() {} };
+  } });
+  return finished;
+}
+
+test("the slide carries the show's saved details from its first frame", async () => {
+  mockSlide();
+  render(<ShowSlideHost />);
+  const { user, dialog } = await openByPointer({ ...watchingShow, rating: 91, take: "Slow start, great finish." });
+  await user.type(within(dialog).getByRole("textbox", { name: "Your Take" }), " Unsaved.");
+  await user.click(within(dialog).getByRole("link", { name: "Open Show" }));
+
+  const page = document.querySelector<HTMLElement>(".show-arriving")!;
+  expect(page.querySelector(".show-title")?.textContent).toBe("Paper Maze");
+  expect(page.querySelector(".show-poster")).toBeTruthy();
+  expect(page.querySelector(".show-ring")?.textContent).toBe("9.1");
+  expect(page.querySelector(".show-take")?.textContent).toContain("Slow start, great finish.");
+  expect(page.textContent).not.toContain("Unsaved");
+  expect(page.querySelector("[aria-pressed=true]")?.textContent).toBe("Watching");
+  expect(page.querySelector(".show-progress-title")?.textContent).toBe("Watched Up to S2E5");
+});
+
+test("a Watchlist show slides in with no rating or take", async () => {
+  mockSlide();
+  render(<ShowSlideHost />);
+  const { user, dialog } = await openByPointer({ ...watchingShow, status: "watchlist", rating: null, take: null, progress: null });
+  await user.click(within(dialog).getByRole("link", { name: "Open Show" }));
+
+  const page = document.querySelector<HTMLElement>(".show-arriving")!;
+  expect(page.querySelector("[aria-pressed=true]")?.textContent).toBe("Watchlist");
+  expect(page.querySelector(".show-ring, .show-take")).toBeNull();
+});
+
+test("after the slide the carried page fades off the show page, which is no longer inert", async () => {
+  const slide = mockSlide();
+  const host = render(<ShowSlideHost />);
+  const { user, dialog } = await openByPointer(watchingShow);
+  await user.click(within(dialog).getByRole("link", { name: "Open Show" }));
+  pathname = `/shows/${watchingShow.id}`;
+  host.rerender(<ShowSlideHost />);
+  expect(document.querySelector(".show-arriving")?.hasAttribute("data-leaving")).toBe(false); // still sliding
+
+  slide.resolve();
+  await waitFor(() => expect(document.querySelector(".show-arriving")?.hasAttribute("data-leaving")).toBe(true));
+  expect(dialog.closest("[inert]")).toBeNull();
+  await waitFor(() => expect(document.querySelector(".show-arriving")).toBeNull());
+});
+
+test("a slide the browser starts after the 10 s are over covers nothing", async () => {
+  let begin = () => {};
+  Object.assign(document, { startViewTransition: (change: () => void) => {
+    begin = change;
+    return { finished: new Promise(() => {}), ready: Promise.resolve(), updateCallbackDone: Promise.resolve(), skipTransition() {} };
+  } });
+  render(<ShowSlideHost />);
+  const { dialog } = await openByPointer(watchingShow);
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  fireEvent.click(within(dialog).getByRole("link", { name: "Open Show" }), { detail: 1 });
+  await act(() => vi.advanceTimersByTimeAsync(10_001));
+  act(() => begin());
+  expect(document.querySelector(".show-arriving")).toBeNull();
+  expect(dialog.closest("[inert]")).toBeNull();
+  expect(document.documentElement.dataset.showSlide).toBeUndefined();
+});
+
+test("the page's loading state wears the opened show, from the keyboard too, until the page is left", async () => {
+  const host = render(<ShowSlideHost />);
+  const { user, dialog } = await openByPointer(watchingShow);
+  const go = (path: string) => {
+    pathname = path;
+    window.history.replaceState(null, "", path);
+    host.rerender(<ShowSlideHost />);
+  };
+  onTestFinished(() => window.history.replaceState(null, "", "/library"));
+  go(`/shows/${watchingShow.id}`);
+  expect(loadingTitle()).toBeUndefined(); // a direct URL or a reload: the plain skeleton
+  go("/library");
+
+  within(dialog).getByRole("link", { name: "Open Show" }).focus();
+  await user.keyboard("{Enter}");
+  go(`/shows/${watchingShow.id}`);
+  expect(loadingTitle()).toBe("Paper Maze");
+  go("/library");
+  go(`/shows/${watchingShow.id}`);
+  expect(loadingTitle()).toBeUndefined();
+});
+
+test("two opens in a row: neither show's loading state wears the other's details", () => {
+  onTestFinished(() => window.history.replaceState(null, "", "/library"));
+  const at = (item: LibraryItem) => window.history.replaceState(null, "", `/shows/${item.id}`);
+  carryShow(`/shows/${watchingShow.id}`, watchingShow);
+  at(longShow); // Paper Maze never came in, and Long Voyage was reached without its panel
+  expect(loadingTitle()).toBeUndefined();
+
+  at(watchingShow);
+  const first = render(<ShowLoading />); // hidden by Next, still mounted
+  act(() => carryShow(`/shows/${longShow.id}`, longShow));
+  at(longShow);
+  expect(loadingTitle()).toBe("Long Voyage");
+  expect(first.container.querySelector(".show-title")?.textContent).toBe("Paper Maze");
+});
+
+test("a show page that never comes in gives the library back 10 s after the click", async () => {
+  const slide = mockSlide();
+  render(<ShowSlideHost />);
+  const { dialog } = await openByPointer(watchingShow);
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  fireEvent.click(within(dialog).getByRole("link", { name: "Open Show" }), { detail: 1 });
+  await act(async () => { await vi.advanceTimersByTimeAsync(6_000); slide.resolve(); });
+  await act(() => vi.advanceTimersByTimeAsync(3_900));
+  expect(document.querySelector(".show-arriving")).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(200));
+  expect(document.querySelector(".show-arriving")).toBeNull();
+  expect(dialog.closest("[inert]")).toBeNull();
+});
+
+test("a pointer or focus reaching the handle starts the show's data loading, once", async () => {
+  const { dialog } = await openByPointer(watchingShow);
+  const warm = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline")); // best effort: no error shown
+  onTestFinished(() => warm.mockRestore());
+  const handle = within(dialog).getByRole("link", { name: "Open Show" });
+  expect(warm).not.toHaveBeenCalled();
+
+  fireEvent.pointerEnter(handle);
+  fireEvent.pointerDown(handle);
+  handle.focus();
+  expect(warm.mock.calls).toEqual([[`/api/shows/${watchingShow.id}/warm`]]);
+  expect(prefetch.mock.calls).toEqual([[`/shows/${watchingShow.id}`]]);
 });
 
 test("Enter or Space on the handle navigates without the slide (C12)", async () => {

@@ -569,7 +569,8 @@ const states = [
     name: "show-loading",
     route: "/library",
     mock: [{ url: showRoute, hold: true }], // the page never arrives: its loading state stays in place
-    steps: [...openShowPanel("Severance"), { click: "a.lib-handle" }],
+    // The arrow, not the bar's middle: on a phone Next's dev "Cache disabled" badge (from the held route) covers that.
+    steps: [...openShowPanel("Severance"), { click: "a.lib-handle svg:visible >> nth=-1" }],
     ready: { selector: ".show-arriving .show-skeleton-row:first-child" },
   },
   {

@@ -11,13 +11,31 @@
   view-transition-name: show-arriving;
 }
 
+/* Off the page once it's in: only what came late changes, since the rest is in the same place under it. */
+.show-arriving[data-leaving] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--mt-fade) linear;
+}
+
+.show-arriving-banner {
+  background: var(--mt-surface);
+  border-bottom: 1px solid var(--mt-line);
+}
+
 .show-arriving-bar {
   display: flex;
   align-items: center;
-  min-height: 72px;
+  min-height: 73px; /* the top bar and its line, so nothing moves when the page takes over */
   /* The top bar's wordmark position: the gutter inside the 1280px content max. */
   padding: 0 max(var(--mt-gutter), calc((100vw - var(--mt-content)) / 2 + var(--mt-gutter)));
   border-bottom: 1px solid var(--mt-line);
+}
+
+@media (max-width: 767px) {
+  .show-arriving-bar {
+    min-height: 65px;
+  }
 }
 
 html[data-show-slide="in"]::view-transition-old(root),
