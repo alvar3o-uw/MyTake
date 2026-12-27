@@ -78,6 +78,7 @@
   border-radius: 22px;
   background: var(--mt-surface-2);
   box-shadow: 0 40px 70px -36px rgb(0 0 0 / 0.95);
+  transform: rotate(var(--tilt, 0deg));
 }
 
 .land-shot-main {
@@ -93,7 +94,7 @@
   top: 64px;
   width: 24%;
   z-index: 1;
-  transform: rotate(-6deg);
+  --tilt: -6deg;
 }
 
 .land-shot-top {
@@ -101,7 +102,7 @@
   top: 34px;
   width: 22%;
   z-index: 1;
-  transform: rotate(5deg);
+  --tilt: 5deg;
 }
 
 .land-shot-bottom {
@@ -109,7 +110,7 @@
   top: 296px;
   width: 22%;
   z-index: 3;
-  transform: rotate(-3deg);
+  --tilt: -3deg;
 }
 
 .land-hero-card {
@@ -526,7 +527,7 @@
     left: -34px;
     top: -44px;
     width: 46%;
-    transform: rotate(-7deg);
+    --tilt: -7deg;
   }
 
   .land-shot-bottom {
@@ -535,7 +536,7 @@
     top: -30px;
     width: 44%;
     z-index: 1;
-    transform: rotate(6deg);
+    --tilt: 6deg;
   }
 
   .land-hero-card {
@@ -706,8 +707,9 @@
 /* ==========================================================================
    Motion: soft rise (round 3, Alvaro: "lock in soft rise. Very well done"), on the landing only. Every start state
    sits under html.mt-motion (the head script, app/page.tsx), so without JavaScript, with reduced motion, or if the
-   page's scripts never start (the 4 s fallback), everything shows in place. Only opacity and transform move (through
-   translate and rotate, so the stills keep their resting tilt); nothing loops or replays; native scroll.
+   page's scripts never start (the 4 s fallback), everything shows in place. Only opacity and transform move (the
+   entrances through translate and rotate, so the stills keep their resting tilt); nothing loops, and no entrance
+   replays; native scroll.
    ========================================================================== */
 
 /* Load: the headline, line and buttons fade up 16px as soon as the page paints. */
@@ -768,6 +770,21 @@
   opacity: 1;
   translate: none;
   rotate: none;
+}
+
+/* Cursor: the stills turn to face the mouse (lean.ts eases --lean-x and --lean-y, -1 to 1);
+   the small ones lean further, or it wouldn't show at their size. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .mt-motion .land-stage-live > .land-shot {
+    --lean: 15deg;
+    --depth: 600px;
+    transform: perspective(var(--depth)) rotateX(calc(var(--lean-y, 0) * var(--lean) * -1)) rotateY(calc(var(--lean-x, 0) * var(--lean))) rotate(var(--tilt, 0deg));
+  }
+
+  .mt-motion .land-stage-live > .land-shot-main {
+    --lean: 5deg;
+    --depth: 900px;
+  }
 }
 
 /* Scroll: each feature row once, when a quarter of it is in view: its copy, then its piece 120 ms later. */

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type ComponentProps } from "react";
+import { leanStills } from "./lean";
 
 // The landing's soft-rise entrances (DESIGN.md "Motion", round 3). The head script in app/page.tsx puts "mt-motion" on
 // <html> only with JavaScript on and reduced motion off, and takes it off after 4 s unless a component here has
@@ -58,13 +59,15 @@ export function RevealWall(props: ComponentProps<"ol">) {
   return <ol ref={ref} {...props} />;
 }
 
-/** The hero's stills and sample card: they settle once the stills have decoded, at most 1.2 s after they arrive. */
+/** The hero's stills and sample card: they settle once the stills have decoded, at most 1.2 s after they arrive, and the
+ *  stills lean with the mouse from then on. */
 export function RevealStage(props: ComponentProps<"div">) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const stage = ref.current;
     if (!stage || !motionOn()) return;
     let live = true;
+    const stopLean = leanStills(stage);
     const decoded = Promise.all([...stage.querySelectorAll("img")].map((img) => img.decode().catch(() => {})));
     const atMost = new Promise((resolve) => setTimeout(resolve, 1200));
     Promise.race([decoded, atMost]).then(() => {
@@ -74,6 +77,7 @@ export function RevealStage(props: ComponentProps<"div">) {
     });
     return () => {
       live = false;
+      stopLean();
     };
   }, []);
   return <div ref={ref} {...props} />;
