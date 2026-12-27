@@ -3,17 +3,19 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 
 export const HOLD_MS = 1000;
+const CLICK_MS = 500; // a pointer's click comes this soon after it's let go
 const HOLD_SLOP = 10; // px a finger or pen may drift before it counts as a scroll or a swipe
 
 /** Press and hold: `onHeld` runs once the main button, a finger or a pen has stayed on the control for HOLD_MS.
  *  Letting go, pressing another mouse button, leaving or drifting off it, a lost pointer (a scroll), any key, browser
- *  Back and losing the window all call it off. `holding` is for the fill. The keyboard and
- *  a screen reader, which can't hold, run `onKey`; the click that ends a pointer's press, quick or held, runs nothing. */
+ *  Back and losing the window all call it off. `holding` is for the fill. The keyboard and a screen
+ *  reader, which can't hold, run `onKey`; the click that ends a pointer's press, quick or held, runs nothing. */
 export function useHold({ onHeld, onKey }: { onHeld: () => void; onKey: () => void }) {
   const [holding, setHolding] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const start = useRef({ x: 0, y: 0 });
-  const pressed = useRef(false); // the next click ends a pointer's press
+  const pressed = useRef(false); // a pointer, not a screen reader, went down here
+  const letGo = useRef(-Infinity); // when it was let go on the control
   const held = useRef(onHeld);
   useEffect(() => { held.current = onHeld; });
 
@@ -41,8 +43,9 @@ export function useHold({ onHeld, onKey }: { onHeld: () => void; onKey: () => vo
 
   function onPointerDown(event: PointerEvent<HTMLElement>) {
     clearTimeout(timer.current);
+    letGo.current = -Infinity;
     pressed.current = !isScreenReader(event);
-    if (!event.isPrimary || event.button !== 0 || event.ctrlKey) return setHolding(false);
+    if (!pressed.current || !event.isPrimary || event.button !== 0 || event.ctrlKey) return setHolding(false);
     // A finger is captured by what it lands on, which would hide it leaving.
     const target = event.currentTarget;
     if (target.hasPointerCapture?.(event.pointerId)) target.releasePointerCapture(event.pointerId);
@@ -60,9 +63,13 @@ export function useHold({ onHeld, onKey }: { onHeld: () => void; onKey: () => vo
     if (event.pointerType !== "mouse" && Math.hypot(event.clientX - start.current.x, event.clientY - start.current.y) > HOLD_SLOP) stop();
   }
 
+  function onPointerUp() {
+    stop();
+    if (pressed.current) letGo.current = Date.now();
+  }
+
   function onClick(event: MouseEvent) {
-    if (event.detail === 0 || !pressed.current) onKey(); // a key's click counts 0
-    pressed.current = false;
+    if (event.detail === 0 || Date.now() - letGo.current > CLICK_MS) onKey(); // a key's click counts 0
   }
 
   return {
@@ -70,7 +77,7 @@ export function useHold({ onHeld, onKey }: { onHeld: () => void; onKey: () => vo
     handlers: {
       onPointerDown,
       onPointerMove,
-      onPointerUp: stop,
+      onPointerUp,
       onPointerLeave: stop,
       onPointerCancel: stop,
       onClick,

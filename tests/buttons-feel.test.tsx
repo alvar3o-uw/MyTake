@@ -223,6 +223,38 @@ test.each<[string, PointerEventInit | null, number]>([
   expect(within(dialog).getByRole("group", { name: "Delete this entry?" })).toBeTruthy();
 });
 
+test.each<[string, (button: HTMLElement) => void]>([
+  ["let go off the button", (button) => fireEvent.pointerLeave(button, press)],
+  ["taken by a scroll", (button) => fireEvent.pointerCancel(button, press)],
+  ["let go with no click", (button) => fireEvent.pointerUp(button, press)],
+])("a screen reader's press still asks after a pointer's was %s", async (_name, end) => {
+  const { dialog, button } = await pressDelete();
+  await act(async () => end(button));
+  await later(1000);
+  fireEvent.click(button, { detail: 1 }); // no pointer of its own
+  expect(within(dialog).getByRole("group", { name: "Delete this entry?" })).toBeTruthy();
+});
+
+test("a press that slides off and back before letting go asks nothing", async () => {
+  const { dialog, button } = await pressDelete();
+  await act(async () => fireEvent.pointerLeave(button, press));
+  await later(2000);
+  fireEvent.pointerUp(button, press);
+  fireEvent.click(button, { detail: 1 });
+  expect(within(dialog).queryByRole("group", { name: "Delete this entry?" })).toBeNull();
+  expect(remove).not.toHaveBeenCalled();
+});
+
+test("a screen reader's slow press never deletes on its own", async () => {
+  const { dialog, button } = await pressDelete({ width: 0, height: 0, pressure: 0 });
+  expect(button.getAttribute("data-hold")).toBeNull();
+  await later(1500);
+  expect(remove).not.toHaveBeenCalled();
+  fireEvent.pointerUp(button, press);
+  fireEvent.click(button, { detail: 1 });
+  expect(within(dialog).getByRole("group", { name: "Delete this entry?" })).toBeTruthy();
+});
+
 test("a hold that can't delete shows why, and holding again tries again", async () => {
   remove.mockRejectedValueOnce(new Error("offline"));
   const { dialog, button } = await pressDelete();
