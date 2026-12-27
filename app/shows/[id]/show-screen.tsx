@@ -29,7 +29,7 @@ import type { TickObservation } from "@/lib/dal";
 import type { UntickConfirmation } from "@/lib/entry-input";
 import { formatRating, normalizeRatingDecimal, parseRatingInput } from "@/lib/rating-input";
 import { cn } from "@/lib/utils";
-import { carriedItem } from "../carried";
+import { carriedShow } from "../carried";
 import { ShowFrame } from "./frame";
 import { SHOW_POSTER_SIZES } from "./poster-sizes";
 import { TiePrompt, UntickConfirm, type SeasonTie, type UntickAsk } from "./prompts";
@@ -154,7 +154,7 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
   const [, startWrite] = useTransition();
   const [view, setView] = useState<View>("seasons");
   // Opened from the library's panel: the loading state had the header, so only the rest fades in, once.
-  const [late, setLate] = useState(() => carriedItem() !== null);
+  const [late, setLate] = useState(() => carriedShow()?.item.id === id);
   // Keep the latest tie's revision even after dismissal so a late observation cannot reopen an older prompt.
   const [tie, setTie] = useState<(SeasonTie & { dismissed?: boolean }) | null>(null);
   const [untickAsk, setUntickAsk] = useState<UntickAsk | null>(null);

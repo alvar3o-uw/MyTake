@@ -1,7 +1,7 @@
 // The show page's way in (F5 slice 5): the library card's progress line (R8, AC9), the edit panel's
 // "Open Show" handle with its three double bounces (contract Motion 1), the page slide (Motion 2) and the panel's
 // Watchlist confirm (AC7).
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi, type Mock } from "vitest";
 import { updateEntryAction } from "@/app/actions/entries";
 import type { LibraryItem } from "@/app/library/types";
@@ -247,6 +247,14 @@ test("while the page's loading state rides in, the library under it is inert: no
   expect(within(dialog).getByRole("link", { name: "Open Show", hidden: true }).closest("[inert]")).toBeTruthy();
 });
 
+/** What a loading state mounted now, at the current URL, shows as its title. */
+function loadingTitle() {
+  const { container, unmount } = render(<ShowLoading />);
+  const title = container.querySelector(".show-title")?.textContent;
+  unmount();
+  return title;
+}
+
 /** A slide whose end the test decides. */
 function mockSlide() {
   const finished = Promise.withResolvers<void>();
@@ -303,19 +311,53 @@ test("after the slide the carried page fades off the show page, which is no long
 test("the page's loading state wears the opened show, from the keyboard too, until the page is left", async () => {
   const host = render(<ShowSlideHost />);
   const { user, dialog } = await openByPointer(watchingShow);
-  const loading = render(<ShowLoading />);
-  const title = () => loading.container.querySelector(".show-title")?.textContent;
-  expect(title()).toBeUndefined(); // a direct URL or a reload: the plain skeleton
+  const go = (path: string) => {
+    pathname = path;
+    window.history.replaceState(null, "", path);
+    host.rerender(<ShowSlideHost />);
+  };
+  onTestFinished(() => window.history.replaceState(null, "", "/library"));
+  go(`/shows/${watchingShow.id}`);
+  expect(loadingTitle()).toBeUndefined(); // a direct URL or a reload: the plain skeleton
+  go("/library");
 
   within(dialog).getByRole("link", { name: "Open Show" }).focus();
   await user.keyboard("{Enter}");
-  expect(title()).toBe("Paper Maze");
-  pathname = `/shows/${watchingShow.id}`;
-  host.rerender(<ShowSlideHost />);
-  expect(title()).toBe("Paper Maze");
-  pathname = "/library";
-  host.rerender(<ShowSlideHost />);
-  expect(title()).toBeUndefined();
+  go(`/shows/${watchingShow.id}`);
+  expect(loadingTitle()).toBe("Paper Maze");
+  go("/library");
+  go(`/shows/${watchingShow.id}`);
+  expect(loadingTitle()).toBeUndefined();
+});
+
+test("two opens in a row: neither show's loading state wears the other's details", () => {
+  onTestFinished(() => window.history.replaceState(null, "", "/library"));
+  const at = (item: LibraryItem) => window.history.replaceState(null, "", `/shows/${item.id}`);
+  carryShow(`/shows/${watchingShow.id}`, watchingShow);
+  at(longShow); // Paper Maze never came in, and Long Voyage was reached without its panel
+  expect(loadingTitle()).toBeUndefined();
+
+  at(watchingShow);
+  const first = render(<ShowLoading />); // hidden by Next, still mounted
+  act(() => carryShow(`/shows/${longShow.id}`, longShow));
+  at(longShow);
+  expect(loadingTitle()).toBe("Long Voyage");
+  expect(first.container.querySelector(".show-title")?.textContent).toBe("Paper Maze");
+});
+
+test("a show page that never comes in gives the library back 10 s after the click", async () => {
+  const slide = mockSlide();
+  render(<ShowSlideHost />);
+  const { dialog } = await openByPointer(watchingShow);
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  fireEvent.click(within(dialog).getByRole("link", { name: "Open Show" }), { detail: 1 });
+  await act(async () => { await vi.advanceTimersByTimeAsync(6_000); slide.resolve(); });
+  await act(() => vi.advanceTimersByTimeAsync(3_900));
+  expect(document.querySelector(".show-arriving")).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(200));
+  expect(document.querySelector(".show-arriving")).toBeNull();
+  expect(dialog.closest("[inert]")).toBeNull();
 });
 
 test("a pointer or focus reaching the handle starts the show's data loading, once", async () => {

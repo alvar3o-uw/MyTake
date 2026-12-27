@@ -68,6 +68,12 @@ export function slideToShow(path: string, page: ReactNode, push: (href: string) 
   const transition = document.startViewTransition(() => {
     flushSync(() => setArriving(next));
   });
+  // A page that never comes in gives the library back.
+  setTimeout(() => {
+    if (arriving?.page !== page) return;
+    setArriving(null);
+    endSlide(kinds);
+  }, OVERLAY_LIMIT_MS);
   transition.finished.finally(() => {
     if (arriving === next) setArriving({ ...next, slid: true });
     else endSlide(kinds);
@@ -102,7 +108,7 @@ export function ShowSlideHost() {
     }
   }, [pathname]);
 
-  // The loading state fades off the show page once the slide is over and the page is in; never later than 10 s.
+  // The loading state fades off the show page once the slide is over and the page is in (never later than 10 s: `slideToShow`).
   useEffect(() => {
     if (!current) return;
     if (current.leaving) {
@@ -112,13 +118,7 @@ export function ShowSlideHost() {
     if (current.slid && pathname === current.path) {
       setArriving({ ...current, leaving: true });
       endSlide(["in", "fade-in"]);
-      return;
     }
-    const timer = setTimeout(() => {
-      setArriving(null);
-      endSlide(["in", "fade-in"]);
-    }, OVERLAY_LIMIT_MS);
-    return () => clearTimeout(timer);
   }, [current, pathname]);
 
   // Meanwhile the library under it (the open panel included) is inert: covered, so nothing there takes focus.

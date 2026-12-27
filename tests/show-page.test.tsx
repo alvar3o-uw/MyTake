@@ -2,13 +2,14 @@
 // rolled back with an error line), the season rating, the Watchlist confirm (AC7), keyboard reach, "Next" and the
 // slide back to the library.
 import { readFileSync } from "node:fs";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import {
   loadShowSeasonAction, markSeasonWatchedAction, rateSeasonAction, setShowStatusAction, tickEpisodeAction,
   tickUpToHereAction, untickEpisodeAction, updateEntryAction,
 } from "@/app/actions/entries";
 import { ShowScreen } from "@/app/shows/[id]/show-screen";
+import { carryShow } from "@/app/shows/carried";
 import { ShowSkeleton } from "@/app/shows/[id]/show-skeleton";
 import type { ShowView } from "@/app/shows/[id]/types";
 import { markWatched } from "./mark-watched";
@@ -161,6 +162,26 @@ test("loading: season skeleton rows that don't pulse", () => {
   expect(skeletons.length).toBeGreaterThan(4);
   expect(container.querySelectorAll(".show-skeleton-row").length).toBeGreaterThanOrEqual(3);
   expect(container.innerHTML).not.toMatch(/animate-pulse/);
+});
+
+test("opened from the library's panel, what came late fades in once; from a URL nothing does", async () => {
+  const late = () => document.querySelector("[data-late]");
+  const direct = await renderShow(watching);
+  expect(late()).toBeNull();
+  direct.unmount();
+
+  const { header } = watching;
+  carryShow(`/shows/${header.id}`, { ...header });
+  await renderShow(watching);
+  expect(late()).toBeTruthy();
+  // jsdom has no AnimationEvent, so React listens for the prefixed name.
+  const end = (animationName: string) => fireEvent(document.querySelector(".show-main")!,
+    Object.assign(new Event("webkitAnimationEnd", { bubbles: true }), { animationName }));
+  end("show-pop");
+  expect(late()).toBeTruthy();
+  end("show-late");
+  expect(late()).toBeNull();
+  expect(screen.getByText("2022 · TV · 3 seasons")).toBeTruthy();
 });
 
 test("a tick saves at once and rolls back with an error line when the save fails", async () => {
