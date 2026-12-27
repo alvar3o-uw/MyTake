@@ -74,6 +74,14 @@ test("saving an edit pulses that card's score ring once, on what was saved", asy
   expect(rings()).toHaveLength(1);
 });
 
+test("saving with nothing changed closes the panel and pulses nothing", async () => {
+  update.mockResolvedValue({ ok: true, entry: { ...copperKite, ...saved } });
+  const { user, dialog } = await openEdit();
+  await user.click(inPanel(dialog, "Save Changes"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(rings()).toHaveLength(0);
+});
+
 test("a failed save pulses nothing", async () => {
   update.mockResolvedValue({ ok: false, error: "invalid-input" });
   const { user, dialog } = await openEdit();

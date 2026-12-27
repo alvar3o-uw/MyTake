@@ -301,7 +301,7 @@ export function LibraryScreen({ library, search }: {
     if (content.kind === "add") {
       setNotice({ name: content.title.name, placement, at: serializeLibraryQuery(query) });
       setAdds((count) => count + 1);
-    } else {
+    } else if (!caughtUp(content.item, item)) { // a save that changed nothing has nothing to show
       pulse.current = id;
     }
     if (openKey.current === contentKey(content)) close();
