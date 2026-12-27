@@ -1,5 +1,6 @@
 // The landing's scroll entrances (DESIGN.md "Motion" 3 and 4): a row plays once a quarter of it is in view, a poster
 // once 15% of it is; a first sliver below that doesn't spend the entrance. The hero's stills lean with the mouse (5).
+import { readFileSync } from "node:fs";
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RevealRow, RevealStage, RevealWall } from "@/app/_landing/reveal";
@@ -76,7 +77,8 @@ function renderStage(reduced = false) {
   clock = 1000;
   vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => { frames[id - 1] = () => {}; });
-  vi.stubGlobal("matchMedia", () => ({ matches: reduced }));
+  const motion = Object.assign(new EventTarget(), { matches: reduced });
+  vi.stubGlobal("matchMedia", () => motion);
   const view = render(
     <section className="land-hero">
       <RevealStage>
@@ -96,7 +98,11 @@ function renderStage(reduced = false) {
   const hero = view.container.querySelector(".land-hero")!;
   const send = (type: string, x = 0, y = 0, pointerType = "mouse") =>
     hero.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }), { pointerType }));
-  return { ...view, stills, send, card: view.container.querySelector<HTMLElement>(".land-hero-card")! };
+  const calm = (on: boolean) => {
+    motion.matches = on;
+    motion.dispatchEvent(new Event("change"));
+  };
+  return { ...view, stills, send, calm, card: view.container.querySelector<HTMLElement>(".land-hero-card")! };
 }
 
 /** Runs frames until none is asked for; how many ran. */
@@ -160,4 +166,26 @@ test("touch, a pen and reduced motion never lean the stills; nor does a stage th
   calm.send("pointermove", 500, 0);
   settle();
   expect(calm.stills.map((still) => still.getAttribute("style"))).toEqual([null, null]);
+});
+
+test("reduced motion switched on mid-lean puts the stills to rest at once, and switching it off brings no old lean back", () => {
+  const { stills, send, calm } = renderStage();
+  send("pointermove", 500, 0);
+  settle(3);
+  calm(true);
+  expect(stills.map(lean)).toEqual([[0, 0], [0, 0]]);
+  expect(frames.filter((run) => run.length)).toEqual([]);
+  calm(false);
+  settle();
+  expect(stills.map(lean)).toEqual([[0, 0], [0, 0]]);
+
+  send("pointermove", 500, 300);
+  settle();
+  expect(lean(stills[0])[0]).toBeGreaterThan(0.4);
+});
+
+test("the styles turn a still to the right for a mouse on its right, and down for one below it", () => {
+  // jsdom works out no transforms, so this pins the signs: rotateY(+) faces right, rotateX(-) faces down.
+  const styles = readFileSync("app/_landing/landing.css", "utf8");
+  expect(styles).toContain("rotateX(calc(var(--lean-y, 0) * var(--lean) * -1)) rotateY(calc(var(--lean-x, 0) * var(--lean)))");
 });

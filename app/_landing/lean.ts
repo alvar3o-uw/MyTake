@@ -58,9 +58,24 @@ export function leanStills(stage: HTMLElement) {
     wake();
   };
 
+  /** Reduced motion switched on mid-lean: at rest at once, with no old lean to come back to. */
+  const calm = () => {
+    if (!reduced.matches) return;
+    cancelAnimationFrame(frame);
+    frame = last = 0;
+    mouse = null;
+    for (const still of stills) {
+      still.x = still.y = 0;
+      still.el.style.removeProperty("--lean-x");
+      still.el.style.removeProperty("--lean-y");
+    }
+  };
+
+  reduced.addEventListener("change", calm);
   hero.addEventListener("pointermove", move);
   hero.addEventListener("pointerleave", leave);
   return () => {
+    reduced.removeEventListener("change", calm);
     hero.removeEventListener("pointermove", move);
     hero.removeEventListener("pointerleave", leave);
     cancelAnimationFrame(frame);
