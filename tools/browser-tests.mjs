@@ -61,11 +61,25 @@ try {
     report(moved && (reduced ? positions.length <= 3 : positions.length > 3),
       `AC16 Next scroll ${reducedMotion}`, `${positions.length} scroll positions`);
 
-    // AC16 (2): "More" opens its description with the fade only without a preference.
+    // AC16 (2): "More" grows its description open over many frames; under reduce it opens in one step.
     await openShow(page, "Mushi-Shi");
-    await page.locator("main .show-eps button.show-desc-toggle").first().click();
-    const fade = await page.locator("main .show-ep-desc[data-open]").first().evaluate((element) => getComputedStyle(element).animationName);
-    report(reduced ? fade === "none" : fade === "show-desc-open", `AC16 More fade ${reducedMotion}`, `animation ${fade}`);
+    const more = page.locator("main .show-eps button.show-desc-toggle").first();
+    await more.scrollIntoViewIfNeeded();
+    const growing = more.evaluate((button, duration) => new Promise((done) => {
+      const text = button.previousElementSibling;
+      const height = () => Math.round(text.getBoundingClientRect().height);
+      const seen = [height()];
+      const start = performance.now();
+      (function frame() {
+        seen.push(height());
+        if (performance.now() - start < duration) requestAnimationFrame(frame);
+        else done([...new Set(seen)]);
+      })();
+    }), 1000);
+    await more.click();
+    const heights = await growing;
+    report(heights.at(-1) > heights[0] && (reduced ? heights.length === 2 : heights.length > 3),
+      `AC16 More growth ${reducedMotion}`, `${heights.length} heights, ${heights[0]} to ${heights.at(-1)}px`);
 
     // AC16 (3): Watched (confirmed) fills the remaining ticks; they pop only without a preference.
     await openShow(page, "Severance");
@@ -91,9 +105,15 @@ try {
   const inPanel = () => page.evaluate(() => Boolean(document.activeElement?.closest('[role="tabpanel"]')));
   for (let presses = 0; presses < 8 && !(await inPanel()); presses++) await page.keyboard.press("Tab");
   const inside = await inPanel();
-  const ring = await ratings.evaluate((element) => getComputedStyle(element).boxShadow);
-  report(inside && (await ratings.getAttribute("aria-selected")) === "true" && /rgba\(255, 255, 255, 0\.14\).*inset|inset.*rgba\(255, 255, 255, 0\.14\)/.test(ring),
-    "AC17 Ratings tab ring", `focus in panel: ${inside}; box-shadow ${ring}`);
+  // The gliding highlight behind the tab wears the ring (components/glide.tsx), once its slide is over.
+  await page.waitForTimeout(500);
+  const { ring, off } = await ratings.evaluate((tab) => {
+    const glide = tab.parentElement.querySelector(":scope > .glide");
+    const [at, over] = [glide, tab].map((element) => element.getBoundingClientRect());
+    return { ring: getComputedStyle(glide).boxShadow, off: Math.max(Math.abs(at.left - over.left), Math.abs(at.width - over.width)) };
+  });
+  report(inside && off < 1 && (await ratings.getAttribute("aria-selected")) === "true" && /rgba\(255, 255, 255, 0\.14\).*inset|inset.*rgba\(255, 255, 255, 0\.14\)/.test(ring),
+    "AC17 Ratings tab ring", `focus in panel: ${inside}; highlight ${off.toFixed(1)}px off the tab; box-shadow ${ring}`);
   // Review B5: each ranked show row on Account is one link target at least 44px tall, corner to corner.
   await page.goto(new URL("/account", origin).href);
   await page.locator("main .acct-top li a").first().waitFor();
