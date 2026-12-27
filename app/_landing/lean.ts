@@ -3,7 +3,11 @@ const REACH = 700;
 /** How quickly a still catches up with the mouse: about two thirds of the way every EASE ms. */
 const EASE = 130;
 
-const clamp = (value: number) => Math.max(-1, Math.min(1, value));
+/** Which way and how far a still leans for a mouse `x`, `y` px from its centre: never past 1 in any direction. */
+const aimAt = (x: number, y: number) => {
+  const reach = Math.max(REACH, Math.hypot(x, y));
+  return { x: x / reach, y: y / reach };
+};
 
 /** The hero's stills turn to face the mouse from where each one sits, and settle back when it leaves the hero
  *  (DESIGN.md "Motion", landing 5). Writes --lean-x and --lean-y (-1 to 1) on each still; landing.css turns them into
@@ -22,10 +26,10 @@ export function leanStills(stage: HTMLElement) {
     last = now;
     const box = mouse && stage.getBoundingClientRect();
     // Every read comes before the first write, so a frame lays the page out once. Offsets ignore the lean itself.
-    const aims = stills.map(({ el }) => mouse && box ? {
-      x: clamp((mouse.x - box.left - el.offsetLeft - el.offsetWidth / 2) / REACH),
-      y: clamp((mouse.y - box.top - el.offsetTop - el.offsetHeight / 2) / REACH),
-    } : { x: 0, y: 0 });
+    const aims = stills.map(({ el }) => mouse && box ? aimAt(
+      mouse.x - box.left - el.offsetLeft - el.offsetWidth / 2,
+      mouse.y - box.top - el.offsetTop - el.offsetHeight / 2,
+    ) : { x: 0, y: 0 });
     let moving = false;
     stills.forEach((still, n) => {
       const aim = aims[n];

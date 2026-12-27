@@ -126,9 +126,14 @@ test("each still eases round to face the mouse from its own place, then the fram
   expect(lean(right)).toEqual([-0.4286, -0.1]);
   expect(card.getAttribute("style")).toBeNull();
 
-  send("pointermove", 5000, 230);
+  send("pointermove", 5000, 300);
   settle();
-  expect(lean(left)[0]).toBe(1);
+  expect(lean(left)).toEqual([1, 0]);
+
+  // Far off in a corner leans no further than far off to one side.
+  send("pointermove", 5200, 5300);
+  settle();
+  expect(Math.hypot(...lean(left))).toBeCloseTo(1, 3);
 });
 
 test("the stills settle back when the mouse leaves the hero", () => {
