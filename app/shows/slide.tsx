@@ -65,12 +65,14 @@ export function slideToShow(path: string, page: ReactNode, push: (href: string) 
   const offset = document.querySelector<HTMLElement>(".demo-bar")?.offsetHeight ?? 0;
   const next: Arriving = { path, page, offset, slid: false, leaving: false };
   root().dataset.showSlide = reduced() ? "fade-in" : "in";
+  let expired = false;
   const transition = document.startViewTransition(() => {
-    flushSync(() => setArriving(next));
+    if (!expired) flushSync(() => setArriving(next));
   });
   // A page that never comes in gives the library back.
   setTimeout(() => {
-    if (arriving?.page !== page) return;
+    expired = true;
+    if (arriving && arriving.page !== page) return; // a later slide's
     setArriving(null);
     endSlide(kinds);
   }, OVERLAY_LIMIT_MS);

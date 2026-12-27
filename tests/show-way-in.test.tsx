@@ -308,6 +308,24 @@ test("after the slide the carried page fades off the show page, which is no long
   await waitFor(() => expect(document.querySelector(".show-arriving")).toBeNull());
 });
 
+test("a slide the browser starts after the 10 s are over covers nothing", async () => {
+  let begin = () => {};
+  Object.assign(document, { startViewTransition: (change: () => void) => {
+    begin = change;
+    return { finished: new Promise(() => {}), ready: Promise.resolve(), updateCallbackDone: Promise.resolve(), skipTransition() {} };
+  } });
+  render(<ShowSlideHost />);
+  const { dialog } = await openByPointer(watchingShow);
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  fireEvent.click(within(dialog).getByRole("link", { name: "Open Show" }), { detail: 1 });
+  await act(() => vi.advanceTimersByTimeAsync(10_001));
+  act(() => begin());
+  expect(document.querySelector(".show-arriving")).toBeNull();
+  expect(dialog.closest("[inert]")).toBeNull();
+  expect(document.documentElement.dataset.showSlide).toBeUndefined();
+});
+
 test("the page's loading state wears the opened show, from the keyboard too, until the page is left", async () => {
   const host = render(<ShowSlideHost />);
   const { user, dialog } = await openByPointer(watchingShow);
