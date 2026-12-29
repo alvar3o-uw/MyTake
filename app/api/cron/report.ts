@@ -1,4 +1,6 @@
-type Reason = "success" | "job threw" | "all titles failed" | "deadline reached";
+type Reason = "success" | "job threw" | "all titles failed" | "deadline reached"
+  | "missing credentials" | "sign-in failed" | "sign-out failed"
+  | "not tested: sign-in failed" | "save failed" | "email failed";
 
 export async function report(slug: string, reason: Reason = "success") {
   const key = process.env.HEALTHCHECKS_PING_KEY;

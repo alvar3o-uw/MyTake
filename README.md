@@ -85,6 +85,8 @@ Fill in `.env`:
 | `GMAIL_USER` | Gmail address for verification and password-reset emails |
 | `GMAIL_APP_PASSWORD` | Google App Password for SMTP delivery |
 | `CRON_SECRET` | Random secret Vercel Cron sends to `/api/cron/titles` and `/api/cron/progress` (production) |
+| `SELF_TEST_EMAIL` | Email of the verified nightly test account with a watched title |
+| `SELF_TEST_PASSWORD` | Password for the nightly test account |
 | `HEALTHCHECKS_PING_KEY` | Secret Healthchecks.io ping key for nightly jobs. Leave unset to skip reports. |
 
 Apply migrations and start the dev server:
