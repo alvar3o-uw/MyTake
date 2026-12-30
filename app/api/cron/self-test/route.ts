@@ -38,7 +38,7 @@ export async function POST(request: Request) {
   return new Response(null, { status: 500, headers: noStore });
 }
 
-// Four sequential steps at most, then three parallel reports (two 5s attempts each).
+// Five sequential 15s steps, then three parallel reports (two 5s attempts each): 85s at most.
 async function attempt<T>(work: (signal: AbortSignal) => Promise<T>) {
   const controller = new AbortController();
   const deadline = new Promise<undefined>(resolve => {
@@ -77,16 +77,20 @@ async function testAccount() {
     /^(?:__Secure-)?better-auth\.session_token=.+/.test(value))?.split(";", 1)[0];
   if (!cookie) return { signIn: "sign-in failed", save } as const;
 
-  const saved = await post("/api/cron/self-test", {
+  const checkSession = () => attempt(() => readSession({
+    headers: new Headers({ cookie }), query: { disableRefresh: true },
+  }));
+  const active = await checkSession();
+  const signedIn = active?.user.email === email.toLowerCase();
+  const saved = signedIn && await post("/api/cron/self-test", {
     cookie, authorization: `Bearer ${process.env.CRON_SECRET}`,
   });
   await post("/api/auth/sign-out", { cookie }, "{}");
-  const remaining = await attempt(() => readSession({
-    headers: new Headers({ cookie }), query: { disableRefresh: true },
-  }));
+  const remaining = await checkSession();
+  if (!signedIn) return { signIn: "sign-in failed", save } as const;
   return {
     signIn: remaining === null ? "success" : "sign-out failed",
-    save: saved?.status === 204 ? "success" : "save failed",
+    save: saved && saved.status === 204 ? "success" : "save failed",
   } as const;
 }
 
