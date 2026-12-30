@@ -30,6 +30,8 @@ test("trip 2: search, add, rate, reload, edit, and reload", async ({ page, creat
 
   await card.click();
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel("Rating")).toHaveValue("8.5");
+  await expect(dialog.getByLabel("Your Take")).toHaveValue("Sharp ferry ride");
   await dialog.getByLabel("Rating").fill("9.2");
   await dialog.getByLabel("Your Take").fill("Even better the second time");
   await dialog.getByRole("button", { name: "Save Changes" }).click();
@@ -61,8 +63,10 @@ test("trip 3: tick episodes, reload, and library card agrees", async ({ page, cr
   const ep1 = page.getByRole("checkbox", { name: /S1E1 · Dispatch 1\.1/ });
   const ep2 = page.getByRole("checkbox", { name: /S1E2 · Dispatch 1\.2/ });
   await expect(ep1).toBeVisible();
-  await ep1.check();
-  await ep2.check();
+  const saveEpisode = () =>
+    page.waitForResponse((res) => res.request().method() === "POST" && res.url().includes("/shows/") && res.ok());
+  await Promise.all([saveEpisode(), ep1.check()]);
+  await Promise.all([saveEpisode(), ep2.check()]);
 
   await expect(page.getByText("2 of 3 watched")).toBeVisible();
 
@@ -98,10 +102,12 @@ test("trip 4: Dec 13 regression — back from show page and Save Changes keeps n
   await dialog.getByRole("link", { name: "Open Show" }).click();
   await expect(page).toHaveURL(/\/shows\//);
 
+  const saveEpisode = () =>
+    page.waitForResponse((res) => res.request().method() === "POST" && res.url().includes("/shows/") && res.ok());
   for (let i = 1; i <= 4; i++) {
     const ep = page.getByRole("checkbox", { name: new RegExp(`S1E${i} · Dispatch 1\\.${i}`) });
     await expect(ep).toBeVisible();
-    await ep.check();
+    await Promise.all([saveEpisode(), ep.check()]);
   }
   await expect(page.getByText("4 of 4 watched")).toBeVisible();
 

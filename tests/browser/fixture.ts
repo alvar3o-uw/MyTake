@@ -94,6 +94,13 @@ export const test = base.extend<Fixtures>({
       pageErrors.push(error.message);
     });
 
+    const beforeResponse = await fetch(`${controlOrigin}/problems`);
+    expect(beforeResponse.ok, "Control /problems endpoint should answer before test").toBe(true);
+    const before = (await beforeResponse.json()) as {
+      unexpectedHosts: string[];
+      relayErrors: string[];
+    };
+
     await provide(page);
 
     const problemsResponse = await fetch(`${controlOrigin}/problems`);
@@ -102,8 +109,14 @@ export const test = base.extend<Fixtures>({
       unexpectedHosts: string[];
       relayErrors: string[];
     };
-    expect(problems.unexpectedHosts, "Server contacted unexpected hosts").toEqual([]);
-    expect(problems.relayErrors, "Database relay reported errors").toEqual([]);
+    expect(
+      problems.unexpectedHosts.slice(before.unexpectedHosts.length),
+      "Server contacted unexpected hosts during test",
+    ).toEqual([]);
+    expect(
+      problems.relayErrors.slice(before.relayErrors.length),
+      "Database relay reported errors during test",
+    ).toEqual([]);
     expect(blockedRequests, "Browser attempted non-loopback requests").toEqual([]);
     expect(pageErrors, "Page threw uncaught errors").toEqual([]);
   },

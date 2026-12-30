@@ -111,9 +111,13 @@ test("trip 7: hold to delete removes entry and persists after reload", async ({
   await holdButton.click();
   await expect(dialog).toBeVisible();
 
-  const box = await holdButton.boundingBox();
-  expect(box).not.toBeNull();
-  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await page.goto("/library");
+  await expect(targetCard).toBeVisible();
+  await targetCard.click();
+  await expect(dialog).toBeVisible();
+
+  const holdButtonAfterReload = dialog.getByRole("button", { name: "Hold to Delete" });
+  await holdButtonAfterReload.hover();
   await page.mouse.down();
   try {
     await expect(dialog).toBeHidden({ timeout: 5_000 });
@@ -141,7 +145,10 @@ test("trip 8: demo account shows its banner and can add a title", async ({
   const demoBar = page.getByRole("region", { name: "Demo account" });
   await expect(demoBar).toBeVisible();
   await expect(demoBar).toContainText("Demo account.");
-  await expect(demoBar).toContainText("adds left");
+  const beforeMatch = (await demoBar.textContent())?.match(/(\d+)\s+of\s+(\d+)\s+adds left/);
+  expect(beforeMatch, "Demo bar should show remaining adds").not.toBeNull();
+  const addsBefore = Number(beforeMatch![1]);
+  const addsLimit = Number(beforeMatch![2]);
 
   const search = page.getByRole("combobox", { name: "Add a title: search films, shows and anime" });
   await search.fill("A Pocket of Thunder");
@@ -160,5 +167,6 @@ test("trip 8: demo account shows its banner and can add a title", async ({
 
   await page.reload();
   await expect(demoBar).toBeVisible();
+  await expect(demoBar).toContainText(`${addsBefore - 1} of ${addsLimit} adds left`);
   await expect(addedCard).toBeVisible();
 });
