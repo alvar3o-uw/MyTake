@@ -7,6 +7,8 @@ Use this guide to run MyTake locally with zero secrets, click through the app li
 Never test against production or real user data. Use the built-in offline server (`tools/test-app.mjs`), which runs `next start` against an in-memory PGlite database and a local fake TMDB catalogue (`tools/test-catalogue.mjs`).
 
 ```bash
+# Requires Node 24.x; no .env file is needed
+npm ci
 npm run build
 node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/test-app.mjs --port 3310 --control-port 3311
 ```
@@ -46,7 +48,7 @@ Wait for `Ready http://127.0.0.1:3310 control http://127.0.0.1:3311`.
 
 - Find controls by role and visible label, not CSS classes.
 - Wait for visible state changes (dialogs closing, text updating, network responses finishing) rather than fixed sleeps.
-- After any save or delete, **reload the page** and confirm the new state persisted.
+- After any save or delete, **reload the page** and confirm the new state persisted — **except** during cross-screen browser Back journeys (Section 4), where you press Back *before* reloading so client-cached state is tested.
 - For screen changes, check both desktop (`1440x900`) and phone (`375x812`) viewports.
 
 ## 3. Feature map
@@ -62,20 +64,21 @@ Wait for `Ready http://127.0.0.1:3310 control http://127.0.0.1:3311`.
 
 ### Search, add, rate, edit, and reload (`/library`)
 - **Reach:** Signed in at `/library`.
-- **Click:** Type a catalogue title (e.g. `Cobalt Ferry`) into combobox `Add a title: search films, shows and anime`, pick the option in listbox `Matching titles`. In the dialog, choose a button in group `Status` (`Watchlist`, `Watching`, `Watched`), fill `Rating` (`0.0`–`10.0`, disabled on Watchlist) and `Your Take`, click `Add to Library`. Reopen the card, edit rating/take, click `Save Changes`.
-- **Proof:** Dialog closes, card shows updated rating/status, and both survive a full page reload.
+- **Click:** Type a catalogue title (e.g. `Cobalt Ferry`) into combobox `Add a title: search films, shows and anime`, pick the option in listbox `Matching titles`. In the dialog, choose `Watched` in group `Status`, fill `Rating` (`0.0`–`10.0`) and `Your Take`, and click `Add to Library`. Reopen the card, edit rating and take, click `Save Changes`. (Separately verify that choosing `Watchlist` hides both `Rating` and `Your Take`.)
+- **Proof:** Dialog closes, card shows updated rating/status, and after reloading `/library` and reopening the card, the updated rating, status, and take all persist.
 
-### Filters, sort, and paging (`/library`)
-- **Reach:** `/library` with multiple entries across mediums/statuses.
+### Filters and sort (`/library`)
+- **Reach:** `/library` seeded with entries across at least two mediums (e.g. Film `980001` and Anime `980004`). Note: the offline catalogue has 4 titles, so pagination (>24 items) is not exercised here.
 - **Click:** Toggle buttons in groups `Medium` (`All`, `Film`, `TV`, `Anime`), `Status`, `Unrated`, or change `Sort` (`Your Rating`, `Title A–Z`, `Recently Added`).
 - **Proof:** URL query parameters update (e.g. `medium=anime`), only matching cards show, and count line updates.
 
 ### Show page: episodes, ratings, and favourites (`/shows/<id>`)
 - **Reach:** Click a TV/Anime card in `/library`, then click link `Open Show`.
 - **Click:**
-  - Tick episode checkboxes (`S1E1 · Dispatch 1.1`, etc.) and wait for the save response.
-  - Rate an episode or season via the rating popover (`0.0`–`10.0`, `Save`, `Clear`) and toggle `Favourite Episode`.
-- **Proof:** Watched count updates (e.g. `2 of 3 watched`), survives a page reload, and `/library` shows the matching status and progress (e.g. `Watched Up to S1E2`).
+  - **Episodes:** Tick episode checkboxes (`S1E1 · Dispatch 1.1`, etc.) and wait for the save response.
+  - **Episode rating & favourite:** Open an episode's rating popover, enter `0.0`–`10.0`, click `Save` (once rated, `Clear` appears), and toggle `Favourite Episode`.
+  - **Season rating:** Click `Rate season` to open the inline season rating editor (`Save` / `Cancel`), enter a rating, and click `Save`.
+- **Proof:** Watched count updates (e.g. `2 of 3 watched`), and after a full page reload the ticked episodes, episode rating, pressed favourite star, and season rating all persist; `/library` shows the matching status and progress (e.g. `Watched Up to S1E2`).
 
 ### Status confirmations (Watchlist and Mark as Watched)
 - **Reach:** Open an entry panel in `/library` for a rated/watched title.
@@ -100,23 +103,25 @@ Wait for `Ready http://127.0.0.1:3310 control http://127.0.0.1:3311`.
 
 When a change touches shared data or navigation between screens, always test **Screen A -> Screen B (change data) -> browser Back to Screen A (without reloading Screen B first, so client-cached state is tested) -> interact/save -> Reload**:
 
-1. **Panel -> Show page -> Back -> Save:** Open a `Watching` show's panel in `/library`, click `Open Show`, tick all remaining episodes so the show becomes `Watched`, press browser **Back** to `/library`, click `Save Changes` on the panel if still open, then reload `/library`. The show must stay `Watched` (never overwritten back to `Watching`).
-2. **Filter -> Show page -> Back:** Apply a filter on `/library` (e.g. `Medium: Anime`), open a show via its panel, press browser **Back**, and close the panel. The URL query and active filter button must stay selected.
+1. **Panel -> Show page -> Back -> Save:** Open a `Watching` show's panel in `/library`, click `Open Show`, tick all remaining episodes so the show becomes `Watched` (do **not** reload the show page), press browser **Back** to `/library`, confirm the edit panel reopens with its status, click `Save Changes`, then reload `/library`. The show must stay `Watched` (never overwritten back to `Watching`).
+2. **Filter -> Show page -> Back:** With an Anime entry (`980004`) and another medium seeded, apply a filter on `/library` (e.g. `Medium: Anime`), open the show via its panel, press browser **Back**, and close the panel. The URL query and active filter button must stay selected.
 
 ## 5. Recording short proof clips (screen changes only)
 
 For PRs that change a visible screen, record a short `.webm` clip (about 5–20 seconds) while clicking through the changed flow on `tools/test-app.mjs` so the reviewer can see it work.
 
-- Save clips **outside the git repo** (for example in a temp or job folder, never committed).
+- Save clips **outside the git repo** in a dedicated temp or job folder (never committed to git).
 - Start recording **after signing in** so no credentials appear in the video.
 - Use `agent-browser`'s `find label` / `find role` commands (and `scroll down` before ticking off-screen checkboxes).
+- Before sharing, verify the `.webm` file is non-empty, plays cleanly, and shows no credentials or real user data.
 - Example with `agent-browser`:
   ```bash
   SESSION="proof-$(openssl rand -hex 4)"
+  CLIP="${CLIP_DIR:-${TMPDIR:-/tmp}}/${SESSION}.webm"
   agent-browser --session "$SESSION" set viewport 1440 900
   # Sign in or set the session cookie from POST /accounts first, then:
   agent-browser --session "$SESSION" open http://127.0.0.1:3310/library
-  agent-browser --session "$SESSION" record start /tmp/mytake-proof-clip.webm
+  agent-browser --session "$SESSION" record start "$CLIP"
   # Click through the changed flow and reload to prove persistence
   agent-browser --session "$SESSION" record stop
   agent-browser --session "$SESSION" close
