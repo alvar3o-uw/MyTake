@@ -1,9 +1,17 @@
+import { readFileSync } from "node:fs";
+
 export const catalogue = [
   { mediaType: "movie", tmdbId: 980001, name: "Cobalt Ferry", medium: "Film" },
   { mediaType: "movie", tmdbId: 980002, name: "A Pocket of Thunder", medium: "Film" },
   { mediaType: "tv", tmdbId: 980003, name: "Lantern Bureau", medium: "TV", counts: [3, 3] },
   { mediaType: "tv", tmdbId: 980004, name: "Paper Comet Club", medium: "Anime", counts: [4] },
 ];
+
+// Landing page (/) resolves fixtures/sample-library.json via TMDB on sign-out.
+const sampleEntries = JSON.parse(readFileSync("fixtures/sample-library.json", "utf8")).entries;
+const landingSamples = sampleEntries.map(({ mediaType, tmdbId }) => ({
+  mediaType, tmdbId, name: `Sample ${tmdbId}`, medium: mediaType === "movie" ? "Film" : "TV",
+}));
 
 function seasons({ tmdbId, counts }) {
   return counts.map((episode_count, index) => {
@@ -36,7 +44,7 @@ export function tmdbResponse({ pathname, searchParams }) {
     const results = catalogue.filter(item => item.name.toLowerCase().includes(query)).map(title);
     return { page: 1, total_pages: 1, total_results: results.length, results };
   }
-  for (const item of catalogue) {
+  for (const item of [...catalogue, ...landingSamples]) {
     const path = `/3/${item.mediaType}/${item.tmdbId}`;
     const lists = item.counts ? seasons(item) : [];
     const details = title(item);
