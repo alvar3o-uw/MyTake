@@ -83,14 +83,14 @@ test("trip 4: Dec 13 regression — back from show page and Save Changes keeps n
   signInAs,
 }) => {
   const account = await createAccount([
-    { mediaType: "tv", tmdbId: 980003, status: "watchlist" },
+    { mediaType: "tv", tmdbId: 980004, status: "watching" },
   ]);
   await signInAs(account.cookie);
 
   await page.goto("/library");
   const library = page.getByRole("list", { name: "Your library" });
-  const card = library.getByRole("link", { name: /Lantern Bureau/ });
-  await expect(card).toContainText("Watchlist");
+  const card = library.getByRole("link", { name: /Paper Comet Club/ });
+  await expect(card).toContainText("Watching");
 
   await card.click();
   const dialog = page.getByRole("dialog");
@@ -98,10 +98,12 @@ test("trip 4: Dec 13 regression — back from show page and Save Changes keeps n
   await dialog.getByRole("link", { name: "Open Show" }).click();
   await expect(page).toHaveURL(/\/shows\//);
 
-  const ep1 = page.getByRole("checkbox", { name: /S1E1 · Dispatch 1\.1/ });
-  await expect(ep1).toBeVisible();
-  await ep1.check();
-  await expect(page.getByText("1 of 3 watched")).toBeVisible();
+  for (let i = 1; i <= 4; i++) {
+    const ep = page.getByRole("checkbox", { name: new RegExp(`S1E${i} · Dispatch 1\\.${i}`) });
+    await expect(ep).toBeVisible();
+    await ep.check();
+  }
+  await expect(page.getByText("4 of 4 watched")).toBeVisible();
 
   await page.goBack();
   await expect(page).toHaveURL(/\/library/);
@@ -110,6 +112,6 @@ test("trip 4: Dec 13 regression — back from show page and Save Changes keeps n
   await expect(dialog).toBeHidden();
 
   await page.reload();
-  await expect(card).toContainText("Watching");
-  await expect(card).not.toContainText("Watchlist");
+  await expect(card).toContainText("Watched");
+  await expect(card).not.toContainText("Watching");
 });
