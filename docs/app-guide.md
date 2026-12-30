@@ -98,7 +98,7 @@ Wait for `Ready http://127.0.0.1:3310 control http://127.0.0.1:3311`.
 
 ## 4. Cross-screen journeys
 
-When a change touches shared data or navigation between screens, always test **Screen A -> Screen B (change data) -> browser Back to Screen A -> interact/save -> Reload**:
+When a change touches shared data or navigation between screens, always test **Screen A -> Screen B (change data) -> browser Back to Screen A (without reloading Screen B first, so client-cached state is tested) -> interact/save -> Reload**:
 
 1. **Panel -> Show page -> Back -> Save:** Open a `Watching` show's panel in `/library`, click `Open Show`, tick all remaining episodes so the show becomes `Watched`, press browser **Back** to `/library`, click `Save Changes` on the panel if still open, then reload `/library`. The show must stay `Watched` (never overwritten back to `Watching`).
 2. **Filter -> Show page -> Back:** Apply a filter on `/library` (e.g. `Medium: Anime`), open a show via its panel, press browser **Back**, and close the panel. The URL query and active filter button must stay selected.
@@ -109,6 +109,7 @@ For PRs that change a visible screen, record a short `.webm` clip (about 5–20 
 
 - Save clips **outside the git repo** (for example in a temp or job folder, never committed).
 - Start recording **after signing in** so no credentials appear in the video.
+- Use `agent-browser`'s `find label` / `find role` commands (and `scroll down` before ticking off-screen checkboxes).
 - Example with `agent-browser`:
   ```bash
   SESSION="proof-$(openssl rand -hex 4)"
