@@ -139,7 +139,10 @@ case "$1" in
       name value type environments created \\
       GMAIL_USER Hidden Secret Production '1d ago' \\
       GMAIL_APP_PASSWORD Hidden Secret Production '1d ago' \\
-      CRON_SECRET Hidden Secret Production '1d ago'
+      CRON_SECRET Hidden Secret Production '1d ago' \\
+      HEALTHCHECKS_PING_KEY Hidden Secret Production '1d ago' \\
+      SELF_TEST_EMAIL Hidden Secret Production '1d ago' \\
+      SELF_TEST_PASSWORD Hidden Secret Production '1d ago'
     ;;
   promote) ;;
   *) exit 1 ;;

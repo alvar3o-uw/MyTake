@@ -82,6 +82,11 @@ if [[ $1 == env ]]; then
   if [[ -n "$DEPLOY_TEST_CRON_SECRET_TARGET" ]]; then
     printf ' %-32s %-24s %-10s %-24s %s\\n' CRON_SECRET Hidden Secret "$DEPLOY_TEST_CRON_SECRET_TARGET" '1d ago'
   fi
+  for name in HEALTHCHECKS_PING_KEY SELF_TEST_EMAIL SELF_TEST_PASSWORD; do
+    if [[ "$name" != "$DEPLOY_TEST_MISSING_ALERT" ]]; then
+      printf ' %-32s %-24s %-10s %-24s %s\\n' "$name" Hidden Secret Production '1d ago'
+    fi
+  done
   if [[ "$DEPLOY_TEST_ENV_FAIL" == 1 ]]; then
     printf '%s\\n' 'fixture Vercel diagnostic' >&2
     exit 38
@@ -165,6 +170,19 @@ test("AC13 blocks migration and deployment when CRON_SECRET is missing", () => {
   expect(result.stderr).toContain("CRON_SECRET");
   expect(calls()).toEqual(["vercel env ls production"]);
 });
+
+test.each(["HEALTHCHECKS_PING_KEY", "SELF_TEST_EMAIL", "SELF_TEST_PASSWORD"])(
+  "AC9 blocks migration and deployment when Production lacks %s",
+  (name) => {
+    env.DEPLOY_TEST_MISSING_ALERT = name;
+
+    const result = runDeploy();
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(name);
+    expect(calls()).toEqual(["vercel env ls production"]);
+  },
+);
 
 test("checks the required Production names before migrating and deploying without printing values", () => {
   const result = runDeploy();

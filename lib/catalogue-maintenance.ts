@@ -299,10 +299,10 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
       eq(titles.mediaType, mediaType), eq(titles.tmdbId, tmdbId), eq(titles.checkedAt, stamp),
     )).returning({ state: titles.state }), { signal });
     if (written) {
-      counts[written.state === "ok" ? "refreshed" : "gone"]++;
       if (catalogue?.seasonRows && !signal.aborted) {
         await refreshShowCopies(tmdbId, catalogue.seasonRows, catalogue.fetchedAt, signal);
       }
+      counts[written.state === "ok" ? "refreshed" : "gone"]++;
     }
   }));
   results.forEach((result, index) => {

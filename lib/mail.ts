@@ -33,7 +33,7 @@ async function reserveMailSlot() {
   }, { isolationLevel: "read committed" });
 }
 
-async function sendMail(message: { to: string; subject: string; text: string; html: string }) {
+export async function sendMail(message: { to: string; subject: string; text: string; html: string }) {
   const auth = mailConfig();
   if (!auth) {
     if (process.env.NODE_ENV === "production") {
@@ -41,17 +41,17 @@ async function sendMail(message: { to: string; subject: string; text: string; ht
     } else if (process.env.NODE_ENV === "development") {
       console.info(`MyTake mail\n${message.subject}\n\n${message.text}`);
     }
-    return;
+    return false;
   }
 
   try {
     if (!(await reserveMailSlot())) {
       console.error("MyTake daily mail cap reached");
-      return;
+      return false;
     }
   } catch {
     console.error("MyTake mail cap check failed");
-    return;
+    return false;
   }
 
   try {
@@ -65,8 +65,10 @@ async function sendMail(message: { to: string; subject: string; text: string; ht
       socketTimeout: SMTP_TIMEOUT_MS,
     });
     await transport.sendMail({ from: auth.user, ...message });
+    return true;
   } catch {
     console.error("MyTake mail delivery failed");
+    return false;
   }
 }
 
@@ -75,11 +77,11 @@ function emailLink(url: string, label: string) {
   return `<a href="${href}">${label}</a>`;
 }
 
-function sendAccountLink(to: string, url: string, { subject, label, ignore }: {
+async function sendAccountLink(to: string, url: string, { subject, label, ignore }: {
   subject: string; label: string; ignore: string;
 }) {
   const expiry = "This link works for 1 hour";
-  return sendMail({
+  await sendMail({
     to,
     subject,
     text: `${label}:\n${url}\n\n${expiry}.\n${ignore}.`,
@@ -103,11 +105,11 @@ export function sendVerificationEmail(to: string, url: string) {
   });
 }
 
-export function sendAccountExistsEmail(to: string, signInUrl: string, forgotPasswordUrl: string) {
+export async function sendAccountExistsEmail(to: string, signInUrl: string, forgotPasswordUrl: string) {
   const signIn = "Sign in";
   const reset = "Reset your password";
   const ignore = "If this wasn't you, you can ignore this email.";
-  return sendMail({
+  await sendMail({
     to,
     subject: "You already have a MyTake account",
     text: `${signIn}:\n${signInUrl}\n\n${reset}:\n${forgotPasswordUrl}\n\n${ignore}`,
@@ -115,11 +117,11 @@ export function sendAccountExistsEmail(to: string, signInUrl: string, forgotPass
   });
 }
 
-export function sendPasswordChangedEmail(to: string, changedAt: Date, source: "reset" | "change" = "reset") {
+export async function sendPasswordChangedEmail(to: string, changedAt: Date, source: "reset" | "change" = "reset") {
   const changed = `Your MyTake password was changed at ${changedAt.toISOString()} (UTC).`;
   const sessions = source === "change" ? "We signed you out on your other devices." : "We signed you out everywhere.";
   const help = "If this wasn't you, reset your password and reply to this email.";
-  return sendMail({
+  await sendMail({
     to,
     subject: "Your MyTake password was changed",
     text: `${changed}\n${sessions}\n\n${help}`,
