@@ -9,6 +9,7 @@ Instructions for coding agents in this repo. Only the exact commands and the got
 - **Build:** `npm run build`
 - **Tests:** `npm test`
 - **Run locally:** `npm run dev`
+- **AI app guide & proof clips:** `docs/app-guide.md` (offline test server, feature click paths, cross-screen checks, and proof-clip recipe; update when a screen or flow changes)
 
 ## Gotchas
 
