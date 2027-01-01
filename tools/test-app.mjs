@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { PGlite } from "@electric-sql/pglite";
 import { neonConfig, Pool } from "@neondatabase/serverless";
+import { createEmailVerificationToken } from "better-auth/api";
 import { hashPassword } from "better-auth/crypto";
 import { drizzle as neon } from "drizzle-orm/neon-serverless";
 import { drizzle } from "drizzle-orm/pglite";
@@ -68,6 +69,22 @@ async function createAccount(demo, library) {
   return demo ? { cookie } : { email, password, cookie };
 }
 
+/** An account that has signed up but not confirmed its email, with the link its email would carry. */
+async function createUnconfirmed() {
+  const id = randomUUID();
+  const email = `${id}@example.test`;
+  const password = randomBytes(16).toString("hex");
+  const hash = await hashPassword(password);
+  await db.transaction(async tx => {
+    await tx.insert(user).values({ id, name: "Tester", email, emailVerified: false });
+    await tx.insert(account).values({
+      id: randomUUID(), providerId: "credential", accountId: id, userId: id, password: hash,
+    });
+  });
+  const token = await createEmailVerificationToken(secret, email, undefined, 3600, { userId: id });
+  return { email, password, link: `/confirm-email#token=${token}` };
+}
+
 const control = createServer(async (req, res) => {
   function reply(status, data) {
     res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -77,12 +94,14 @@ const control = createServer(async (req, res) => {
     return reply(200, { unexpectedHosts, relayErrors: relay.errors.map(error => error.name) });
   }
   const demo = req.url === "/demos";
-  if (req.method !== "POST" || (!demo && req.url !== "/accounts")) return reply(404, {});
+  const unconfirmed = req.url === "/unconfirmed-accounts";
+  if (req.method !== "POST" || (!demo && !unconfirmed && req.url !== "/accounts")) return reply(404, {});
   let body = "";
   try {
     for await (const chunk of req.setEncoding("utf8")) body += chunk;
     const data = JSON.parse(body || "{}");
-    if (demo) z.strictObject({}).parse(data);
+    if (demo || unconfirmed) z.strictObject({}).parse(data);
+    if (unconfirmed) return reply(200, await createUnconfirmed());
     const { entries } = input.parse(demo ? { entries: [
       { mediaType: "movie", tmdbId: 980001, status: "watched", rating: 85 },
       { mediaType: "tv", tmdbId: 980003, status: "watching" },

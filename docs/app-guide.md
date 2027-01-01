@@ -29,6 +29,11 @@ Wait for `Ready http://127.0.0.1:3310 control http://127.0.0.1:3311`.
   curl -sS -X POST http://127.0.0.1:3311/demos -H 'Content-Type: application/json' -d '{}'
   ```
   Returns `{ cookie }` with a pre-seeded demo library.
+- **Signed up, email not confirmed yet:**
+  ```bash
+  curl -sS -X POST http://127.0.0.1:3311/unconfirmed-accounts -H 'Content-Type: application/json' -d '{}'
+  ```
+  Returns `{ email, password, link }`; open `link` on the app's origin to confirm.
 - **Check for hidden server errors at the end of a run:**
   ```bash
   curl -sS http://127.0.0.1:3311/problems
