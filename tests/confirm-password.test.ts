@@ -116,7 +116,7 @@ test.each(["missing credential", "long password"])("confirmation refuses a %s", 
 test("after reset only the new password signs in and the older link gives no session", async () => {
   const { email, token } = await signUp();
   const signIn = (candidate: string) => send("sign-in/email", { email, password: candidate });
-  expect((await signIn(password)).status).toBe(403);
+  expect((await signIn(password)).status).toBe(401);
   await drainAfter();
   const reset = await mailedToken("request-password-reset", { email });
   const newPassword = "changed fixture password";

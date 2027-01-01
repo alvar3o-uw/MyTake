@@ -101,6 +101,16 @@ export function createAuth(schedule: Scheduler = after) {
     logger: { log: logAuth },
     // Better Call logs uncaught errors directly unless they propagate to our handler.
     onAPIError: { throw: true },
+    hooks: {
+      after: createAuthMiddleware(async ({ path, context }) => {
+        const error = context.returned;
+        if (path === signIn.path && error instanceof APIError && error.body?.code === BASE_ERROR_CODES.EMAIL_NOT_VERIFIED.code) {
+          // Dispatch keeps the endpoint status when a hook throws a replacement error.
+          const refusal = APIError.from("UNAUTHORIZED", BASE_ERROR_CODES.INVALID_EMAIL_OR_PASSWORD);
+          return Response.json(refusal.body, { status: refusal.statusCode, statusText: refusal.status.toString() });
+        }
+      }),
+    },
     trustedOrigins: [authOrigin(baseURL)!],
     database: drizzleAdapter(getDb(), { ...adapterConfig, transaction: true }),
     emailAndPassword: {
