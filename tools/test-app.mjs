@@ -47,20 +47,27 @@ const pool = new Pool({ connectionString });
 pool.on("error", error => relay.errors.push(error));
 const db = neon(pool);
 
-async function createAccount(demo, library) {
+async function newLogin() {
   const id = randomUUID();
-  const email = demo ? `demo-${id}@demo.invalid` : `${id}@example.test`;
-  const password = demo ? undefined : randomBytes(16).toString("hex");
-  const hash = password && await hashPassword(password);
+  const password = randomBytes(16).toString("hex");
+  return { id, email: `${id}@example.test`, password, hash: await hashPassword(password) };
+}
+
+async function insertUser(tx, { id, email, hash }, fields) {
+  await tx.insert(user).values({ id, name: "Tester", email, ...fields });
+  if (hash) await tx.insert(account).values({
+    id: randomUUID(), providerId: "credential", accountId: id, userId: id, password: hash,
+  });
+}
+
+async function createAccount(demo, library) {
+  const demoId = randomUUID();
+  const login = demo ? { id: demoId, email: `demo-${demoId}@demo.invalid` } : await newLogin();
+  const { id, email, password } = login;
   const token = randomUUID();
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
   await db.transaction(async tx => {
-    await tx.insert(user).values({
-      id, name: demo ? "Demo" : "Tester", email, emailVerified: true, demoExpiresAt: demo ? expiresAt : null,
-    });
-    if (hash) await tx.insert(account).values({
-      id: randomUUID(), providerId: "credential", accountId: id, userId: id, password: hash,
-    });
+    await insertUser(tx, login, { emailVerified: true, ...(demo && { name: "Demo", demoExpiresAt: expiresAt }) });
     if (library.length) await tx.insert(entries).values(library.map(entry => ({ ...entry, userId: id })));
     await tx.insert(session).values({ id: randomUUID(), token, userId: id, expiresAt, ipAddress: "" });
   });
@@ -71,16 +78,9 @@ async function createAccount(demo, library) {
 
 /** An account that has signed up but not confirmed its email, with the link its email would carry. */
 async function createUnconfirmed() {
-  const id = randomUUID();
-  const email = `${id}@example.test`;
-  const password = randomBytes(16).toString("hex");
-  const hash = await hashPassword(password);
-  await db.transaction(async tx => {
-    await tx.insert(user).values({ id, name: "Tester", email, emailVerified: false });
-    await tx.insert(account).values({
-      id: randomUUID(), providerId: "credential", accountId: id, userId: id, password: hash,
-    });
-  });
+  const login = await newLogin();
+  const { id, email, password } = login;
+  await db.transaction(tx => insertUser(tx, login, { emailVerified: false }));
   const token = await createEmailVerificationToken(secret, email, undefined, 3600, { userId: id });
   return { email, password, link: `/confirm-email#token=${token}` };
 }

@@ -1,6 +1,7 @@
 import { drainAfter } from "./helpers/after";
 import { randomBytes, randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
+import { hashPassword } from "better-auth/crypto";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -101,6 +102,10 @@ test.each(["missing credential", "long password"])("confirmation refuses a %s", 
     await pg.query('DELETE FROM account WHERE user_id = (SELECT id FROM "user" WHERE email = $1)', [email]);
   }
   const candidate = reason === "long password" ? "a".repeat(129) : password;
+  if (reason === "long password") { // the right password, and still refused for its length
+    await pg.query('UPDATE account SET password = $2 WHERE user_id = (SELECT id FROM "user" WHERE email = $1)',
+      [email, await hashPassword(candidate)]);
+  }
   const response = await send("confirm-email", { token, password: candidate });
   expect(response.status).toBe(400);
   expect(await response.json()).toMatchObject({ code: "INVALID_PASSWORD" });
