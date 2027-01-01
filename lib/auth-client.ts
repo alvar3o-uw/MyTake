@@ -17,8 +17,8 @@ export const deleteUser = client.deleteUser;
 
 /** Confirm an email with its link's token (F3b AC5–AC7), our own endpoint, so through the client's fetch: errors come
  *  back as `{ data, error }` like the other calls. */
-export function confirmEmail({ token }: { token: string }) {
-  return client.$fetch<{ status: "confirmed" | "already-confirmed" }>("/confirm-email", { method: "POST", body: { token } });
+export function confirmEmail({ token, password }: { token: string; password?: string }) {
+  return client.$fetch<{ status: "confirmed" | "already-confirmed" }>("/confirm-email", { method: "POST", body: { token, password } });
 }
 
 /** Who is signed in right now, read from the database rather than the session cookie's cached copy. */
