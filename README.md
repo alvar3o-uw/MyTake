@@ -1,6 +1,7 @@
 # MyTake
 
 [![check](https://github.com/alvar3o-uw/MyTake/actions/workflows/check.yml/badge.svg)](https://github.com/alvar3o-uw/MyTake/actions/workflows/check.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 A public web tracker for films, TV shows, and anime with **0.0–10.0 (0.1 step)** ratings and short takes.
 
