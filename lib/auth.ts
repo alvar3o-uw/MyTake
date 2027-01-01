@@ -78,11 +78,15 @@ export function createAuth(schedule: Scheduler = after) {
     if (!isDemoAccount(user)) schedule(send);
   }
 
-  function scheduleAccountEmail(user: MailRecipient & { id: string }, send: () => Promise<void>) {
+  function scheduleAccountEmail(
+    user: MailRecipient & { id: string },
+    operation: "confirm-email" | "password-change",
+    send: () => Promise<void>,
+  ) {
     scheduleEmail(user, async () => {
       let count: number;
       try {
-        ({ count } = await countAccountOperation(user.id, "confirm-email", 3_600_000));
+        ({ count } = await countAccountOperation(user.id, operation, 3_600_000));
       } catch {
         console.error("MyTake account email rate limit failed");
         return;
@@ -103,7 +107,7 @@ export function createAuth(schedule: Scheduler = after) {
       enabled: true,
       requireEmailVerification: true,
       async onExistingUserSignUp({ user }) {
-        scheduleAccountEmail(user, () => sendAccountExistsEmail(
+        scheduleAccountEmail(user, "confirm-email", () => sendAccountExistsEmail(
           user.email, new URL("/sign-in", baseURL).href, new URL("/forgot-password", baseURL).href,
         ));
       },
@@ -137,7 +141,7 @@ export function createAuth(schedule: Scheduler = after) {
       autoSignInAfterVerification: true,
       expiresIn: 3_600,
       async sendVerificationEmail({ user, token }) {
-        scheduleAccountEmail(user, () => {
+        scheduleAccountEmail(user, "confirm-email", () => {
           const url = new URL("/confirm-email", baseURL);
           url.hash = new URLSearchParams({ token }).toString();
           return sendVerificationEmail(user.email, url.href);
@@ -427,7 +431,7 @@ export function createAuth(schedule: Scheduler = after) {
           const { email } = user;
           const changedAt = new Date();
           try {
-            scheduleEmail(user, () => sendPasswordChangedEmail(email, changedAt, "change"));
+            scheduleAccountEmail(user, "password-change", () => sendPasswordChangedEmail(email, changedAt, "change"));
           } catch {
             console.error("MyTake password change notice scheduling failed");
           }
