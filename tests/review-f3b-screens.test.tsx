@@ -23,6 +23,7 @@ const brokenHeading = "This link is broken or has expired";
 const tokenFor = (email: string) => `header.${Buffer.from(JSON.stringify({ email })).toString("base64url")}.signature`;
 const refused = (status: number, code: string) => ({ data: null, error: { status, code, statusText: "", message: "Refused" } });
 const confirmButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Confirm Email" });
+const typePassword = (value: string) => fireEvent.change(screen.getByLabelText("Password"), { target: { value } });
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -54,7 +55,10 @@ test.each(["missing", "rejected"])("a signed-in visitor can sign out to recover 
   confirm.mockResolvedValue(refused(401, "TOKEN_EXPIRED"));
   const user = userEvent.setup();
   await openConfirm(link === "rejected" ? tokenFor(firstEmail) : undefined, otherEmail);
-  if (link === "rejected") await user.click(confirmButton());
+  if (link === "rejected") {
+    typePassword("a password");
+    await user.click(confirmButton());
+  }
 
   await screen.findByRole("heading", { name: brokenHeading });
   expect(screen.getByText(`You're signed in as ${otherEmail}. Sign out to sign in and get a new link.`)).toBeTruthy();
@@ -70,6 +74,7 @@ test("another link keeps confirmation busy until the first POST succeeds and rel
   const reply = Promise.withResolvers<Awaited<ReturnType<typeof confirmEmail>>>();
   confirm.mockReturnValueOnce(reply.promise).mockResolvedValue(refused(500, "INTERNAL_SERVER_ERROR"));
   await openConfirm(tokenFor(firstEmail), otherEmail);
+  typePassword("a password");
   fireEvent.click(confirmButton());
 
   openAnother(tokenFor(secondEmail));
@@ -87,6 +92,7 @@ test.each([400, 401, 429, 500, "network"])("a %s failure releases confirmation t
   const reply = Promise.withResolvers<Awaited<ReturnType<typeof confirmEmail>>>();
   confirm.mockReturnValueOnce(reply.promise);
   await openConfirm(tokenFor(firstEmail), otherEmail);
+  typePassword("a password");
   fireEvent.click(confirmButton());
 
   const second = tokenFor(secondEmail);
@@ -104,8 +110,9 @@ test.each([400, 401, 429, 500, "network"])("a %s failure releases confirmation t
   expect(confirmButton().disabled).toBe(false);
 
   confirm.mockResolvedValue({ data: { status: "confirmed" }, error: null });
+  typePassword("second password");
   fireEvent.click(confirmButton());
-  expect(confirm).toHaveBeenLastCalledWith({ token: second });
+  expect(confirm).toHaveBeenLastCalledWith({ token: second, password: "second password" });
 });
 
 test("the two broken-link recovery hit areas have at least 8px vertical clearance", async () => {

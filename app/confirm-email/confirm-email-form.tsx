@@ -2,14 +2,16 @@
 
 import { UserRound } from "lucide-react";
 import Link from "next/link";
-import { use, useEffect, useRef, useState, type FormEvent } from "react";
+import { use, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { focusOnArrival, takeToken } from "@/app/_site/email-link";
-import { Submit, TOO_MANY } from "@/app/_site/form-parts";
+import { Field, Submit, TOO_MANY } from "@/app/_site/form-parts";
 import { spinnerGone } from "@/app/library/hooks";
 import { SignOutButton } from "@/app/library/sign-out-button";
 import { confirmEmail } from "@/lib/auth-client";
 
+const NO_PASSWORD = "Enter your password";
+const WRONG_PASSWORD = "That's not the password you signed up with.";
 const CANT_CONFIRM = "Couldn't confirm your email. Check your connection and try again.";
 
 /** The email a token confirms, from its public payload (`header.payload.signature`, base64url JSON); null when the
@@ -27,23 +29,37 @@ function emailIn(token: string) {
 }
 
 /** Confirm an email from its link (F3b AC5–AC7): the token comes from the URL fragment and stays in memory; the page
- *  names the email and, when another account is signed in here, says confirming switches to it; nothing is sent
- *  until "Confirm email" is clicked, then a full page load of the library or sign-in. A link the browser can't read,
- *  or the server refuses, shows the broken state. `signedInAs` is the server's read of who is signed in. */
+ *  names the email, asks for the password chosen at sign-up and, when another account is signed in here, says
+ *  confirming switches to it; nothing is sent until "Confirm Email" is clicked, then a full page load of the library
+ *  or sign-in. A wrong password keeps the page and its link; a link the browser can't read, or the server refuses,
+ *  shows the broken state. `signedInAs` is the server's read of who is signed in. */
 export function ConfirmEmailForm({ signedInAs }: { signedInAs: Promise<string | null> }) {
   const other = use(signedInAs);
+  const id = useId();
   const [token, setToken] = useState<string | null>(); // undefined until the fragment is read, null if it had none
   const [broken, setBroken] = useState(false);
+  const [password, setPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string>();
   const [alert, setAlert] = useState<string>();
   const [busy, setBusy] = useState(false);
   const read = useRef(false);
   const inFlight = useRef(false);
   const queuedToken = useRef<string | null | undefined>(undefined);
+  const passwordRef = useRef<HTMLInputElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
 
+  // A flagged password clears its error once there's something typed; a new problem waits for a submit.
+  function edit(value: string) {
+    setPassword(value);
+    if (value) setPasswordError(undefined);
+  }
+
+  // A link starts clean: a password typed for another one goes with it.
   function showLink(next: string | null) {
     setToken(next);
     setBroken(false);
+    setPassword("");
+    setPasswordError(undefined);
     setAlert(undefined);
     setBusy(false);
   }
@@ -67,25 +83,37 @@ export function ConfirmEmailForm({ signedInAs }: { signedInAs: Promise<string | 
   async function confirm(event: FormEvent<HTMLFormElement>, sent: string) {
     event.preventDefault();
     if (inFlight.current) return;
+    if (!password) {
+      flushSync(() => {
+        setPasswordError(NO_PASSWORD);
+        setAlert(undefined);
+      });
+      passwordRef.current?.focus();
+      return;
+    }
+
     inFlight.current = true;
+    setPasswordError(undefined);
     setAlert(undefined);
     setBusy(true);
     const since = Date.now();
 
     let status = 0;
+    let code: string | undefined;
     try {
-      const { data, error } = await confirmEmail({ token: sent });
+      const { data, error } = await confirmEmail({ token: sent, password });
       if (!error) {
         // A full page load, busy until it lands: the session cookie may now be another account's, so no screen this
         // tab has cached may show. Already confirmed means no session: sign in.
         window.location.replace(data.status === "confirmed" ? "/library?verified=1" : "/sign-in?verified=1");
         return;
       }
-      status = error.status;
+      ({ status, code } = error);
     } catch {
       // No answer from the server: status 0.
     }
-    const rejectedLink = status === 400 || status === 401;
+    const wrongPassword = status === 400 && code === "INVALID_PASSWORD";
+    const rejectedLink = !wrongPassword && (status === 400 || status === 401);
     if (rejectedLink && queuedToken.current === undefined) {
       await spinnerGone(since); // the broken state replaces the form, spinner and all
     }
@@ -98,10 +126,11 @@ export function ConfirmEmailForm({ signedInAs }: { signedInAs: Promise<string | 
     }
     flushSync(() => {
       setBusy(false);
-      if (rejectedLink) setBroken(true);
+      if (wrongPassword) setPasswordError(WRONG_PASSWORD);
+      else if (rejectedLink) setBroken(true);
       else setAlert(status === 429 ? TOO_MANY : CANT_CONFIRM);
     });
-    alertRef.current?.focus();
+    (wrongPassword ? passwordRef : alertRef).current?.focus();
   }
 
   // Until the fragment is read (the server's HTML, then the first paint), only the heading shows: never the broken
@@ -130,9 +159,10 @@ export function ConfirmEmailForm({ signedInAs }: { signedInAs: Promise<string | 
 
   const switching = other !== null && other.toLowerCase() !== email.toLowerCase();
   return (
-    <form className="auth-form" onSubmit={(event) => confirm(event, token)} noValidate>
+    // method="post": a submit before the page's JavaScript runs never puts a password in the URL.
+    <form className="auth-form" method="post" onSubmit={(event) => confirm(event, token)} noValidate>
       <p className="auth-done-line">
-        Confirm <span className="auth-done-email">{email}</span> to finish signing up.
+        Enter the password you signed up with to confirm <span className="auth-done-email">{email}</span>.
       </p>
       {switching && (
         <p className="site-notice auth-switch">
@@ -140,8 +170,23 @@ export function ConfirmEmailForm({ signedInAs }: { signedInAs: Promise<string | 
           <span>You&apos;re signed in as {other}. Confirming signs you in as {email} instead.</span>
         </p>
       )}
+      <Field
+        ref={passwordRef}
+        id={`${id}-password`}
+        label="Password"
+        error={passwordError}
+        name="password"
+        type="password"
+        autoComplete="current-password"
+        value={password}
+        readOnly={busy}
+        onChange={(event) => edit(event.target.value)}
+      />
       {alert && <p ref={alertRef} role="alert" tabIndex={-1} className="auth-alert">{alert}</p>}
       <Submit busy={busy}>Confirm Email</Submit>
+      <p className="auth-done-line">
+        Didn&apos;t choose a password? <Link className="site-link" href="/forgot-password">Set a new one.</Link>
+      </p>
     </form>
   );
 }

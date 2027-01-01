@@ -82,6 +82,7 @@ const confirmPost = "**/api/auth/confirm-email";
 const holdConfirm = { url: confirmPost, hold: true };
 // The form appears only after the fragment has been read and the session check resolves.
 const confirmReady = { waitFor: submitButton };
+const fillSignUpPassword = { fill: ['input[name="password"]', "the sign-up password"] };
 
 // F4 slice 4's helper: search, pick and add a title (Enter in the rating field submits; at 375 next dev's badge sits
 // over the sheet's "Add to Library"), then wait out the save and the panel's exit. The add clears the Add field, so
@@ -411,15 +412,15 @@ const states = [
     name: "confirm-email",
     route: confirmLink,
     mock: [holdConfirm], // the probe's click
-    steps: [confirmReady],
-    ready: { text: "to finish signing up." },
+    steps: [confirmReady, fillSignUpPassword],
+    ready: { text: "Enter the password you signed up with to confirm" },
     probe: { selector: submitButton, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },
   {
     name: "confirm-email-confirming",
     route: confirmLink,
     mock: [holdConfirm],
-    steps: [confirmReady, submit, spinner],
+    steps: [confirmReady, fillSignUpPassword, submit, spinner],
     ready: { selector: 'main button[aria-busy="true"]' },
   },
   { name: "confirm-email-broken", route: "/confirm-email", ready: { text: "This link is broken or has expired" } },
@@ -427,15 +428,22 @@ const states = [
     name: "confirm-email-expired",
     route: confirmLink,
     mock: [authAt("confirm-email", 401, { code: "TOKEN_EXPIRED", message: "Token expired" })],
-    steps: [confirmReady, submit],
+    steps: [confirmReady, fillSignUpPassword, submit],
     ready: { text: "This link is broken or has expired" },
   },
   {
     name: "confirm-email-failed",
     route: confirmLink,
     mock: [{ url: confirmPost, status: 500, body: "Internal Server Error", contentType: "text/plain" }],
-    steps: [confirmReady, submit],
+    steps: [confirmReady, fillSignUpPassword, submit],
     ready: { text: "Couldn't confirm your email. Check your connection and try again." },
+  },
+  {
+    name: "confirm-email-wrong-password",
+    route: confirmLink,
+    mock: [authAt("confirm-email", 400, { code: "INVALID_PASSWORD", message: "Invalid password" })],
+    steps: [confirmReady, fillPassword, submit],
+    ready: { text: "That's not the password you signed up with." },
   },
 
   // ---- F3 slice 4, signed in, through tools/ui-session.mjs's proxy (http://127.0.0.1:3100, like the library's):
