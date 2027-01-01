@@ -105,14 +105,14 @@ function inEntryTransaction<T>(
 
 type StoredEntry = typeof entries.$inferSelect;
 export type Entry = Omit<StoredEntry, "sweepNewSeason" | keyof FavouriteFields>;
-export type LibraryEntry = Entry & { title: CatalogTitle | null };
+export type LibraryEntry = Entry & { lookupLimit?: DemoLookupLimited; title: CatalogTitle | null };
 type ProgressLabel = "Caught up" | "New episode" | "New season" | null;
 type ShowCardExtra = { kind: "favourite-episode"; label: string }
   | { kind: "favourite-season"; seasonNumber: number }
   | { kind: "top-rated-episode"; seasonNumber: number; episodeNumber: number; rating: number }
   | { kind: "top-rated-season"; seasonNumber: number; rating: number };
 export type LibraryListItem = LibraryEntry & { progress: string | null; progressLabel: ProgressLabel; showExtras?: ShowCardExtra[] };
-export type LibraryListing<Item = LibraryListItem> = { items: Item[]; total: number; page: number; pageCount: number };
+export type LibraryListing<Item = LibraryListItem> = { lookupLimit?: DemoLookupLimited; items: Item[]; total: number; page: number; pageCount: number };
 type StoredTitle = typeof titles.$inferSelect;
 type SampleEntry = Pick<Entry, "mediaType" | "tmdbId" | "status" | "rating" | "take">;
 export type SearchResult = CatalogTitle & { logged: boolean; entryId: string | null };
@@ -167,16 +167,20 @@ async function resolveTitle<T extends TitleReference>(entry: T) {
 }
 
 export async function getEntry(id: string): Promise<LibraryEntry | null> {
-  const userId = await requireUserId();
+  const viewer = await requireUser();
+  const userId = viewer.id;
+  const budget = readBudget(viewer);
   if (!entryKey.safeParse({ id }).success) return null;
   const read = () => getDb().select(libraryColumns).from(entries).leftJoin(titles, titleJoin)
     .where(ownedEntry(userId, id));
   let [row] = await read();
   if (row && !row.title) {
-    await fillMissingTitles([{ mediaType: row.entry.mediaType, tmdbId: row.entry.tmdbId }]);
+    await fillMissingTitles([{ mediaType: row.entry.mediaType, tmdbId: row.entry.tmdbId }], getDb(), undefined, budget.beforeFetch);
     [row] = await read();
   }
-  return row ? libraryEntry(row, titleExpiryCutoff()) : null;
+  if (!row) return null;
+  const entry = libraryEntry(row, titleExpiryCutoff());
+  return budget.refusal ? { ...entry, lookupLimit: budget.refusal } : entry;
 }
 
 const byName = new Intl.Collator("en", { sensitivity: "base" });
@@ -231,8 +235,9 @@ type VisibleTick = { tmdbEpisodeId: number; seasonNumber: number; episodeNumber:
 export type TickObservation = { tmdbEpisodeId: number; tick: VisibleTick | null; observedAt: Date | null };
 
 type ShowSeasonList = { seasonNumber: number; episodes: ShowEpisode[]; unavailable: boolean; fetchedAt: Date | null };
-export type ShowSeasonRead = ShowSeasonList & EntryObservation & { watchlistAt?: Date; coverage: TickObservation[]; seasonCount: number | null; seasonCountAt: Date | null; seasonRating?: SeasonRatingObservation };
+export type ShowSeasonRead = ShowSeasonList & EntryObservation & { lookupLimit?: DemoLookupLimited; watchlistAt?: Date; coverage: TickObservation[]; seasonCount: number | null; seasonCountAt: Date | null; seasonRating?: SeasonRatingObservation };
 export type ShowRead = {
+  lookupLimit?: DemoLookupLimited;
   header: LibraryEntry;
   seasons: (RatedShowSeason & { airedCount: number | null })[];
   specials: RatedShowSeason | null;
@@ -274,6 +279,11 @@ export async function getShowTitle(id: string): Promise<string | null> {
   if (!session || !entryKey.safeParse({ id }).success) return null;
   const [row] = await readShowEntry(getDb(), ownedShow(session.user.id, id));
   return row ? readTitle(row.title, titleExpiryCutoff())?.name ?? null : null;
+}
+
+function readShowCatalog(tmdbId: number, budget: ReturnType<typeof readBudget>, titleVersion?: string) {
+  if (!budget.beforeFetch && !titleVersion) return availableFromTmdb(getShowCatalog(tmdbId));
+  return availableFromTmdb(getShowCatalog(tmdbId, true, titleVersion, budget.beforeFetch));
 }
 
 async function availableFromTmdb<T>(load: Promise<T>) {
@@ -400,14 +410,15 @@ export async function getShow(id: string): Promise<ShowRead | null> {
   if (!candidate) return null;
 
   const { tmdbId } = candidate.entry;
+  const budget = readBudget(owner);
   const [cached] = await Promise.all([
-    availableFromTmdb(getShowCatalog(tmdbId)),
-    readTitle(candidate.title, titleExpiryCutoff()) ? undefined : fillMissingTitles([{ mediaType: "tv", tmdbId }]),
+    readShowCatalog(tmdbId, budget),
+    readTitle(candidate.title, titleExpiryCutoff()) ? undefined : fillMissingTitles([{ mediaType: "tv", tmdbId }], db, undefined, budget.beforeFetch),
   ]);
   const title = candidate.title;
   // Keep the newer catalogue shared across reads until the original cache catches up.
   const catalogue = cached && title?.checkedAt && catalogueLagsTitle(airedTicks(cached.lists), title)
-    ? await availableFromTmdb(getShowCatalog(tmdbId, true, title.checkedAt.toISOString())) ?? cached
+    ? await readShowCatalog(tmdbId, budget, title.checkedAt.toISOString()) ?? cached
     : cached;
 
   return inEntryTransaction(db, owner, async (tx) => {
@@ -476,6 +487,7 @@ export async function getShow(id: string): Promise<ShowRead | null> {
     const unavailable = !catalogue || (!complete && !lists.length);
     return {
       header, seasons, specials, openSeason, ticks, progress, nextEpisode, seasonCount,
+      ...(budget.refusal && { lookupLimit: budget.refusal }),
       seasonCountAt: useTitleSummary ? row.title?.refreshedAt ?? null : catalogue?.fetchedAt ?? null,
       coverage: [...coverage.values()], catalogueAt: catalogue?.fetchedAt ?? null,
       completeAt: complete ? regular.reduce((oldest, list) => list.fetchedAt < oldest ? list.fetchedAt : oldest, catalogue.fetchedAt) : null,
@@ -494,11 +506,13 @@ export async function getShow(id: string): Promise<ShowRead | null> {
 
 /** Loads an owned show's episode lists into the shared TMDB cache ahead of its page; false when it isn't theirs. */
 export async function warmShow(id: string) {
-  const userId = await requireUserId();
+  const viewer = await requireUser();
+  const userId = viewer.id;
+  const budget = readBudget(viewer);
   if (!entryKey.safeParse({ id }).success) return false;
   const [row] = await getDb().select({ tmdbId: entries.tmdbId }).from(entries).where(ownedShow(userId, id));
   if (!row) return false;
-  await availableFromTmdb(getShowCatalog(row.tmdbId));
+  await readShowCatalog(row.tmdbId, budget);
   return true;
 }
 
@@ -512,15 +526,17 @@ export async function getShowSeason(id: string, seasonNumber: number): Promise<S
   const [candidate] = await db.select().from(entries).where(match);
   if (!candidate) return null;
   const { tmdbId } = candidate;
-  const summary = await availableFromTmdb(getShowSeasonSummary(tmdbId));
+  const budget = readBudget(owner);
+  const summary = await availableFromTmdb(getShowSeasonSummary(tmdbId, budget.beforeFetch));
   let list: SeasonEpisodes | null | undefined;
   let seasonCount = summary?.seasons.filter(season => season.seasonNumber >= 1).length ?? null;
   let seasonCountAt = summary?.fresh?.fetchedAt ?? null;
   if (summary) {
     const season = summary.seasons.find((season) => season.seasonNumber === seasonNumber);
     if (!season) return null;
-    if (summary.fresh) list = await availableFromTmdb(getSeasonEpisodes(tmdbId, season));
-    else {
+    if (summary.fresh || budget.beforeFetch) {
+      list = await availableFromTmdb(getSeasonEpisodes(tmdbId, season, budget.beforeFetch));
+    } else {
       const catalogue = await availableFromTmdb(getShowCatalog(tmdbId, false));
       if (catalogue) {
         list = catalogue.lists.find(season => season.seasonNumber === seasonNumber);
@@ -538,7 +554,10 @@ export async function getShowSeason(id: string, seasonNumber: number): Promise<S
       headerRevision: entry.headerRevision, rating: entry.rating, take: entry.take,
       ...(entry.status === "watchlist" ? { watchlistAt: entry.updatedAt } : {}),
     };
-    if (!list) return { ...revision, episodes: [], unavailable: true, fetchedAt: null, coverage: [], seasonCount, seasonCountAt };
+    if (!list) return {
+      ...revision, ...(budget.refusal && { lookupLimit: budget.refusal }),
+      episodes: [], unavailable: true, fetchedAt: null, coverage: [], seasonCount, seasonCountAt,
+    };
     await correctShowCopies(tx, match, [list]);
     const cutoff = titleExpiryCutoff();
     const { ticks, ratings, coverage, readAt } = await readShowTicks(tx, entry, cutoff);
@@ -679,8 +698,9 @@ export async function getEpisodeNames<Row extends EpisodeLookup>(
   }
   // One cached full-show read per show (debate O4): it also warms the show page.
   const shows = [...new Set([...seasons.values()].map(({ tmdbId }) => tmdbId))];
+  const { beforeFetch } = readBudget(await requireUser());
   const catalogues = await withinLibraryBudget(shows, (tmdbId) =>
-    getShowEpisodeLists(tmdbId, { cached: true }).catch(() => []), () => []);
+    getShowEpisodeLists(tmdbId, { cached: true, beforeFetch }).catch(() => []), () => []);
   const byShow = new Map(shows.map((tmdbId, index) => [tmdbId, catalogues[index]]));
   const bySeason = new Map([...seasons].map(([key, { tmdbId, seasonNumber }]) => [
     key, byShow.get(tmdbId)?.find((list) => list.seasonNumber === seasonNumber)?.episodes ?? [],
@@ -741,7 +761,9 @@ function showCardExtras(
 }
 
 export async function listLibrary(query: LibraryQuery, schedule: Scheduler = after): Promise<LibraryListing> {
-  const userId = await requireUserId();
+  const viewer = await requireUser();
+  const userId = viewer.id;
+  const budget = readBudget(viewer);
   const db = getDb();
   const owner = eq(entries.userId, userId);
   const missing = (reader: Pick<typeof db, "select">) =>
@@ -803,7 +825,11 @@ export async function listLibrary(query: LibraryQuery, schedule: Scheduler = aft
   const first = await read();
   let listing = first.listing;
   let deferMissing = false;
-  if (first.hasMissing) {
+  if (first.hasMissing && budget.beforeFetch) {
+    // Reserve on a committed connection before fetching, outside the library fill transaction.
+    await fillMissingTitles(await missing(db), db, undefined, budget.beforeFetch);
+    ({ listing } = await read());
+  } else if (first.hasMissing) {
     let waitingForLock = false;
     try {
       await inTransaction(db, async (tx) => {
@@ -820,8 +846,8 @@ export async function listLibrary(query: LibraryQuery, schedule: Scheduler = aft
     }
     ({ listing } = await read());
   }
-  refreshTitles(userId, schedule, deferMissing);
-  return listing;
+  refreshTitles(userId, schedule, deferMissing, budget.beforeFetch);
+  return budget.refusal ? { ...listing, lookupLimit: budget.refusal } : listing;
 }
 
 export async function entryPage(query: LibraryQuery, entryId: string) {
@@ -908,9 +934,23 @@ class DemoLookupLimitError extends Error {
   }
 }
 
-async function reserveProgressLookup() {
-  const retryAfter = await reserveDemoLookup();
+async function reserveTitleLookup() {
+  const retryAfter = await reserveDemoLookup().catch(() => 60);
   if (retryAfter > 0) throw new DemoLookupLimitError(retryAfter);
+}
+
+function readBudget(owner: EntryOwner) {
+  let refusal: DemoLookupLimited | undefined;
+  async function reserve() {
+    try {
+      await reserveTitleLookup();
+    } catch (error) {
+      if (!(error instanceof DemoLookupLimitError)) throw error;
+      refusal = demoLookupLimited(error.retryAfter);
+      throw new TmdbError("unavailable");
+    }
+  }
+  return { beforeFetch: owner.demoExpiresAt ? reserve : undefined, get refusal() { return refusal; } };
 }
 
 async function readDemoAdds(db: Pick<ReturnType<typeof getDb>, "select">, userId: string) {
@@ -938,30 +978,35 @@ export async function addEntry(input: unknown): Promise<EntryResult | typeof dem
   const [existing] = await db.select().from(entries).where(match);
   if (existing) return { ok: true, entry: existing };
   if (owner.demoExpiresAt) {
-    if (await readDemoAdds(db, userId) >= DEMO_ADD_LIMIT) return demoAddLimitReached;
-    const retryAfter = await reserveDemoLookup();
-    if (retryAfter > 0) {
-      return demoLookupLimited(retryAfter);
+    const used = await readDemoAdds(db, userId).catch(() => null);
+    if (used === null) return demoLookupLimited(60);
+    if (used >= DEMO_ADD_LIMIT) return demoAddLimitReached;
+  } else {
+    try {
+      await enforceAccountLimit(userId, "add", db);
+    } catch (error) {
+      if (error instanceof RateLimitError) return demoLookupLimited(error.retryAfterSeconds);
+      if (error instanceof RateLimitUnavailableError) return demoLookupLimited(60);
+      throw error;
     }
   }
 
+  const beforeFetch = owner.demoExpiresAt ? reserveTitleLookup : undefined;
   let checkedTitle;
   let copies: TickCopy[] = [];
   try {
+    // Adds always verify the title live. Reserve separately for each missing episode batch.
+    if (beforeFetch) await beforeFetch();
     checkedTitle = await checkTitle(mediaType, tmdbId);
+    if (mediaType === "tv" && parsed.data.status === "watched") {
+      copies = airedTicks(await getShowEpisodeLists(tmdbId, { beforeFetch }));
+    }
   } catch (error) {
+    if (error instanceof DemoLookupLimitError) return demoLookupLimited(error.retryAfter);
     if (error instanceof TmdbError) {
-      return { ok: false, error: error.code === "not-found" ? "title-not-found" : "title-unavailable" };
+      return { ok: false, error: !checkedTitle && error.code === "not-found" ? "title-not-found" : "title-unavailable" };
     }
     throw error;
-  }
-  if (mediaType === "tv" && parsed.data.status === "watched") {
-    try {
-      copies = airedTicks(await getShowEpisodeLists(tmdbId));
-    } catch (error) {
-      if (error instanceof TmdbError) return { ok: false, error: "title-unavailable" };
-      throw error;
-    }
   }
 
   return inEntryTransaction(db, owner, async (tx) => {
@@ -1049,7 +1094,7 @@ async function saveEntryChanges(
   const db = getDb();
   const userId = owner.id;
   const match = showOnly ? ownedShow(userId, id) : ownedEntry(userId, id)!;
-  const beforeFetch = owner.demoExpiresAt ? reserveProgressLookup : undefined;
+  const beforeFetch = owner.demoExpiresAt ? reserveTitleLookup : undefined;
   const needsWatchedEpisodes = (entry: Entry) =>
     entry.mediaType === "tv" && status === "watched" && entry.status !== "watched";
   let candidate: StoredEntry | undefined;
@@ -1145,7 +1190,7 @@ type ProgressChange =
   | { kind: "favourite-season"; season: SeasonEpisodes; progressRevision?: number };
 
 async function resolveProgressChange(
-  tmdbId: number, { operation, input }: ShowProgressInput, beforeFetch?: typeof reserveProgressLookup,
+  tmdbId: number, { operation, input }: ShowProgressInput, beforeFetch?: typeof reserveTitleLookup,
 ): Promise<ProgressChange | null> {
   const { seasonNumber } = input;
   if (operation === "untick-from") {
@@ -1227,7 +1272,7 @@ async function changeShowProgress(operation: ShowProgressInput["operation"], inp
 
 async function performShowProgress(operation: ShowProgressInput["operation"], input: unknown): Promise<ProgressResult> {
   const owner = await requireUser();
-  const beforeFetch = owner.demoExpiresAt ? reserveProgressLookup : undefined;
+  const beforeFetch = owner.demoExpiresAt ? reserveTitleLookup : undefined;
   const userId = owner.id;
   const parsed = showProgressInput.safeParse({ operation, input });
   if (!parsed.success) return { ok: false, error: "invalid-input" };
@@ -1482,16 +1527,16 @@ export async function deleteEntry(input: unknown): Promise<EntryResult> {
   return entry ? { ok: true, entry } : { ok: false, error: "entry-not-found" };
 }
 
-const SEARCH_LIMIT = 30;
-const SEARCH_WINDOW_MS = 60_000;
+const ACCOUNT_LIMIT = 30;
+const ACCOUNT_WINDOW_MS = 60_000;
 
-async function enforceSearchRateLimit(userId: string) {
-  const bucket = await countAccountOperation(userId, "search", SEARCH_WINDOW_MS).catch((error: unknown) => {
+async function enforceAccountLimit(userId: string, operation: "search" | "add", db = getDb()) {
+  const bucket = await countAccountOperation(userId, operation, ACCOUNT_WINDOW_MS, db).catch((error: unknown) => {
     throw new RateLimitUnavailableError(error);
   });
 
-  if (bucket.count > SEARCH_LIMIT) {
-    const remainingMs = bucket.windowStart + SEARCH_WINDOW_MS - Date.now();
+  if (bucket.count > ACCOUNT_LIMIT) {
+    const remainingMs = bucket.windowStart + ACCOUNT_WINDOW_MS - Date.now();
     throw new RateLimitError(Math.max(1, Math.ceil(remainingMs / 1000)));
   }
 }
@@ -1504,14 +1549,14 @@ export async function searchEntries(query: string | null): Promise<SearchResult[
   const parsed = searchQuery.safeParse(query);
   if (!parsed.success) return null;
 
-  await enforceSearchRateLimit(owner.id);
+  await enforceAccountLimit(owner.id, "search");
   if (owner.demoExpiresAt) {
     const retryAfter = await reserveDemoSearch().catch((error: unknown) => {
       throw new RateLimitUnavailableError(error);
     });
     if (retryAfter > 0) throw new RateLimitError(retryAfter);
   }
-  const titles = await searchTitles(parsed.data);
+  const titles = await searchTitles(parsed.data, readBudget(owner).beforeFetch);
   if (titles.length === 0) return [];
 
   const logged = await getDb().select({ id: entries.id, mediaType: entries.mediaType, tmdbId: entries.tmdbId })

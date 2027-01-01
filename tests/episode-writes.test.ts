@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import * as actions from "../app/actions/entries";
 import { POST } from "../app/api/auth/[...all]/route";
 import * as dal from "../lib/dal";
-import { entries, episodeTicks, seasonRatings, titles } from "../lib/db/schema";
+import { entries, episodeTicks, seasonRatings, titles, searchRateLimit } from "../lib/db/schema";
 
 const { revalidatePath } = vi.hoisted(() => ({ revalidatePath: vi.fn() }));
 vi.mock("server-only", () => ({}));
@@ -108,6 +108,7 @@ beforeEach(async () => {
   requestHeaders = owner;
   await db.delete(entries);
   await db.delete(titles);
+  await db.delete(searchRateLimit); // the accounts are shared: each case starts with its own adds
   revalidatePath.mockClear();
   fetchCatalog.mockReset().mockImplementation(async (input) => tmdbReply(input));
 });
