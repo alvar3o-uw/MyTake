@@ -1,6 +1,7 @@
 // F3b's confirm screens: /confirm-email (AC5–AC7 page side) and the notices it leads to on /library and /sign-in. The
 // token comes from the URL fragment and is cleared at once; the page names the email from the token's public payload,
-// warns before switching accounts, sends nothing until the click, and then loads the library or sign-in in full.
+// asks for the password chosen at sign-up, warns before switching accounts, sends nothing until the click, and then
+// loads the library or sign-in in full.
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
@@ -55,16 +56,19 @@ const tokenFor = (payload: unknown) => `${part({ alg: "HS256", typ: "JWT" })}.${
 const NEW = "new@example.com";
 const TOKEN = tokenFor({ email: NEW, userId: "u1", exp: 4102444800 });
 const BROKEN = "This link is broken or has expired";
+const PASSWORD = " my sign-up password "; // spaces at the ends count: sent as typed
+const WRONG = "That's not the password you signed up with.";
 
 const refused = (status: number, code?: string) =>
   ({ data: null, error: { status, code, statusText: "", message: "Refused" } }) as never;
 const answered = (status: "confirmed" | "already-confirmed") => ({ data: { status }, error: null }) as never;
 
 const button = () => screen.getByRole("button", { name: "Confirm Email" }) as HTMLButtonElement;
+const passwordField = () => screen.getByLabelText<HTMLInputElement>("Password");
 const spinnerIn = (element: HTMLElement) => element.querySelector('[data-slot="spinner"]');
 const textOf = (text: string) => (_: string, element: Element | null) =>
   element?.tagName === "P" && element.textContent === text;
-const confirmLine = (email: string) => `Confirm ${email} to finish signing up.`;
+const confirmLine = (email: string) => `Enter the password you signed up with to confirm ${email}.`;
 const switchLine = (other: string, email: string) =>
   `You're signed in as ${other}. Confirming signs you in as ${email} instead.`;
 
@@ -132,7 +136,7 @@ test("before the fragment is read (the server's HTML), the page shows the headin
   const html = await new Response(stream).text();
 
   expect(html).toContain("Confirm Your Email");
-  expect(html).not.toContain("to finish signing up");
+  expect(html).not.toContain("Enter the password you signed up with");
   expect(html).not.toContain("signed in as");
   expect(html).not.toContain(BROKEN);
   expect(html).not.toContain("Confirm Email<");
@@ -156,13 +160,14 @@ test.each([["the same email", NEW], ["the same email in other case", "New@Exampl
   },
 );
 
-test("the click posts the token, and confirmed loads /library?verified=1 in full, busy until the page changes", async () => {
+test("the click posts the token and the password as typed, and confirmed loads /library?verified=1 in full, busy until the page changes", async () => {
   confirm.mockResolvedValue(answered("confirmed"));
   const user = await openLink();
 
+  await user.type(passwordField(), PASSWORD);
   await user.click(button());
   expect(confirm).toHaveBeenCalledTimes(1);
-  expect(confirm).toHaveBeenCalledWith({ token: TOKEN });
+  expect(confirm).toHaveBeenCalledWith({ token: TOKEN, password: PASSWORD });
   expect(load).toHaveBeenCalledWith("/library?verified=1");
   expect(router.replace).not.toHaveBeenCalled();
   expect(router.push).not.toHaveBeenCalled();
@@ -199,8 +204,9 @@ test("already-confirmed loads /sign-in?verified=1 in full", async () => {
   confirm.mockResolvedValue(answered("already-confirmed"));
   const user = await openLink();
 
+  await user.type(passwordField(), PASSWORD);
   await user.click(button());
-  expect(confirm).toHaveBeenCalledWith({ token: TOKEN });
+  expect(confirm).toHaveBeenCalledWith({ token: TOKEN, password: PASSWORD });
   expect(load).toHaveBeenCalledWith("/sign-in?verified=1");
   expect(button().getAttribute("aria-busy")).toBe("true");
 });
@@ -241,6 +247,7 @@ test.each([
   confirm.mockResolvedValue(refused(status, code));
   const user = await openLink();
 
+  await user.type(passwordField(), PASSWORD);
   await user.click(button());
   await screen.findByText(BROKEN);
   expectBroken();
@@ -261,7 +268,7 @@ test.each([
 
   expect(realLocation.hash).toBe("");
   expectBroken();
-  expect(screen.queryByText(/to finish signing up/)).toBeNull();
+  expect(screen.queryByText(/Enter the password you signed up with/)).toBeNull();
   expect(confirm).not.toHaveBeenCalled();
   expect(fetchSpy).not.toHaveBeenCalled();
 });
@@ -273,6 +280,7 @@ test("Confirm email shows busy with its label kept, ignores a second click, and 
   await openLink();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const submit = button();
+  fireEvent.change(passwordField(), { target: { value: PASSWORD } });
 
   expect(submit.disabled).toBe(false);
   fireEvent.click(submit);
@@ -297,6 +305,7 @@ test.each([
   refuse();
   const user = await openLink();
 
+  await user.type(passwordField(), PASSWORD);
   await user.click(button());
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toBe(text);
@@ -304,6 +313,8 @@ test.each([
   expect(button().disabled).toBe(false);
   expect(button().getAttribute("aria-busy")).toBeNull();
   expect(screen.getByText(textOf(confirmLine(NEW)))).toBeTruthy();
+  expect(passwordField().value).toBe(PASSWORD);
+  expect(passwordField().getAttribute("aria-invalid")).toBeNull();
   expect(load).not.toHaveBeenCalled();
 
   confirm.mockResolvedValue(answered("confirmed"));
@@ -311,6 +322,86 @@ test.each([
   expect(confirm).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("alert")).toBeNull();
   expect(load).toHaveBeenCalledWith("/library?verified=1");
+});
+
+// ---- The password chosen at sign-up ----
+
+test("the page asks for the password, with a way to set a new one under the button", async () => {
+  await openLink();
+
+  const field = passwordField();
+  expect(field.type).toBe("password");
+  expect(field.name).toBe("password");
+  expect(field.autocomplete).toBe("current-password");
+  expect(field.closest("form")!.method).toBe("post");
+  const line = screen.getByText(textOf("Didn't choose a password? Set a new one."));
+  expect(within(line).getByRole("link", { name: "Set a new one." }).getAttribute("href")).toBe("/forgot-password");
+  expect(button().compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("an empty password says so on the field, focused, and sends nothing until it's filled", async () => {
+  const user = await openLink();
+
+  await user.click(button());
+  const error = screen.getByRole("alert");
+  expect(error.textContent).toBe("Enter your password");
+  expect(document.activeElement).toBe(passwordField());
+  expect(passwordField().getAttribute("aria-invalid")).toBe("true");
+  expect(passwordField().getAttribute("aria-describedby")).toBe(error.id);
+  expect(confirm).not.toHaveBeenCalled();
+
+  await user.type(passwordField(), "a");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(passwordField().getAttribute("aria-invalid")).toBeNull();
+});
+
+test("a wrong password says so on the field, focused, and trying again sends the same link", async () => {
+  confirm.mockResolvedValue(refused(400, "INVALID_PASSWORD"));
+  const user = await openLink();
+
+  await user.type(passwordField(), "not it");
+  await user.click(button());
+  const error = await screen.findByRole("alert");
+  expect(error.textContent).toBe(WRONG);
+  expect(passwordField().getAttribute("aria-describedby")).toBe(error.id);
+  expect(passwordField().getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(passwordField());
+  expect(passwordField().value).toBe("not it");
+  expect(passwordField().readOnly).toBe(false);
+  expect(button().disabled).toBe(false);
+  expect(screen.getByText(textOf(confirmLine(NEW)))).toBeTruthy();
+  expect(screen.queryByText(BROKEN)).toBeNull();
+
+  await user.clear(passwordField());
+  await user.type(passwordField(), PASSWORD);
+  expect(screen.queryByRole("alert")).toBeNull();
+  confirm.mockResolvedValue(answered("confirmed"));
+  await user.click(button());
+  expect(confirm).toHaveBeenLastCalledWith({ token: TOKEN, password: PASSWORD });
+  expect(load).toHaveBeenCalledWith("/library?verified=1");
+});
+
+test("a 401 INVALID_PASSWORD is still the broken state: only a 400 is a wrong password", async () => {
+  confirm.mockResolvedValue(refused(401, "INVALID_PASSWORD"));
+  const user = await openLink();
+
+  await user.type(passwordField(), PASSWORD);
+  await user.click(button());
+  await screen.findByText(BROKEN);
+  expectBroken();
+});
+
+test("the password is read-only while the request runs", async () => {
+  const reply = held();
+  const user = await openLink();
+  await user.type(passwordField(), PASSWORD);
+  expect(passwordField().readOnly).toBe(false);
+
+  await user.click(button());
+  expect(passwordField().readOnly).toBe(true);
+  expect(passwordField().value).toBe(PASSWORD);
+  await act(async () => reply.answer(refused(500)));
+  expect(passwordField().readOnly).toBe(false);
 });
 
 // ---- Another confirm link opened in the same tab: only the fragment differs, so the page stays (a hashchange) ----
@@ -327,6 +418,7 @@ test("a second link opened in the tab is read and cleared like the first, and ta
   const second = tokenFor({ email: "second@example.com", userId: "u2", exp: 4102444800 });
   const reply = held();
   const user = await openLink();
+  await user.type(passwordField(), PASSWORD);
   await user.click(button());
   expect(button().getAttribute("aria-busy")).toBe("true");
 
@@ -342,8 +434,9 @@ test("a second link opened in the tab is read and cleared like the first, and ta
   expect(load).not.toHaveBeenCalled();
 
   confirm.mockResolvedValue(answered("confirmed"));
+  await user.type(passwordField(), "second password");
   await user.click(button());
-  expect(confirm).toHaveBeenLastCalledWith({ token: second });
+  expect(confirm).toHaveBeenLastCalledWith({ token: second, password: "second password" });
   expect(load).toHaveBeenCalledWith("/library?verified=1");
 });
 
@@ -354,4 +447,33 @@ test("a second link gives the broken state back to the confirm state", async () 
   await openAnother(`#token=${TOKEN}`);
   expect(screen.queryByText(BROKEN)).toBeNull();
   expect(screen.getByText(textOf(confirmLine(NEW)))).toBeTruthy();
+});
+
+test("a different link clears the typed password and its error", async () => {
+  const second = tokenFor({ email: "second@example.com", userId: "u2", exp: 4102444800 });
+  confirm.mockResolvedValue(refused(400, "INVALID_PASSWORD"));
+  const user = await openLink();
+  await user.type(passwordField(), "not it");
+  await user.click(button());
+  expect((await screen.findByRole("alert")).textContent).toBe(WRONG);
+
+  await openAnother(`#token=${second}`);
+  expect(screen.getByText(textOf(confirmLine("second@example.com")))).toBeTruthy();
+  expect(passwordField().value).toBe("");
+  expect(passwordField().getAttribute("aria-invalid")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a wrong password for the first link leaves no error on a link opened meanwhile", async () => {
+  const second = tokenFor({ email: "second@example.com", userId: "u2", exp: 4102444800 });
+  const reply = held();
+  const user = await openLink();
+  await user.type(passwordField(), "not it");
+  await user.click(button());
+  await openAnother(`#token=${second}`);
+
+  await act(async () => reply.answer(refused(400, "INVALID_PASSWORD")));
+  expect(screen.getByText(textOf(confirmLine("second@example.com")))).toBeTruthy();
+  expect(passwordField().value).toBe("");
+  expect(screen.queryByRole("alert")).toBeNull();
 });

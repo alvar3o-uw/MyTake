@@ -67,7 +67,7 @@ function send(path: string, body?: object, cookie?: string) {
 }
 
 const signIn = (email: string, candidate = password) => send("/sign-in/email", { email, password: candidate });
-const confirm = (token: string, cookie?: string) => send("/confirm-email", { token }, cookie);
+const confirm = (token: string, cookie?: string) => send("/confirm-email", { token, password }, cookie);
 const reset = (token: string) => send("/reset-password", { token, newPassword });
 
 function requestSignUp(email: string, candidate: unknown = password) {

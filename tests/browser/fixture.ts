@@ -25,7 +25,14 @@ export type AccountResult = {
   cookie: SessionCookie;
 };
 
+type UnconfirmedAccount = {
+  email: string;
+  password: string;
+  link: string;
+};
+
 type Fixtures = {
+  createUnconfirmedAccount: () => Promise<UnconfirmedAccount>;
   createAccount: (entries?: SeedEntry[]) => Promise<AccountResult>;
   createDemo: () => Promise<{ cookie: SessionCookie }>;
   signInAs: (cookie: SessionCookie) => Promise<void>;
@@ -58,6 +65,9 @@ async function addSessionCookie(context: BrowserContext, cookie: SessionCookie) 
 export const test = base.extend<Fixtures>({
   createAccount: async ({}, provide) => {
     await provide((entries = []) => postControl<AccountResult>("/accounts", { entries }));
+  },
+  createUnconfirmedAccount: async ({}, provide) => {
+    await provide(() => postControl<UnconfirmedAccount>("/unconfirmed-accounts", {}));
   },
   createDemo: async ({}, provide) => {
     await provide(() => postControl<{ cookie: SessionCookie }>("/demos", {}));

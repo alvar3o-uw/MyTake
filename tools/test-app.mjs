@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { PGlite } from "@electric-sql/pglite";
 import { neonConfig, Pool } from "@neondatabase/serverless";
+import { createEmailVerificationToken } from "better-auth/api";
 import { hashPassword } from "better-auth/crypto";
 import { drizzle as neon } from "drizzle-orm/neon-serverless";
 import { drizzle } from "drizzle-orm/pglite";
@@ -46,26 +47,42 @@ const pool = new Pool({ connectionString });
 pool.on("error", error => relay.errors.push(error));
 const db = neon(pool);
 
-async function createAccount(demo, library) {
+async function newLogin() {
   const id = randomUUID();
-  const email = demo ? `demo-${id}@demo.invalid` : `${id}@example.test`;
-  const password = demo ? undefined : randomBytes(16).toString("hex");
-  const hash = password && await hashPassword(password);
+  const password = randomBytes(16).toString("hex");
+  return { id, email: `${id}@example.test`, password, hash: await hashPassword(password) };
+}
+
+async function insertUser(tx, { id, email, hash }, fields) {
+  await tx.insert(user).values({ id, name: "Tester", email, ...fields });
+  if (hash) await tx.insert(account).values({
+    id: randomUUID(), providerId: "credential", accountId: id, userId: id, password: hash,
+  });
+}
+
+async function createAccount(demo, library) {
+  const demoId = randomUUID();
+  const login = demo ? { id: demoId, email: `demo-${demoId}@demo.invalid` } : await newLogin();
+  const { id, email, password } = login;
   const token = randomUUID();
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
   await db.transaction(async tx => {
-    await tx.insert(user).values({
-      id, name: demo ? "Demo" : "Tester", email, emailVerified: true, demoExpiresAt: demo ? expiresAt : null,
-    });
-    if (hash) await tx.insert(account).values({
-      id: randomUUID(), providerId: "credential", accountId: id, userId: id, password: hash,
-    });
+    await insertUser(tx, login, { emailVerified: true, ...(demo && { name: "Demo", demoExpiresAt: expiresAt }) });
     if (library.length) await tx.insert(entries).values(library.map(entry => ({ ...entry, userId: id })));
     await tx.insert(session).values({ id: randomUUID(), token, userId: id, expiresAt, ipAddress: "" });
   });
   const signature = createHmac("sha256", secret).update(token).digest("base64");
   const cookie = { name: "better-auth.session_token", value: encodeURIComponent(`${token}.${signature}`) };
   return demo ? { cookie } : { email, password, cookie };
+}
+
+/** An account that has signed up but not confirmed its email, with the link its email would carry. */
+async function createUnconfirmed() {
+  const login = await newLogin();
+  const { id, email, password } = login;
+  await db.transaction(tx => insertUser(tx, login, { emailVerified: false }));
+  const token = await createEmailVerificationToken(secret, email, undefined, 3600, { userId: id });
+  return { email, password, link: `/confirm-email#token=${token}` };
 }
 
 const control = createServer(async (req, res) => {
@@ -77,12 +94,14 @@ const control = createServer(async (req, res) => {
     return reply(200, { unexpectedHosts, relayErrors: relay.errors.map(error => error.name) });
   }
   const demo = req.url === "/demos";
-  if (req.method !== "POST" || (!demo && req.url !== "/accounts")) return reply(404, {});
+  const unconfirmed = req.url === "/unconfirmed-accounts";
+  if (req.method !== "POST" || (!demo && !unconfirmed && req.url !== "/accounts")) return reply(404, {});
   let body = "";
   try {
     for await (const chunk of req.setEncoding("utf8")) body += chunk;
     const data = JSON.parse(body || "{}");
-    if (demo) z.strictObject({}).parse(data);
+    if (demo || unconfirmed) z.strictObject({}).parse(data);
+    if (unconfirmed) return reply(200, await createUnconfirmed());
     const { entries } = input.parse(demo ? { entries: [
       { mediaType: "movie", tmdbId: 980001, status: "watched", rating: 85 },
       { mediaType: "tv", tmdbId: 980003, status: "watching" },
