@@ -74,10 +74,16 @@ function tmdbInteger(value: unknown, minimum = 1): number {
   return value;
 }
 
+function calendarDate(value: unknown) {
+  if (typeof value !== "string" || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : null;
+}
+
 function airDate(value: unknown) {
   const date = string(value ?? "");
   if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new TmdbError("unavailable");
-  return date || null;
+  return calendarDate(date);
 }
 
 function titleFields(mediaType: MediaType, row: Record<string, unknown>) {
@@ -85,10 +91,10 @@ function titleFields(mediaType: MediaType, row: Record<string, unknown>) {
   const keys = titleKeys[mediaType];
   const original = string(row[keys.original]).trim();
   const language = string(row.original_language);
-  const date = string(row[keys.date] ?? "");
+  const date = airDate(row[keys.date]);
   const poster = string(row.poster_path ?? "");
   const backdrop = string(row.backdrop_path ?? "");
-  if (!positiveId(id) || !original || (date && !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
+  if (!positiveId(id) || !original) {
     throw new TmdbError("unavailable");
   }
   if ([poster, backdrop].some(path => path && !imagePath.test(path))) {
@@ -147,8 +153,8 @@ function summarizeSeasons(seasons: unknown[]) {
     if (!isObject(season) || !positiveId(season.season_number)) continue;
     seasonCount++;
     const { air_date, episode_count, season_number } = season;
-    if (positiveId(episode_count) && typeof air_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(air_date)
-      && air_date <= today && season_number > (lastAiredSeason ?? 0)) lastAiredSeason = season_number;
+    const date = calendarDate(air_date);
+    if (positiveId(episode_count) && date && date <= today && season_number > (lastAiredSeason ?? 0)) lastAiredSeason = season_number;
   }
   if (seasonCount > 32_767 || (lastAiredSeason ?? 0) > 32_767) return {};
   return { lastAiredSeason, seasonCount };
@@ -160,10 +166,7 @@ function regularEpisodeToAir(value: unknown) {
   if (!positiveId(season_number) || !positiveId(episode_number)
     || season_number > 2_147_483_647 || episode_number > 2_147_483_647) return null;
 
-  const airDate = typeof air_date === "string" && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(air_date) ? air_date : null;
-  const date = airDate && new Date(airDate);
-  const validDate = date && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === airDate;
-  return { seasonNumber: season_number, episodeNumber: episode_number, airDate: validDate ? airDate : null };
+  return { seasonNumber: season_number, episodeNumber: episode_number, airDate: calendarDate(air_date) };
 }
 
 function summarizeAiring(row: Record<string, unknown>) {
@@ -357,7 +360,7 @@ async function readSeasonEpisodes(tmdbId: number, summary: SeasonMembership) {
   const cached = await getCache().get(seasonEpisodesKey(tmdbId, summary.seasonNumber)) as SeasonEpisodes | null;
   if (!cached || cached.id !== summary.id || cached.seasonNumber !== summary.seasonNumber
     || cached.episodes.length < summary.episodeCount) return null;
-  return { ...cached, fetchedAt: new Date(cached.fetchedAt) };
+  return normalizeSeasonEpisodeMedia([{ ...cached, fetchedAt: new Date(cached.fetchedAt) }])[0];
 }
 
 const EPISODE_LIST_BUDGET_MS = 10_000;
@@ -522,6 +525,7 @@ export function normalizeSeasonEpisodeMedia(lists: CachedSeasonEpisodes[]): Seas
     ...list,
     episodes: list.episodes.map((episode) => ({
       ...episode,
+      airDate: calendarDate(episode.airDate),
       stillUrl: episode.stillUrl ?? null,
       overview: episode.overview ?? null,
     })),
@@ -540,8 +544,9 @@ export async function getShowCatalog(tmdbId: number, rememberMembership = true, 
   // Outside the Next cache scope, expose these lists to writes that meter cache misses.
   const expire = lists.length === catalog.seasons.length ? catalogCacheLife.expire : 60;
   await Promise.all(lists.map((season) => rememberSeasonEpisodes(tmdbId, season, expire)));
-  await rememberShowSeasons(tmdbId, catalog.seasons, catalog.fetchedAt, rememberMembership);
-  return { ...catalog, lists };
+  const seasons = catalog.seasons.map(season => ({ ...season, airDate: calendarDate(season.airDate) }));
+  await rememberShowSeasons(tmdbId, seasons, catalog.fetchedAt, rememberMembership);
+  return { ...catalog, seasons, lists };
 }
 
 export async function refreshShowEpisodeLists(
