@@ -292,11 +292,11 @@ const states = [
     probe: { selector: submitButton, hover: [150, 250], press: [100, 150], state: [200, 300] },
   },
   {
-    name: "sign-in-wrong-password",
+    name: "sign-in-refused",
     route: "/sign-in",
     mock: [auth("sign-in", 401, { code: "INVALID_EMAIL_OR_PASSWORD", message: "Invalid email or password" })],
     steps: [...fillIn("someone@example.test", "not the password"), submit],
-    ready: { text: "Email or password is wrong" },
+    ready: { text: "Email or password is wrong, or your email isn't confirmed yet." },
   },
   {
     name: "sign-in-too-many",
@@ -379,7 +379,7 @@ const states = [
   { name: "landing-account-deleted", route: "/?account=deleted", steps: scrollThrough, ready: { text: "Your account was deleted." } },
 
   // ---- F3b slice 5, signed out, straight on the app's port (http://127.0.0.1:3000): sign-up's "Check Your Email"
-  // and 503, sign-in's unconfirmed 403 and its notice, and /confirm-email. Every auth reply is mocked; the confirm
+  // and 503, sign-in's notice, and /confirm-email. Every auth reply is mocked; the confirm
   // link's token is made up. ----
   {
     name: "sign-up-sent",
@@ -394,13 +394,6 @@ const states = [
     mock: [{ url: "**/api/auth/sign-up/email", status: 503, body: "Service Unavailable", contentType: "text/plain" }],
     steps: [...fillIn("new@example.test", "long enough"), submit],
     ready: { text: "Sign-up is unavailable right now. Try again later." },
-  },
-  {
-    name: "sign-in-unconfirmed",
-    route: "/sign-in",
-    mock: [auth("sign-in", 403, { code: "EMAIL_NOT_VERIFIED", message: "Email not verified" })],
-    steps: [...fillIn("new@example.test", "a password"), submit],
-    ready: { text: "Confirm your email first." },
   },
   {
     name: "sign-in-verified",

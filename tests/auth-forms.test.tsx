@@ -1,7 +1,7 @@
 // Sign-up and sign-in (AC2, AC3): the checks before sending, Better Auth's errors with their exact text, busy with
 // the label kept and the fields locked, the input kept on an error, focus moved to the fix, and where success goes.
 // F3b: sign-up's 200 gives way to "Check Your Email" (AC1), its 400 codes land on their fields (AC3), its 503 says to
-// try later (AC13), and an unconfirmed sign-in (403) says to confirm first (AC4).
+// try later (AC13). Every refused sign-in (401) says the same.
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -235,38 +235,26 @@ test("sign-in checks the email and that a password is there before sending", asy
   expect(into).not.toHaveBeenCalled();
 });
 
-test("a wrong password and an unknown email get the same error, with the input kept and focus on the error", async () => {
+const REFUSED = "Email or password is wrong, or your email isn't confirmed yet. Check your inbox for a link.";
+
+test("any sign-in refusal (401) says the same, with the input kept and focus on the error", async () => {
   into.mockResolvedValue(refused(401));
   render(<SignInPage />);
-  const user = await fillIn("known@example.com", "wrong password");
+  const user = await fillIn("  Known@Example.com ", "wrong password");
 
   await user.click(button("Sign In"));
   const wrong = await screen.findByRole("alert");
-  expect(wrong.textContent).toBe("Email or password is wrong");
+  expect(wrong.textContent).toBe(REFUSED);
   expect(document.activeElement).toBe(wrong);
-  expect(email().value).toBe("known@example.com");
+  expect(email().value).toBe("Known@Example.com"); // an email input trims its own value
+  expect(into).toHaveBeenCalledWith({ email: "Known@Example.com", password: "wrong password" });
   expect(password().value).toBe("wrong password");
 
   await user.clear(email());
   await user.type(email(), "nobody@example.com");
   await user.click(button("Sign In"));
-  expect((await screen.findByRole("alert")).textContent).toBe("Email or password is wrong");
+  expect((await screen.findByRole("alert")).textContent).toBe(REFUSED);
   expect(into).toHaveBeenLastCalledWith({ email: "nobody@example.com", password: "wrong password" });
-  expect(router.replace).not.toHaveBeenCalled();
-});
-
-test("an unconfirmed account's sign-in (403) says to confirm first, naming the trimmed address the link went to (AC4)", async () => {
-  into.mockResolvedValue(refused(403, "EMAIL_NOT_VERIFIED"));
-  render(<SignInPage />);
-  const user = await fillIn("  New@Example.com ", "a password");
-
-  await user.click(button("Sign In"));
-  const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toBe("Confirm your email first. We've sent a new link to New@Example.com. It works for 1 hour.");
-  expect(document.activeElement).toBe(alert);
-  expect(email().value).toBe("New@Example.com"); // an email input trims its own value
-  expect(password().value).toBe("a password");
-  expect(into).toHaveBeenCalledWith({ email: "New@Example.com", password: "a password" });
   expect(router.replace).not.toHaveBeenCalled();
 });
 
