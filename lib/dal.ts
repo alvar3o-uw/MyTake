@@ -27,7 +27,8 @@ import { correctShowCopies, eligibleSeasonRatings } from "./show-copies";
 import { airedTicks, allAiredEpisodesTicked, hasAired, insertTicks, tickedEpisodeIds, type TickCopy } from "./show-progress";
 import { catalogueRatingColumns, copiedRatingColumns, type CopiedEpisodeRating } from "./show-ratings";
 import {
-  checkTitle, getSeasonEpisodes, getShowCatalog, getShowEpisodeLists, getShowEpisodeRange, getShowSeasonSummary,
+  checkTitle, getSeasonEpisodes, getShowCatalog, getShowEpisodeLists, getShowEpisodeRange,
+  getShowSeasonMembership, getShowSeasonSummary,
   getTitleDetails, posterUrl, searchTitles, TmdbError, type CatalogTitle,
   type SeasonEpisodes, type ShowSeason,
 } from "./tmdb";
@@ -1205,7 +1206,7 @@ async function resolveProgressChange(
     };
   }
 
-  const membership = await getShowSeasonSummary(tmdbId, beforeFetch);
+  const membership = await getShowSeasonMembership(tmdbId, beforeFetch);
   const summary = membership.seasons.find((season) => season.seasonNumber === seasonNumber);
   if (!summary || ("tmdbSeasonId" in input && summary.id !== input.tmdbSeasonId)) return null;
   const throughSeason = operation === "tick-up-to" || operation === "tick-up-to-season";

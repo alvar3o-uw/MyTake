@@ -238,7 +238,7 @@ export async function checkTitle(mediaType: MediaType, id: number, signal?: Abor
   // An interactive add supplies membership before that entry has ever been opened.
   if (!signal && seasonRows) {
     try {
-      await rememberShowSeasons(id, showSeasons(seasonRows), fetchedAt, beforeFetch);
+      await rememberShowSeasons(id, showSeasons(seasonRows), fetchedAt);
     } catch (error) {
       if (!(error instanceof TmdbError)) throw error;
     }
@@ -270,17 +270,25 @@ function showSeasons(rows: unknown) {
 export type ShowSeason = ReturnType<typeof showSeasons>[number];
 type SeasonMembership = Pick<ShowSeason, "id" | "seasonNumber" | "episodeCount">;
 
-function showSummaryKey(tmdbId: number) {
+function showMembershipKey(tmdbId: number) {
   return `mytake-show-seasons:${tmdbId}`;
 }
 
-function rememberShowSeasons(tmdbId: number, seasons: ShowSeason[], fetchedAt: Date, beforeFetch?: BeforeFetch) {
+function showSummaryKey(tmdbId: number) {
+  return `mytake-show-summary:${tmdbId}`;
+}
+
+async function rememberShowSeasons(tmdbId: number, seasons: ShowSeason[], fetchedAt: Date, rememberMembership = true) {
   const ttl = catalogCacheLife.expire - Math.ceil((Date.now() - fetchedAt.getTime()) / 1000);
   if (ttl <= 0) return;
-  // Metered pages also need the labels and observation time without a second catalogue read.
-  const summary = beforeFetch ? { seasons, fetchedAt }
-    : seasons.map(({ id, seasonNumber, episodeCount }) => ({ id, seasonNumber, episodeCount }));
-  return getCache().set(showSummaryKey(tmdbId), summary, { ttl, tags: [tmdbCacheTag] });
+  const cache = getCache();
+  const options = { ttl, tags: [tmdbCacheTag] };
+  const writes = [cache.set(showSummaryKey(tmdbId), { seasons, fetchedAt }, options)];
+  if (rememberMembership) {
+    const membership = seasons.map(({ id, seasonNumber, episodeCount }) => ({ id, seasonNumber, episodeCount }));
+    writes.push(cache.set(showMembershipKey(tmdbId), membership, options));
+  }
+  await Promise.all(writes);
 }
 
 type ShowSeasonSummary = { seasons: ShowSeason[]; fetchedAt: Date };
@@ -355,21 +363,34 @@ async function readSeasonEpisodes(tmdbId: number, summary: SeasonMembership) {
 const EPISODE_LIST_BUDGET_MS = 10_000;
 const TMDB_APPEND_LIMIT = 20;
 
-export async function getShowSeasonSummary(tmdbId: number, beforeFetch?: BeforeFetch, titleVersion?: string) {
+export async function getShowSeasonSummary(tmdbId: number, beforeFetch?: BeforeFetch) {
+  if (!beforeFetch) return getShowSeasonMembership(tmdbId);
   requireTmdbAccess();
-  const cached = await getCache().get(showSummaryKey(tmdbId)) as ShowSeasonSummary | SeasonMembership[] | null;
-  const observedAt = cached && !Array.isArray(cached) ? new Date(cached.fetchedAt) : null;
-  if (cached && (!titleVersion || (observedAt && observedAt >= new Date(titleVersion)))) {
-    // Regular reads share membership without the display fields.
-    if (Array.isArray(cached)) return {
-      seasons: cached.map(season => ({ ...season, name: "", airDate: null })), fresh: undefined, fetchedAt: null,
-    };
-    return { seasons: cached.seasons, fresh: undefined, fetchedAt: observedAt };
-  }
+  return readShowSummary(tmdbId, beforeFetch);
+}
 
+async function readShowSummary(tmdbId: number, beforeFetch: BeforeFetch, titleVersion?: string) {
+  const cached = await getCache().get(showSummaryKey(tmdbId)) as ShowSeasonSummary | null;
+  if (cached) {
+    const fetchedAt = new Date(cached.fetchedAt);
+    if (!titleVersion || fetchedAt >= new Date(titleVersion)) {
+      return { seasons: cached.seasons, fresh: undefined, fetchedAt };
+    }
+  }
+  return fetchShowSummary(tmdbId, beforeFetch);
+}
+
+export async function getShowSeasonMembership(tmdbId: number, beforeFetch?: BeforeFetch) {
+  requireTmdbAccess();
+  const cached = await getCache().get(showMembershipKey(tmdbId)) as SeasonMembership[] | null;
+  if (Array.isArray(cached)) return { seasons: cached, fresh: undefined };
+  return fetchShowSummary(tmdbId, beforeFetch);
+}
+
+async function fetchShowSummary(tmdbId: number, beforeFetch?: BeforeFetch) {
   const fresh = await getShowSeasons(tmdbId, AbortSignal.timeout(EPISODE_LIST_BUDGET_MS), beforeFetch);
-  await rememberShowSeasons(tmdbId, fresh.seasons, fresh.fetchedAt, beforeFetch);
-  return { seasons: fresh.seasons, fresh, fetchedAt: fresh.fetchedAt };
+  await rememberShowSeasons(tmdbId, fresh.seasons, fresh.fetchedAt);
+  return { ...fresh, fresh };
 }
 
 export async function getSeasonEpisodes(tmdbId: number, summary: SeasonMembership, beforeFetch?: BeforeFetch) {
@@ -469,7 +490,7 @@ export async function getShowEpisodeLists(tmdbId: number, {
   const includesSeason = ({ seasonNumber }: { seasonNumber: number }) =>
     seasonNumber >= fromSeason && seasonNumber <= throughSeason;
   if (beforeFetch) {
-    const { seasons } = await getShowSeasonSummary(tmdbId, beforeFetch);
+    const { seasons } = await getShowSeasonMembership(tmdbId, beforeFetch);
     return getMeteredEpisodeLists(tmdbId, seasons, includesSeason, beforeFetch);
   }
   if (cached) {
@@ -507,19 +528,19 @@ export function normalizeSeasonEpisodeMedia(lists: CachedSeasonEpisodes[]): Seas
   }));
 }
 
-export async function getShowCatalog(tmdbId: number, rememberSummary = true, titleVersion?: string, beforeFetch?: BeforeFetch) {
+export async function getShowCatalog(tmdbId: number, rememberMembership = true, titleVersion?: string, beforeFetch?: BeforeFetch) {
   requireTmdbAccess();
   if (beforeFetch) {
-    const { seasons, fetchedAt } = await getShowSeasonSummary(tmdbId, beforeFetch, titleVersion);
+    const { seasons, fetchedAt } = await readShowSummary(tmdbId, beforeFetch, titleVersion);
     const lists = await getMeteredEpisodeLists(tmdbId, seasons, () => true, beforeFetch, true);
-    return { seasons, lists, fetchedAt: fetchedAt ?? new Date(0) };
+    return { seasons, lists, fetchedAt };
   }
   const catalog = await cachedShowCatalog({ tmdbId, titleVersion }).catch(restoreTmdbError);
   const lists = normalizeSeasonEpisodeMedia(catalog.lists);
   // Outside the Next cache scope, expose these lists to writes that meter cache misses.
   const expire = lists.length === catalog.seasons.length ? catalogCacheLife.expire : 60;
   await Promise.all(lists.map((season) => rememberSeasonEpisodes(tmdbId, season, expire)));
-  if (rememberSummary) await rememberShowSeasons(tmdbId, catalog.seasons, catalog.fetchedAt);
+  await rememberShowSeasons(tmdbId, catalog.seasons, catalog.fetchedAt, rememberMembership);
   return { ...catalog, lists };
 }
 
