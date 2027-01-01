@@ -10,6 +10,7 @@ import {
   resetPassword, setShouldSkipSessionRefresh, signInEmail, signUpEmail, verifyEmail,
 } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
+import { verifyJWT } from "better-auth/crypto";
 import { parseUserOutput } from "better-auth/db";
 import { DrizzleQueryError, eq, sql } from "drizzle-orm";
 import { after } from "next/server";
@@ -189,6 +190,7 @@ export function createAuth(schedule: Scheduler = after) {
         "/sign-up/email": { window: 3600, max: 10 },
         "/request-password-reset": { window: 60, max: 10 },
         "/change-password": { window: 60, max: 5 },
+        "/confirm-email": { window: 60, max: 5 },
         "/delete-user": { window: 60, max: 5 },
       },
     },
@@ -437,10 +439,24 @@ export function createAuth(schedule: Scheduler = after) {
       endpoints: {
         confirmEmail: createAuthEndpoint("/confirm-email", {
           method: "POST",
-          body: z.object({ token: z.string().min(1) }),
+          body: z.object({ token: z.string().min(1), password: z.string().min(1) }),
         }, async (ctx) => {
+          const { token, password: candidate } = ctx.body;
+          const { internalAdapter, password, secret } = ctx.context;
+          const payload = await verifyJWT<{ email?: string; userId?: string }>(token, secret);
+          // Leave link errors and repeat confirmations to verifyEmail.
+          if (payload?.email) {
+            const user = (await internalAdapter.findUserByEmail(payload.email))?.user;
+            if (user && !user.emailVerified && (!payload.userId || payload.userId === user.id)) {
+              const account = await internalAdapter.findCredentialAccount(user.id);
+              if (candidate.length > password.config.maxPasswordLength || !account?.password ||
+                !await password.verify({ hash: account.password, password: candidate })) {
+                throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.INVALID_PASSWORD);
+              }
+            }
+          }
           const { headers } = await verifyEmail({
-            query: { token: ctx.body.token },
+            query: { token },
             context: ctx.context,
             request: ctx.request,
             headers: ctx.headers,
