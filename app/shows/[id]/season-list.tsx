@@ -23,7 +23,7 @@ import { SeasonRowsSkeleton } from "./show-skeleton";
 import type { ShowView } from "./types";
 
 export type Season = ShowView["seasons"][number];
-export type SeasonList = NonNullable<ShowView["openSeason"]>;
+export type SeasonList = NonNullable<ShowView["openSeason"]> & Pick<ShowView, "lookupLimit">;
 export type Episode = SeasonList["episodes"][number];
 export type Click = { detail: number };
 export type Loaded = { state: "loading" } | { state: "failed" }
@@ -39,6 +39,8 @@ export function plural(count: number, one: string, many: string) {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+export const NO_EPISODES = "Episode list unavailable right now";
+
 /** A season's list area: skeleton rows while it loads, the failure with Try again, or the rows. */
 function SeasonBody({ list, onRetry, children }: {
   list: Loaded | undefined;
@@ -52,7 +54,7 @@ function SeasonBody({ list, onRetry, children }: {
         <p role="alert">
           {list.state === "failed"
             ? "Couldn't load this season. Check your connection and try again."
-            : "Episode list unavailable right now"}
+            : list.list.lookupLimit?.message ?? NO_EPISODES}
         </p>
         <Button variant="outline" size="sm" onClick={onRetry}>Try Again</Button>
       </div>

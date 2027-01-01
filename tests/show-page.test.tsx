@@ -154,6 +154,28 @@ test("TMDB down: the ticks with their copied numbers, the unavailable line, tick
   expect(screen.queryByRole("button", { name: /^Next:|Mark Season|Rate Season|Tick Up to/ })).toBeNull();
 });
 
+const lookupLimit = {
+  ok: false as const, error: "rate-limited" as const, status: 429 as const, retryAfter: 60,
+  message: "Too many title lookups, try again later",
+};
+
+test("no lookups left: the ticks stay and the line says to try again later", async () => {
+  await renderShow({ ...tmdbDown, lookupLimit });
+
+  expect(screen.getByText("Too many title lookups, try again later")).toBeTruthy();
+  expect(screen.queryByText("Episode list unavailable right now")).toBeNull();
+  expect(screen.getByText("5 episodes ticked")).toBeTruthy();
+});
+
+test("a season opened with no lookups left says to try again later, with Try Again", async () => {
+  loadSeason.mockResolvedValue({ coverage: [], ...seasonReadFields, lookupLimit, seasonNumber: 1, fetchedAt: null, episodes: [], progressRevision: 1, unavailable: true });
+  const { user } = await renderShow(watching);
+
+  await user.click(seasonToggle("Season 1"));
+  expect((await screen.findByRole("alert")).textContent).toBe("Too many title lookups, try again later");
+  expect(screen.getByRole("button", { name: "Try Again" })).toBeTruthy();
+});
+
 test("loading: season skeleton rows that don't pulse", () => {
   const { container } = render(<ShowSkeleton />);
 

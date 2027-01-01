@@ -37,7 +37,7 @@ import {
   RatingContext, RatingsPanel, type EpisodeRef, type RatingControls,
 } from "./ratings";
 import {
-  code, plural, SeasonCard, Specials, type Click, type Episode, type Loaded, type Season, type SeasonList,
+  code, NO_EPISODES, plural, SeasonCard, Specials, type Click, type Episode, type Loaded, type Season, type SeasonList,
 } from "./season-list";
 import {
   asTick, byAiring, catalogueEpisodes, confirmWrite, emptyReconciliation, fetchedAt, needsSeasonRead, receivePage, receiveRead, reconcile,
@@ -768,7 +768,7 @@ export function ShowScreen({ show: incoming }: { show: ShowView }) {
           <RatingContext value={ratingControls}>
           <TabsContent value="seasons" className="show-tabpanel">
           {show.unavailable ? (
-            <TicksOnly ticks={ticks} />
+            <TicksOnly ticks={ticks} note={show.lookupLimit?.message} />
           ) : (
             seasons.map((season) => (
               <SeasonCard
@@ -1114,12 +1114,12 @@ function HeaderTake({ take, showId, onSaved }: {
   );
 }
 
-/** TMDB down (R13, AC12): your ticks with their copied numbers, by season, the controls disabled. */
-function TicksOnly({ ticks }: { ticks: Tick[] }) {
+/** TMDB down (R13, AC12), or the demo out of lookups (`note` says so): your ticks with their copied numbers, by season, the controls disabled. */
+function TicksOnly({ ticks, note = NO_EPISODES }: { ticks: Tick[]; note?: string }) {
   const seasons = [...new Set(ticks.map((tick) => tick.seasonNumber))];
   return (
     <>
-      <p role="status" className="show-unavailable">Episode list unavailable right now</p>
+      <p role="status" className="show-unavailable">{note}</p>
       {seasons.map((seasonNumber) => {
         const inSeason = ticks.filter((tick) => tick.seasonNumber === seasonNumber);
         return (
