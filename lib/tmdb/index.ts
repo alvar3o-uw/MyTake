@@ -476,18 +476,26 @@ export function getShowEpisodeRange(tmdbId: number, throughSeason: number, summa
 
 async function getMeteredEpisodeLists(
   tmdbId: number, seasons: SeasonMembership[], includesSeason: (season: SeasonMembership) => boolean,
-  beforeFetch: BeforeFetch, partial = false,
+  beforeFetch: BeforeFetch, partial = false, titleVersion?: string,
 ) {
   const requested = seasons.filter(includesSeason);
   const cached = await Promise.all(requested.map((season) => readSeasonEpisodes(tmdbId, season)));
-  const missing = requested.filter((_, index) => !cached[index]);
+  const version = titleVersion && new Date(titleVersion);
+  const missing = requested.filter((_, index) => {
+    const saved = cached[index];
+    return !saved || (version && saved.fetchedAt < version);
+  });
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(EPISODE_LIST_BUDGET_MS)]);
   try {
     const fresh = await fetchSeasonLists(tmdbId, missing, signal, partial, beforeFetch);
     if (signal.aborted) throw new TmdbError("unavailable");
     await Promise.all(fresh.map((season) => rememberSeasonEpisodes(tmdbId, season)));
-    return [...cached.filter((season) => season !== null), ...fresh].sort((a, b) => a.seasonNumber - b.seasonNumber);
+    const lists = new Map(fresh.map(season => [season.seasonNumber, season]));
+    for (const season of cached) {
+      if (season && !lists.has(season.seasonNumber)) lists.set(season.seasonNumber, season);
+    }
+    return [...lists.values()].sort((a, b) => a.seasonNumber - b.seasonNumber);
   } finally {
     controller.abort();
   }
@@ -542,7 +550,7 @@ export async function getShowCatalog(tmdbId: number, rememberMembership = true, 
   requireTmdbAccess();
   if (beforeFetch) {
     const { seasons, fetchedAt } = await readShowSummary(tmdbId, beforeFetch, titleVersion);
-    const lists = await getMeteredEpisodeLists(tmdbId, seasons, () => true, beforeFetch, true);
+    const lists = await getMeteredEpisodeLists(tmdbId, seasons, () => true, beforeFetch, true, titleVersion);
     return { seasons, lists, fetchedAt };
   }
   const catalog = await cachedShowCatalog({ tmdbId, titleVersion }).catch(restoreTmdbError);

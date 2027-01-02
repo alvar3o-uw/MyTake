@@ -27,6 +27,8 @@ const requests: string[] = [];
 const film = { media_type: "movie", id: 2, original_title: "Film", original_language: "en", title: "Film", genre_ids: [] };
 const hit = { ...film, id: 3, original_language: "fr" };
 
+let episodeDate: string | null;
+
 async function tmdb(input: RequestInfo | URL) {
   const url = new URL(String(input));
   requests.push(url.pathname);
@@ -35,7 +37,7 @@ async function tmdb(input: RequestInfo | URL) {
   if (id > 100) return new Response(null, { status: 404 });
   const season = {
     id: 555, season_number: 1,
-    episodes: [{ id: 777, season_number: 1, episode_number: 1, air_date: "2001-01-01", name: "Pilot" }],
+    episodes: [{ id: 777, season_number: 1, episode_number: 1, air_date: episodeDate, name: "Pilot" }],
   };
   if (url.pathname.endsWith("/season/1")) return Response.json(season);
   return Response.json({
@@ -56,6 +58,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   viewer.demoExpiresAt = new Date(Date.now() + 3600000);
+  episodeDate = "2001-01-01";
   saved.clear();
   requests.length = 0;
   await pg.exec('TRUNCATE "user", demo_search, titles CASCADE');
@@ -201,4 +204,22 @@ test("a library refresh returns refused claims", async () => {
   for (const job of jobs) await job();
   expect(requests).toEqual([]);
   expect((await pg.query("SELECT checked_at = $1 AS restored FROM titles", [checked])).rows).toEqual([{ restored: true }]);
+});
+
+test.each([0, 1, 2])("a newer title can update an undated episode with %i lookups left", async left => {
+  episodeDate = null;
+  const id = await libraryShow();
+  expect((await dal.getShow(id))?.airedCount).toBe(0);
+  const initial = requests.length;
+  expect((await dal.getShow(id))?.airedCount).toBe(0);
+  expect(requests).toHaveLength(initial);
+
+  vi.setSystemTime(Date.now() + 1000);
+  await pg.query("UPDATE titles SET checked_at = $1, refreshed_at = $1", [new Date().toISOString()]);
+  episodeDate = "2001-01-01";
+  await pg.exec("DELETE FROM demo_search");
+  await budget(left);
+  expect((await dal.getShow(id))?.airedCount).toBe(left === 2 ? 1 : 0);
+  expect(requests).toHaveLength(initial + left);
+  expect(await dal.addEntry(movie(4))).toMatchObject(limited);
 });
