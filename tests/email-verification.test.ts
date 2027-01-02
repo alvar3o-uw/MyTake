@@ -256,7 +256,7 @@ test("a 4th email in a window sends nothing, even after a failed SMTP attempt", 
 
   vi.setSystemTime(start + 1_000);
   const unconfirmed = await signIn(email);
-  expect(unconfirmed.status).toBe(403);
+  expect(unconfirmed.status).toBe(401);
   const unconfirmedBody = await unconfirmed.text();
   await drainAfter();
   const duplicate = await requestSignUp(email);
@@ -267,7 +267,7 @@ test("a 4th email in a window sends nothing, even after a failed SMTP attempt", 
 
   vi.setSystemTime(start + 3_599_999);
   const limitedSignIn = await signIn(email);
-  expect(limitedSignIn.status).toBe(403);
+  expect(limitedSignIn.status).toBe(401);
   expect(await limitedSignIn.text()).toBe(unconfirmedBody);
   await drainAfter();
   expect(sendMail).toHaveBeenCalledTimes(attempts);
@@ -296,7 +296,7 @@ test("a counting error prevents account email and logs no details", async () => 
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   await pg.exec("ALTER TABLE search_rate_limit RENAME TO unavailable_fixture");
   try {
-    expect((await signIn(email)).status).toBe(403);
+    expect((await signIn(email)).status).toBe(401);
     expect((await requestSignUp(email)).status).toBe(200);
     await drainAfter();
     expect(sendMail).not.toHaveBeenCalled();
@@ -325,8 +325,8 @@ test("unconfirmed sign-in: right password sends a link, wrong password sends not
 
   vi.setSystemTime(Date.now() + 1000);
   const response = await signIn(email);
-  expect(response.status).toBe(403);
-  expect(await response.json()).toMatchObject({ code: "EMAIL_NOT_VERIFIED" });
+  expect(response.status).toBe(401);
+  expect(await response.json()).toEqual({ code: "INVALID_EMAIL_OR_PASSWORD", message: "Invalid email or password" });
   expect(response.headers.getSetCookie()).toEqual([]);
   expect(sendMail).not.toHaveBeenCalled();
   expect(await confirmToken(email)).not.toBe(original);
@@ -466,7 +466,7 @@ test("a password reset succeeds if confirmation fails, and its used token cannot
   expect(await used.json()).toMatchObject({ code: "INVALID_TOKEN" });
   expect(await accountState(id)).toEqual([{ email_verified: false, sessions: 0 }]);
   expect((await signIn(email)).status).toBe(401);
-  expect((await signIn(email, newPassword)).status).toBe(403);
+  expect((await signIn(email, newPassword)).status).toBe(401);
 });
 
 test("existing sessions keep working", async () => {

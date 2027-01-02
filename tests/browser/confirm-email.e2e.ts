@@ -14,13 +14,13 @@ test("trip: open the confirm link, mistype the password, then confirm and land i
   await expect(page.getByText("That's not the password you signed up with.")).toBeVisible();
   await expect(password).toBeFocused();
 
-  // Nothing was confirmed: signing in with the right password still asks for it.
+  // Nothing was confirmed: the right password still can't sign in.
   const signIn = await page.request.post("/api/auth/sign-in/email", {
     headers: { origin: new URL(page.url()).origin },
     data: { email: account.email, password: account.password },
   });
-  expect(signIn.status()).toBe(403);
-  expect(await signIn.json()).toMatchObject({ code: "EMAIL_NOT_VERIFIED" });
+  expect(signIn.status()).toBe(401);
+  expect(await signIn.json()).toMatchObject({ code: "INVALID_EMAIL_OR_PASSWORD" });
 
   await password.fill(account.password);
   await confirm.click();
@@ -46,5 +46,5 @@ test("the server refuses a confirm link sent without its password", async ({ pag
   const signIn = await page.request.post("/api/auth/sign-in/email", {
     headers, data: { email: account.email, password: account.password },
   });
-  expect(signIn.status()).toBe(403);
+  expect(signIn.status()).toBe(401);
 });

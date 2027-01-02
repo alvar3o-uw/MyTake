@@ -289,7 +289,10 @@ test("AC10 the lifetime cap survives deletion and concurrent adds and stops befo
   expect.soft(await db.$count(titles)).toBe(30);
 
   actAs(await createSignedInAccount(POST, origin, db));
-  for (let i = 0; i < 31; i++) expect(await dal.addEntry(movie(63000 + i))).toMatchObject({ ok: true });
+  for (let i = 0; i < 31; i++) {
+    if (i === 30) vi.setSystemTime(Date.now() + 60_000);
+    expect(await dal.addEntry(movie(63000 + i))).toMatchObject({ ok: true });
+  }
 });
 
 test("failed adds spend the shared demo lookup budget before reaching the catalogue", async () => {

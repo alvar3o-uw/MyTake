@@ -4,10 +4,10 @@ import { sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { searchRateLimit } from "./db/schema";
 
-export async function countAccountOperation(userId: string, operation: string, windowMs: number) {
+export async function countAccountOperation(userId: string, operation: string, windowMs: number, db = getDb()) {
   const now = Date.now();
   const expired = sql`${searchRateLimit.windowStart} <= ${now - windowMs}`;
-  const [bucket] = await getDb().insert(searchRateLimit)
+  const [bucket] = await db.insert(searchRateLimit)
     .values({ userId, operation, windowStart: now, count: 1 })
     .onConflictDoUpdate({
       target: [searchRateLimit.userId, searchRateLimit.operation],

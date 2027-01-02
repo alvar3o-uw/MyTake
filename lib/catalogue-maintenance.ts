@@ -8,7 +8,7 @@ import { entries, episodeTicks, seasonRatings, titles } from "./db/schema.ts";
 import { inTransaction } from "./db/transaction.ts";
 import { correctShowCopies } from "./show-copies.ts";
 import { airedTicks, allAiredEpisodesTicked, tickedEpisodeIds } from "./show-progress.ts";
-import { checkTitle, fetchTitleForRefresh, refreshShowEpisodeLists, TmdbError } from "./tmdb/index.ts";
+import { type BeforeFetch, checkTitle, fetchTitleForRefresh, refreshShowEpisodeLists, LookupRefused, TmdbError } from "./tmdb/index.ts";
 
 export type TitleReference = Pick<typeof entries.$inferSelect, "mediaType" | "tmdbId">;
 export type Scheduler = (task: () => Promise<void>) => void;
@@ -98,16 +98,17 @@ export function titleCopy({ name, isRomaji, year, medium, posterPath, lastAiredS
 }
 
 export async function fillMissingTitles(
-  keys: TitleReference[], db: Pick<ReturnType<typeof getDb>, "insert"> = getDb(), replaceBefore?: Date,
+  keys: TitleReference[], db: Pick<ReturnType<typeof getDb>, "insert"> = getDb(), replaceBefore?: Date, beforeFetch?: BeforeFetch,
 ) {
   const pending = (key: TitleReference) => ({ ...key, state: "pending" as const });
-  const copies = await withinLibraryBudget<TitleReference, typeof titles.$inferInsert>(
+  const results = await withinLibraryBudget<TitleReference, typeof titles.$inferInsert | null>(
     keys,
     async (key, signal) => {
       try {
-        return { ...key, ...titleCopy(await checkTitle(key.mediaType, key.tmdbId, signal)) };
+        return { ...key, ...titleCopy(await checkTitle(key.mediaType, key.tmdbId, signal, beforeFetch)) };
       } catch (error) {
         if (!(error instanceof TmdbError)) throw error;
+        if (error instanceof LookupRefused) return null;
         if (signal.aborted) return pending(key);
         return { ...key, state: error.code === "not-found" ? "gone" : "pending", checkedAt: new Date() };
       }
@@ -116,6 +117,7 @@ export async function fillMissingTitles(
   );
 
   // Use the same write order across owners and stay below PostgreSQL's bind parameter limit.
+  const copies = results.filter(copy => copy !== null);
   copies.sort((a, b) => a.mediaType.localeCompare(b.mediaType) || a.tmdbId - b.tmdbId);
   const batchSize = 1000;
   for (let start = 0; start < copies.length; start += batchSize) {
@@ -165,7 +167,7 @@ export async function warmDemoTitles(db: ReturnType<typeof getDb>) {
   return ready;
 }
 
-async function refreshShowCopies(tmdbId: number, seasonRows: unknown[], fetchedAt: Date, signal: AbortSignal) {
+async function refreshShowCopies(tmdbId: number, seasonRows: unknown[], fetchedAt: Date, signal: AbortSignal, beforeFetch?: BeforeFetch) {
   const db = getDb();
   const cutoff = new Date(Date.now() - SHOW_COPY_REFRESH_AGE_MS).toISOString();
   const scope = titleMatch("tv", tmdbId)!;
@@ -201,13 +203,13 @@ async function refreshShowCopies(tmdbId: number, seasonRows: unknown[], fetchedA
     const priority = due.numbers.filter((number) => number !== null);
     // A retained favourite ID with no copy can have moved to any season.
     const fullSnapshotAt = priority.length < due.numbers.length ? fetchedAt : undefined;
-    let { lists, complete } = await refreshShowEpisodeLists(tmdbId, seasonRows, priority, signal, fullSnapshotAt);
+    let { lists, complete } = await refreshShowEpisodeLists(tmdbId, seasonRows, priority, signal, fullSnapshotAt, beforeFetch);
     if (!complete && (due.episodeIds.length || due.seasonIds.length)) {
       const episodes = new Set(lists.flatMap(({ episodes }) => episodes.map(({ id }) => id)));
       const seasons = new Set(lists.map(({ id }) => id));
       if (due.episodeIds.some((id) => !episodes.has(id)) || due.seasonIds.some((id) => !seasons.has(id))) {
         try {
-          ({ lists, complete } = await refreshShowEpisodeLists(tmdbId, seasonRows, [], signal, fetchedAt));
+          ({ lists, complete } = await refreshShowEpisodeLists(tmdbId, seasonRows, [], signal, fetchedAt, beforeFetch));
         } catch (error) {
           if (!(error instanceof TmdbError)) throw error;
           // The bounded observations can still update copies if the full refresh fails.
@@ -221,13 +223,13 @@ async function refreshShowCopies(tmdbId: number, seasonRows: unknown[], fetchedA
   }
 }
 
-async function fetchTitleCopy(mediaType: TitleReference["mediaType"], tmdbId: number, signal: AbortSignal) {
-  const catalogue = await fetchTitleForRefresh(mediaType, tmdbId, signal);
+async function fetchTitleCopy(mediaType: TitleReference["mediaType"], tmdbId: number, signal: AbortSignal, beforeFetch?: BeforeFetch) {
+  const catalogue = await fetchTitleForRefresh(mediaType, tmdbId, signal, beforeFetch);
   const { title, posterPath, summary } = catalogue;
   return { catalogue, copy: titleCopy({ ...title, posterPath, ...summary }) };
 }
 
-async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
+async function refreshTitleBatch(signal: AbortSignal, userId?: string, beforeFetch?: BeforeFetch) {
   const db = getDb();
   const stamp = new Date();
   const leaseCutoff = new Date(stamp.getTime() - TITLE_CLAIM_LEASE_MS);
@@ -241,7 +243,7 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
   )`;
   // Keep the claim and orphan deletion in one statement. The two writes target disjoint keys.
   const { rows } = await inTransaction(db, (tx) =>
-    tx.execute<TitleReference & { deleted: boolean; ownerPending: boolean }>(sql`
+    tx.execute<TitleReference & { deleted: boolean; ownerPending: boolean; checkedAt: string | null }>(sql`
     WITH due AS (
       SELECT t.media_type, t.tmdb_id, t.checked_at, ${ownerPending} AS owner_pending, (
         (t.media_type, t.tmdb_id) IN (${fixtureTitleKeys}) OR EXISTS (
@@ -266,13 +268,14 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
       WHERE (t.media_type, t.tmdb_id) = (due.media_type, due.tmdb_id) AND NOT due.in_use
       RETURNING t.media_type, t.tmdb_id, due.checked_at, due.owner_pending, true AS deleted
     )
-    SELECT media_type AS "mediaType", tmdb_id AS "tmdbId", deleted, owner_pending AS "ownerPending"
+    SELECT media_type AS "mediaType", tmdb_id AS "tmdbId", deleted, checked_at::text AS "checkedAt", owner_pending AS "ownerPending"
     FROM (SELECT * FROM claimed UNION ALL SELECT * FROM removed) batch
     ORDER BY owner_pending DESC, checked_at ASC NULLS FIRST, media_type, tmdb_id
   `), { signal });
 
   const counts = { refreshed: 0, gone: 0, failed: 0, deleted: 0 };
-  const results = await Promise.allSettled(rows.map(async ({ mediaType, tmdbId, deleted }) => {
+  let refused = false;
+  const results = await Promise.allSettled(rows.map(async ({ mediaType, tmdbId, deleted, checkedAt }) => {
     if (deleted) {
       counts.deleted++;
       return;
@@ -280,16 +283,18 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
     let copy;
     let catalogue: Awaited<ReturnType<typeof fetchTitleForRefresh>> | undefined;
     try {
-      const fresh = await fetchTitleCopy(mediaType, tmdbId, signal);
+      const fresh = await fetchTitleCopy(mediaType, tmdbId, signal, beforeFetch);
       catalogue = fresh.catalogue;
       copy = { ...fresh.copy, checkedAt: stamp };
     } catch (error) {
       if (!(error instanceof TmdbError)) throw error;
-      if (error.code === "unavailable") {
+      if (error instanceof LookupRefused) {
+        refused = true;
+        copy = { checkedAt: sql`${checkedAt}::timestamp` };
+      } else if (error.code === "unavailable") {
         counts.failed++;
         return;
-      }
-      copy = {
+      } else copy = {
         state: "gone" as const, name: null, sortName: null, isRomaji: null,
         year: null, medium: null, posterPath: null, lastAiredSeason: null, seasonCount: null, refreshedAt: null,
         ...titleAiringCopy(),
@@ -298,9 +303,9 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
     const [written] = await inTransaction(db, async (tx) => tx.update(titles).set(copy).where(and(
       eq(titles.mediaType, mediaType), eq(titles.tmdbId, tmdbId), eq(titles.checkedAt, stamp),
     )).returning({ state: titles.state }), { signal });
-    if (written) {
+    if (written && "state" in copy) {
       if (catalogue?.seasonRows && !signal.aborted) {
-        await refreshShowCopies(tmdbId, catalogue.seasonRows, catalogue.fetchedAt, signal);
+        await refreshShowCopies(tmdbId, catalogue.seasonRows, catalogue.fetchedAt, signal, beforeFetch);
       }
       counts[written.state === "ok" ? "refreshed" : "gone"]++;
     }
@@ -312,20 +317,20 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string) {
       console.error("Could not refresh title", `${mediaType}/${tmdbId}`, databaseErrorCode(result.reason) ?? "Unexpected error");
     }
   });
-  return { count: rows.length, ownerPending: rows.some((row) => row.ownerPending), counts };
+  return { count: rows.length, refused, ownerPending: rows.some((row) => row.ownerPending), counts };
 }
 
-export function refreshTitles(userId: string, schedule: Scheduler, deferMissing: boolean) {
+export function refreshTitles(userId: string, schedule: Scheduler, deferMissing: boolean, beforeFetch?: BeforeFetch) {
   schedule(async () => {
     try {
-      await refreshDueTitles(userId, deferMissing);
+      await refreshDueTitles(userId, deferMissing, beforeFetch);
     } catch {
       console.error("Could not refresh library titles");
     }
   });
 }
 
-async function refreshDueTitles(userId?: string, deferMissing = false) {
+async function refreshDueTitles(userId?: string, deferMissing = false, beforeFetch?: BeforeFetch) {
   const deadline = Date.now() + TITLE_REFRESH_BUDGET_MS;
   const signal = AbortSignal.timeout(TITLE_REFRESH_BUDGET_MS);
   if (deferMissing) {
@@ -339,8 +344,8 @@ async function refreshDueTitles(userId?: string, deferMissing = false) {
   }
   const counts = { refreshed: 0, gone: 0, failed: 0, deleted: 0 };
   while (!signal.aborted && Date.now() < deadline) {
-    const batch = await refreshTitleBatch(signal, userId);
-    if (!batch.count) break;
+    const batch = await refreshTitleBatch(signal, userId, beforeFetch);
+    if (!batch.count || batch.refused) break;
     counts.refreshed += batch.counts.refreshed;
     counts.gone += batch.counts.gone;
     counts.failed += batch.counts.failed;

@@ -44,13 +44,10 @@ const forms = {
     checkEmail: false,
     send: signIn as Send,
     passwordProblem: (password: string) => password ? undefined : "Enter your password",
-    // A wrong password and an unknown email read the same (AC3). An unconfirmed account with the right password
-    // has just been sent a fresh link (F3b AC4).
-    refusal: ({ status, code }: Refusal, address: string): Errors => ({
-      form: status === 401 ? "Email or password is wrong"
-        : status === 403 && code === "EMAIL_NOT_VERIFIED"
-          ? `Confirm your email first. We've sent a new link to ${address}. It works for 1 hour.`
-          : status === 429 ? TOO_MANY : "Couldn't sign you in. Check your connection and try again.",
+    // A wrong password, an unknown email and an unconfirmed account all read the same.
+    refusal: ({ status }: Refusal): Errors => ({
+      form: status === 401 ? "Email or password is wrong, or your email isn't confirmed yet. Check your inbox for a link."
+        : status === 429 ? TOO_MANY : "Couldn't sign you in. Check your connection and try again.",
     }),
     switchTo: { question: "New to MyTake?", label: "Sign Up", href: "/sign-up" },
   },
@@ -118,7 +115,7 @@ export function AuthForm({ kind, demo }: { kind: keyof typeof forms; demo?: Prom
     } catch {
       // No answer from the server: status 0.
     }
-    const found = form.refusal(refused, address);
+    const found = form.refusal(refused);
     flushSync(() => {
       setBusy(false);
       setErrors(found);
