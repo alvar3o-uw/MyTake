@@ -172,3 +172,33 @@ test.each(["show", "season"])("a cold %s spends the last lookup on membership be
   expect(result).toMatchObject({ unavailable: true });
   expect(await dal.addEntry(movie(4))).toMatchObject(limited);
 });
+
+test("an entry can fetch its missing title as soon as lookups return", async () => {
+  await budget(0);
+  const id = await libraryShow();
+  await dal.getEntry(id);
+  expect(requests).toEqual([]);
+  await pg.exec("DELETE FROM demo_search");
+  await dal.getEntry(id);
+  expect(requests).toEqual(["/3/tv/71"]);
+});
+
+test("a failed title request leaves a pending title", async () => {
+  const id = await libraryShow();
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await dal.getEntry(id);
+  vi.restoreAllMocks();
+  expect((await pg.query("SELECT state FROM titles")).rows).toEqual([{ state: "pending" }]);
+});
+
+test("a library refresh returns refused claims", async () => {
+  await budget(0);
+  const checked = new Date(Date.now() - 86400000);
+  await libraryShow();
+  await pg.query("INSERT INTO titles (media_type, tmdb_id, state, checked_at) VALUES ('tv', 71, 'pending', $1)", [checked]);
+  const jobs: (() => Promise<void>)[] = [];
+  await dal.listLibrary(parseLibraryQuery({}), job => jobs.push(job));
+  for (const job of jobs) await job();
+  expect(requests).toEqual([]);
+  expect((await pg.query("SELECT checked_at = $1 AS restored FROM titles", [checked])).rows).toEqual([{ restored: true }]);
+});

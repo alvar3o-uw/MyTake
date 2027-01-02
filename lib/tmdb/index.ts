@@ -4,6 +4,12 @@ import { getCache } from "@vercel/functions";
 import { cacheLife, cacheTag, revalidateTag } from "next/cache.js";
 import { requestTmdb, TmdbError } from "./request.ts";
 
+export class LookupRefused extends TmdbError {
+  constructor() {
+    super("unavailable");
+  }
+}
+
 export { TmdbError } from "./request.ts";
 export type MediaType = "movie" | "tv";
 export type CatalogTitle = {

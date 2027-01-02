@@ -29,7 +29,7 @@ import { catalogueRatingColumns, copiedRatingColumns, type CopiedEpisodeRating }
 import {
   checkTitle, getSeasonEpisodes, getShowCatalog, getShowEpisodeLists, getShowEpisodeRange,
   getShowSeasonMembership, getShowSeasonSummary,
-  getTitleDetails, posterUrl, searchTitles, TmdbError, type CatalogTitle,
+  getTitleDetails, posterUrl, searchTitles, LookupRefused, TmdbError, type CatalogTitle,
   type SeasonEpisodes, type ShowSeason,
 } from "./tmdb";
 
@@ -106,14 +106,14 @@ function inEntryTransaction<T>(
 
 type StoredEntry = typeof entries.$inferSelect;
 export type Entry = Omit<StoredEntry, "sweepNewSeason" | keyof FavouriteFields>;
-export type LibraryEntry = Entry & { lookupLimit?: DemoLookupLimited; title: CatalogTitle | null };
+export type LibraryEntry = Entry & { title: CatalogTitle | null };
 type ProgressLabel = "Caught up" | "New episode" | "New season" | null;
 type ShowCardExtra = { kind: "favourite-episode"; label: string }
   | { kind: "favourite-season"; seasonNumber: number }
   | { kind: "top-rated-episode"; seasonNumber: number; episodeNumber: number; rating: number }
   | { kind: "top-rated-season"; seasonNumber: number; rating: number };
 export type LibraryListItem = LibraryEntry & { progress: string | null; progressLabel: ProgressLabel; showExtras?: ShowCardExtra[] };
-export type LibraryListing<Item = LibraryListItem> = { lookupLimit?: DemoLookupLimited; items: Item[]; total: number; page: number; pageCount: number };
+export type LibraryListing<Item = LibraryListItem> = { items: Item[]; total: number; page: number; pageCount: number };
 type StoredTitle = typeof titles.$inferSelect;
 type SampleEntry = Pick<Entry, "mediaType" | "tmdbId" | "status" | "rating" | "take">;
 export type SearchResult = CatalogTitle & { logged: boolean; entryId: string | null };
@@ -180,8 +180,7 @@ export async function getEntry(id: string): Promise<LibraryEntry | null> {
     [row] = await read();
   }
   if (!row) return null;
-  const entry = libraryEntry(row, titleExpiryCutoff());
-  return budget.refusal ? { ...entry, lookupLimit: budget.refusal } : entry;
+  return libraryEntry(row, titleExpiryCutoff());
 }
 
 const byName = new Intl.Collator("en", { sensitivity: "base" });
@@ -848,7 +847,7 @@ export async function listLibrary(query: LibraryQuery, schedule: Scheduler = aft
     ({ listing } = await read());
   }
   refreshTitles(userId, schedule, deferMissing, budget.beforeFetch);
-  return budget.refusal ? { ...listing, lookupLimit: budget.refusal } : listing;
+  return listing;
 }
 
 export async function entryPage(query: LibraryQuery, entryId: string) {
@@ -948,7 +947,7 @@ function readBudget(owner: EntryOwner) {
     } catch (error) {
       if (!(error instanceof DemoLookupLimitError)) throw error;
       refusal = demoLookupLimited(error.retryAfter);
-      throw new TmdbError("unavailable");
+      throw new LookupRefused();
     }
   }
   return { beforeFetch: owner.demoExpiresAt ? reserve : undefined, get refusal() { return refusal; } };

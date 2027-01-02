@@ -8,7 +8,7 @@ import { entries, episodeTicks, seasonRatings, titles } from "./db/schema.ts";
 import { inTransaction } from "./db/transaction.ts";
 import { correctShowCopies } from "./show-copies.ts";
 import { airedTicks, allAiredEpisodesTicked, tickedEpisodeIds } from "./show-progress.ts";
-import { type BeforeFetch, checkTitle, fetchTitleForRefresh, refreshShowEpisodeLists, TmdbError } from "./tmdb/index.ts";
+import { type BeforeFetch, checkTitle, fetchTitleForRefresh, refreshShowEpisodeLists, LookupRefused, TmdbError } from "./tmdb/index.ts";
 
 export type TitleReference = Pick<typeof entries.$inferSelect, "mediaType" | "tmdbId">;
 export type Scheduler = (task: () => Promise<void>) => void;
@@ -101,13 +101,14 @@ export async function fillMissingTitles(
   keys: TitleReference[], db: Pick<ReturnType<typeof getDb>, "insert"> = getDb(), replaceBefore?: Date, beforeFetch?: BeforeFetch,
 ) {
   const pending = (key: TitleReference) => ({ ...key, state: "pending" as const });
-  const copies = await withinLibraryBudget<TitleReference, typeof titles.$inferInsert>(
+  const results = await withinLibraryBudget<TitleReference, typeof titles.$inferInsert | null>(
     keys,
     async (key, signal) => {
       try {
         return { ...key, ...titleCopy(await checkTitle(key.mediaType, key.tmdbId, signal, beforeFetch)) };
       } catch (error) {
         if (!(error instanceof TmdbError)) throw error;
+        if (error instanceof LookupRefused) return null;
         if (signal.aborted) return pending(key);
         return { ...key, state: error.code === "not-found" ? "gone" : "pending", checkedAt: new Date() };
       }
@@ -116,6 +117,7 @@ export async function fillMissingTitles(
   );
 
   // Use the same write order across owners and stay below PostgreSQL's bind parameter limit.
+  const copies = results.filter(copy => copy !== null);
   copies.sort((a, b) => a.mediaType.localeCompare(b.mediaType) || a.tmdbId - b.tmdbId);
   const batchSize = 1000;
   for (let start = 0; start < copies.length; start += batchSize) {
@@ -241,7 +243,7 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string, beforeFet
   )`;
   // Keep the claim and orphan deletion in one statement. The two writes target disjoint keys.
   const { rows } = await inTransaction(db, (tx) =>
-    tx.execute<TitleReference & { deleted: boolean; ownerPending: boolean }>(sql`
+    tx.execute<TitleReference & { deleted: boolean; ownerPending: boolean; checkedAt: string | null }>(sql`
     WITH due AS (
       SELECT t.media_type, t.tmdb_id, t.checked_at, ${ownerPending} AS owner_pending, (
         (t.media_type, t.tmdb_id) IN (${fixtureTitleKeys}) OR EXISTS (
@@ -266,13 +268,14 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string, beforeFet
       WHERE (t.media_type, t.tmdb_id) = (due.media_type, due.tmdb_id) AND NOT due.in_use
       RETURNING t.media_type, t.tmdb_id, due.checked_at, due.owner_pending, true AS deleted
     )
-    SELECT media_type AS "mediaType", tmdb_id AS "tmdbId", deleted, owner_pending AS "ownerPending"
+    SELECT media_type AS "mediaType", tmdb_id AS "tmdbId", deleted, checked_at::text AS "checkedAt", owner_pending AS "ownerPending"
     FROM (SELECT * FROM claimed UNION ALL SELECT * FROM removed) batch
     ORDER BY owner_pending DESC, checked_at ASC NULLS FIRST, media_type, tmdb_id
   `), { signal });
 
   const counts = { refreshed: 0, gone: 0, failed: 0, deleted: 0 };
-  const results = await Promise.allSettled(rows.map(async ({ mediaType, tmdbId, deleted }) => {
+  let refused = false;
+  const results = await Promise.allSettled(rows.map(async ({ mediaType, tmdbId, deleted, checkedAt }) => {
     if (deleted) {
       counts.deleted++;
       return;
@@ -285,11 +288,13 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string, beforeFet
       copy = { ...fresh.copy, checkedAt: stamp };
     } catch (error) {
       if (!(error instanceof TmdbError)) throw error;
-      if (error.code === "unavailable") {
+      if (error instanceof LookupRefused) {
+        refused = true;
+        copy = { checkedAt: sql`${checkedAt}::timestamp` };
+      } else if (error.code === "unavailable") {
         counts.failed++;
         return;
-      }
-      copy = {
+      } else copy = {
         state: "gone" as const, name: null, sortName: null, isRomaji: null,
         year: null, medium: null, posterPath: null, lastAiredSeason: null, seasonCount: null, refreshedAt: null,
         ...titleAiringCopy(),
@@ -298,7 +303,7 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string, beforeFet
     const [written] = await inTransaction(db, async (tx) => tx.update(titles).set(copy).where(and(
       eq(titles.mediaType, mediaType), eq(titles.tmdbId, tmdbId), eq(titles.checkedAt, stamp),
     )).returning({ state: titles.state }), { signal });
-    if (written) {
+    if (written && "state" in copy) {
       if (catalogue?.seasonRows && !signal.aborted) {
         await refreshShowCopies(tmdbId, catalogue.seasonRows, catalogue.fetchedAt, signal, beforeFetch);
       }
@@ -312,7 +317,7 @@ async function refreshTitleBatch(signal: AbortSignal, userId?: string, beforeFet
       console.error("Could not refresh title", `${mediaType}/${tmdbId}`, databaseErrorCode(result.reason) ?? "Unexpected error");
     }
   });
-  return { count: rows.length, ownerPending: rows.some((row) => row.ownerPending), counts };
+  return { count: rows.length, refused, ownerPending: rows.some((row) => row.ownerPending), counts };
 }
 
 export function refreshTitles(userId: string, schedule: Scheduler, deferMissing: boolean, beforeFetch?: BeforeFetch) {
@@ -340,7 +345,7 @@ async function refreshDueTitles(userId?: string, deferMissing = false, beforeFet
   const counts = { refreshed: 0, gone: 0, failed: 0, deleted: 0 };
   while (!signal.aborted && Date.now() < deadline) {
     const batch = await refreshTitleBatch(signal, userId, beforeFetch);
-    if (!batch.count) break;
+    if (!batch.count || batch.refused) break;
     counts.refreshed += batch.counts.refreshed;
     counts.gone += batch.counts.gone;
     counts.failed += batch.counts.failed;
