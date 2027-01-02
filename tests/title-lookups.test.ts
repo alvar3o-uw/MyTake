@@ -2,6 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { GET } from "../app/api/search/route";
 import * as dal from "../lib/dal";
 import { entries, user } from "../lib/db/schema";
 import { parseLibraryQuery } from "../lib/library-query";
@@ -32,7 +33,10 @@ let episodeDate: string | null;
 async function tmdb(input: RequestInfo | URL) {
   const url = new URL(String(input));
   requests.push(url.pathname);
-  if (url.pathname.includes("/search/")) return Response.json({ results: [film, hit] });
+  if (url.pathname.includes("/search/")) {
+    const query = url.searchParams.get("query");
+    return Response.json({ results: query === "missing" ? [] : query === "foreign" ? [hit] : [film, hit] });
+  }
   const id = Number(url.pathname.split("/")[3]);
   if (id > 100) return new Response(null, { status: 404 });
   const season = {
@@ -222,4 +226,14 @@ test.each([0, 1, 2])("a newer title can update an undated episode with %i lookup
   expect((await dal.getShow(id))?.airedCount).toBe(left === 2 ? 1 : 0);
   expect(requests).toHaveLength(initial + left);
   expect(await dal.addEntry(movie(4))).toMatchObject(limited);
+});
+
+test("search returns the lookup retry time when every hit needs refused details", async () => {
+  await budget(0);
+  vi.setSystemTime(Date.now() + 60000);
+  expect(await dal.searchEntries("missing")).toEqual([]);
+  const response = await GET(new Request("https://example.test/api/search?q=foreign"));
+  expect(response.status).toBe(429);
+  expect(response.headers.get("Retry-After")).toBe("3540");
+  expect(requests).toEqual(["/3/search/multi", "/3/search/multi"]);
 });

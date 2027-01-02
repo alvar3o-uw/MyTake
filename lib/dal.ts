@@ -1556,7 +1556,9 @@ export async function searchEntries(query: string | null): Promise<SearchResult[
     });
     if (retryAfter > 0) throw new RateLimitError(retryAfter);
   }
-  const titles = await searchTitles(parsed.data, readBudget(owner).beforeFetch);
+  const budget = readBudget(owner);
+  const titles = await searchTitles(parsed.data, budget.beforeFetch);
+  if (!titles.length && budget.refusal) throw new RateLimitError(budget.refusal.retryAfter);
   if (titles.length === 0) return [];
 
   const logged = await getDb().select({ id: entries.id, mediaType: entries.mediaType, tmdbId: entries.tmdbId })
