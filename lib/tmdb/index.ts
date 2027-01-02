@@ -87,9 +87,7 @@ function calendarDate(value: unknown) {
 }
 
 function airDate(value: unknown) {
-  const date = string(value ?? "");
-  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new TmdbError("unavailable");
-  return calendarDate(date);
+  return calendarDate(string(value ?? ""));
 }
 
 function titleFields(mediaType: MediaType, row: Record<string, unknown>) {

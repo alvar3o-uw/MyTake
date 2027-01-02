@@ -28,7 +28,7 @@ const requests: string[] = [];
 const film = { media_type: "movie", id: 2, original_title: "Film", original_language: "en", title: "Film", genre_ids: [] };
 const hit = { ...film, id: 3, original_language: "fr" };
 
-let episodeDate: string | null;
+const dates = { title: "", season: "", episode: null as string | null };
 
 async function tmdb(input: RequestInfo | URL) {
   const url = new URL(String(input));
@@ -41,13 +41,13 @@ async function tmdb(input: RequestInfo | URL) {
   if (id > 100) return new Response(null, { status: 404 });
   const season = {
     id: 555, season_number: 1,
-    episodes: [{ id: 777, season_number: 1, episode_number: 1, air_date: episodeDate, name: "Pilot" }],
+    episodes: [{ id: 777, season_number: 1, episode_number: 1, air_date: dates.episode, name: "Pilot" }],
   };
   if (url.pathname.endsWith("/season/1")) return Response.json(season);
   return Response.json({
     id, original_title: "Film", original_name: "Show", original_language: "en", genres: [], origin_country: [],
     translations: { translations: [] }, alternative_titles: { titles: [], results: [] },
-    status: "Ended", seasons: [{ id: 555, season_number: 1, episode_count: 1, air_date: "2001-01-01" }],
+    status: "Ended", first_air_date: dates.title, seasons: [{ id: 555, season_number: 1, episode_count: 1, air_date: dates.season }],
     ...(url.searchParams.get("append_to_response") === "season/1" && { "season/1": season }),
   });
 }
@@ -62,7 +62,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   viewer.demoExpiresAt = new Date(Date.now() + 3600000);
-  episodeDate = "2001-01-01";
+  dates.title = dates.season = dates.episode = "2001-01-01";
   saved.clear();
   requests.length = 0;
   await pg.exec('TRUNCATE "user", demo_search, titles CASCADE');
@@ -211,7 +211,7 @@ test("a library refresh returns refused claims", async () => {
 });
 
 test.each([0, 1, 2])("a newer title can update an undated episode with %i lookups left", async left => {
-  episodeDate = null;
+  dates.episode = null;
   const id = await libraryShow();
   expect((await dal.getShow(id))?.airedCount).toBe(0);
   const initial = requests.length;
@@ -220,7 +220,7 @@ test.each([0, 1, 2])("a newer title can update an undated episode with %i lookup
 
   vi.setSystemTime(Date.now() + 1000);
   await pg.query("UPDATE titles SET checked_at = $1, refreshed_at = $1", [new Date().toISOString()]);
-  episodeDate = "2001-01-01";
+  dates.episode = "2001-01-01";
   await pg.exec("DELETE FROM demo_search");
   await budget(left);
   expect((await dal.getShow(id))?.airedCount).toBe(left === 2 ? 1 : 0);
@@ -236,4 +236,19 @@ test("search returns the lookup retry time when every hit needs refused details"
   expect(response.status).toBe(429);
   expect(response.headers.get("Retry-After")).toBe("3540");
   expect(requests).toEqual(["/3/search/multi", "/3/search/multi"]);
+});
+
+test.each(["title", "season", "episode"] as const)("an unannounced %s date keeps the show available", async field => {
+  dates[field] = "not a date";
+  const added = await dal.addEntry(show);
+  if (!added.ok) throw new Error(added.error);
+  const id = added.entry.id;
+  expect((await dal.getEntry(id))?.title?.year).toBe(field === "title" ? null : 2001);
+  expect(await dal.getShow(id)).toMatchObject({
+    unavailable: false,
+    seasons: [{ airDate: field === "season" ? null : "2001-01-01" }],
+  });
+  expect(await dal.getShowSeason(id, 1)).toMatchObject({
+    episodes: [{ name: "Pilot", airDate: field === "episode" ? null : "2001-01-01" }],
+  });
 });
